@@ -24,6 +24,55 @@ use tethercraft_proto::{Envelope, MessageKind};
 use super::{files::FileManager, ops, ChatLog, Host};
 use crate::inject;
 
+/// What the local user is shown before a peer is admitted.
+#[derive(Debug, Clone)]
+pub struct AcceptRequest {
+    pub peer_id: String,
+    pub peer_key_hex: String,
+    /// The peer's 8-word fingerprint, to compare with what the helper reads out.
+    pub words: String,
+    /// Stored tier: stranger, trusted_helper or managed.
+    pub tier: String,
+    /// True when this device key has never connected before.
+    pub first_contact: bool,
+    pub grants: Vec<Permission>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptDecision {
+    Accept,
+    Deny,
+}
+
+pub type AcceptFn = Arc<dyn Fn(&AcceptRequest) -> AcceptDecision + Send + Sync>;
+
+/// Who decides whether a peer gets in. There is deliberately no "accept all":
+/// a stranger is only ever admitted by a person at this machine.
+#[derive(Clone)]
+pub enum AcceptPolicy {
+    /// Ask the local user for every session (host panel, tests).
+    Prompt(AcceptFn),
+    /// Nobody is at the screen (Windows service, `host --no-ui`): only peers
+    /// already promoted to trusted_helper or managed are admitted.
+    KnownOnly,
+}
+
+/// Session lifecycle for the visible host indicator.
+#[derive(Debug, Clone)]
+pub enum HostEvent {
+    SessionStarted {
+        peer_id: String,
+        tier: String,
+        words: String,
+        /// Set to end this session from the host side (End session button).
+        end: Arc<AtomicBool>,
+    },
+    SessionEnded {
+        peer_id: String,
+        ended: String,
+    },
+}
+
 pub struct ServeConfig {
     pub port: u16,
     pub password: Vec<u8>,
@@ -40,6 +89,9 @@ pub struct ServeConfig {
     pub pin_key: Option<String>,
     /// Root of the shared folder for file transfer. None disables file verbs.
     pub share_root: Option<PathBuf>,
+    pub accept: AcceptPolicy,
+    /// Indicator feed. Sends never block the session; a closed panel is ignored.
+    pub events: Option<mpsc::Sender<HostEvent>>,
 }
 
 #[derive(Debug)]
@@ -367,6 +419,50 @@ pub fn serve_stream(
         });
     }
 
+    // Gate run inside the handshake, before SessionStart: pin, blocklist, then
+    // the accept policy. Remembers the stored tier for the session below.
+    let gate_tier: std::cell::RefCell<Option<(String, bool)>> = std::cell::RefCell::new(None);
+    let gate = |peer_id: &str, key: &[u8; 32]| -> Result<(), TetherError> {
+        let peer_hex = hex::encode(key);
+        if let Some(pin) = &cfg.pin_key {
+            if pin.to_lowercase() != peer_hex.to_lowercase() {
+                return Err(TetherError::Denied("gate: pinned-key-mismatch".to_string()));
+            }
+        }
+        if store.is_blocked(&peer_hex) {
+            return Err(TetherError::Denied("gate: blocked".to_string()));
+        }
+        let (tier, first_contact) = match store.find_by_key(&peer_hex) {
+            Ok(Some(row)) => (row.tier, false),
+            _ => ("stranger".to_string(), true),
+        };
+        let decision = match &cfg.accept {
+            AcceptPolicy::KnownOnly => {
+                if tier == "trusted_helper" || tier == "managed" {
+                    AcceptDecision::Accept
+                } else {
+                    return Err(TetherError::Denied(
+                        "gate: stranger-needs-local-user".to_string(),
+                    ));
+                }
+            }
+            AcceptPolicy::Prompt(ask) => ask(&AcceptRequest {
+                peer_id: peer_id.to_string(),
+                peer_key_hex: peer_hex.clone(),
+                words: tethercraft_net::fingerprint_words(key).join(" "),
+                tier: tier.clone(),
+                first_contact,
+                grants: cfg.grants.clone(),
+            }),
+        };
+        if decision == AcceptDecision::Deny {
+            return Err(TetherError::Denied(
+                "gate: declined-by-host-user".to_string(),
+            ));
+        }
+        *gate_tier.borrow_mut() = Some((tier, first_contact));
+        Ok(())
+    };
     let mut limiter = LoginRateLimiter::new(5, 60);
     let auth = match session::host_handshake(
         &mut sess,
@@ -377,10 +473,25 @@ pub fn serve_stream(
             peer_label,
             fps: cfg.fps,
             grants: cfg.grants.clone(),
+            approve: Some(&gate),
         },
         &mut limiter,
     ) {
         Ok(a) => a,
+        Err(TetherError::Denied(msg)) if msg.starts_with("gate: ") => {
+            let why = msg.trim_start_matches("gate: ").to_string();
+            audit(store, peer_label, "session", &format!("refused-{why}"));
+            return Ok(SessionReport {
+                peer_id: peer_label.to_string(),
+                frames_sent: 0,
+                bytes_sent: 0,
+                inputs_applied: 0,
+                denied_inputs: 0,
+                codec_fallbacks: 0,
+                codec: cfg.codec.clone(),
+                ended: why,
+            });
+        }
         Err(e) => {
             audit(store, peer_label, "handshake", "auth-failed");
             return Ok(SessionReport {
@@ -397,44 +508,24 @@ pub fn serve_stream(
     };
 
     let peer_hex = hex::encode(auth.peer_key);
-    if let Some(pin) = &cfg.pin_key {
-        if pin.to_lowercase() != peer_hex.to_lowercase() {
-            audit(store, &auth.peer_id, "session", "refused-pin-mismatch");
-            return Ok(SessionReport {
-                peer_id: auth.peer_id,
-                frames_sent: 0,
-                bytes_sent: 0,
-                inputs_applied: 0,
-                denied_inputs: 0,
-                codec_fallbacks: 0,
-                codec: cfg.codec.clone(),
-                ended: "pinned-key-mismatch".to_string(),
-            });
-        }
-    }
-    if store.is_blocked(&peer_hex) {
-        audit(store, &auth.peer_id, "session", "refused-blocked");
-        return Ok(SessionReport {
-            peer_id: auth.peer_id,
-            frames_sent: 0,
-            bytes_sent: 0,
-            inputs_applied: 0,
-            denied_inputs: 0,
-            codec_fallbacks: 0,
-            codec: cfg.codec.clone(),
-            ended: "blocked".to_string(),
-        });
-    }
+    let (known_tier, first_contact) = gate_tier
+        .borrow()
+        .clone()
+        .unwrap_or_else(|| ("stranger".to_string(), true));
     // Trust on first use: record unknown keys as strangers. A known key keeps
     // its stored tier instead of resetting to stranger.
-    let known_tier = match store.find_by_key(&peer_hex) {
-        Ok(Some(row)) => row.tier,
-        _ => {
-            let _ = store.add_peer(&auth.peer_id, None, &peer_hex, None);
-            "stranger".to_string()
-        }
-    };
-
+    if first_contact {
+        let _ = store.add_peer(&auth.peer_id, None, &peer_hex, None);
+    }
+    let end_flag = Arc::new(AtomicBool::new(false));
+    if let Some(tx) = &cfg.events {
+        let _ = tx.send(HostEvent::SessionStarted {
+            peer_id: auth.peer_id.clone(),
+            tier: known_tier.clone(),
+            words: tethercraft_net::fingerprint_words(&auth.peer_key).join(" "),
+            end: end_flag.clone(),
+        });
+    }
     let mut host = Host::new();
     let _ = host.session_start(&auth.peer_id, Utc::now(), false);
     if known_tier == "trusted_helper" {
@@ -490,6 +581,10 @@ pub fn serve_stream(
     loop {
         if cfg.stop.load(Ordering::Relaxed) {
             report.ended = "stop".to_string();
+            break;
+        }
+        if end_flag.load(Ordering::Relaxed) {
+            report.ended = "ended-by-host-user".to_string();
             break;
         }
         if started.elapsed().as_secs() as i64 > STRANGER_SESSION_CAP_SECS {
@@ -931,6 +1026,12 @@ pub fn serve_stream(
     let end = Envelope::new(MessageKind::SessionEnd, my_pub, Vec::new());
     let _ = sess.send_envelope(&end);
     audit(store, &auth.peer_id, "session-end", &report.ended);
+    if let Some(tx) = &cfg.events {
+        let _ = tx.send(HostEvent::SessionEnded {
+            peer_id: auth.peer_id.clone(),
+            ended: report.ended.clone(),
+        });
+    }
     Ok(report)
 }
 
@@ -1002,6 +1103,8 @@ mod tests {
             codec: "h264".to_string(),
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
         };
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -1089,6 +1192,8 @@ mod tests {
             codec: "h264".to_string(),
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -1157,6 +1262,116 @@ mod tests {
         }
     }
 
+    fn gate_cfg(
+        port: u16,
+        accept: AcceptPolicy,
+        events: Option<mpsc::Sender<HostEvent>>,
+    ) -> ServeConfig {
+        ServeConfig {
+            port,
+            password: b"pw".to_vec(),
+            grants: vec![Permission::Keyboard],
+            fps: 10,
+            fake_frames: true,
+            outgoing_only: false,
+            outgoing_gate: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            codec: "raw".to_string(),
+            pin_key: None,
+            share_root: None,
+            accept,
+            events,
+        }
+    }
+
+    /// Run one host session on a thread and one controller handshake against it.
+    fn gate_run(
+        cfg: ServeConfig,
+        store: tethercraft_store::Store,
+        after: impl FnOnce(&mut SessionStream),
+    ) -> (Result<session::ControllerAuth, TetherError>, SessionReport) {
+        let listener = must(TcpListener::bind("127.0.0.1:0"));
+        let port = must(listener.local_addr()).port();
+        let handle = std::thread::spawn(move || {
+            let (s, _) = must(listener.accept());
+            let signing = SigningKey::from_bytes(&[4u8; 32]);
+            must(serve_stream(s, "t", &cfg, &signing, &store))
+        });
+        let ck = SigningKey::from_bytes(&[5u8; 32]);
+        let mut sess = must(SessionStream::new(must(TcpStream::connect(format!(
+            "127.0.0.1:{port}"
+        )))));
+        let auth = session::controller_handshake(&mut sess, "ctrl", &ck, b"pw", None);
+        if auth.is_ok() {
+            after(&mut sess);
+        }
+        let report = handle.join().unwrap_or_else(|_| SessionReport {
+            peer_id: String::new(),
+            frames_sent: 0,
+            bytes_sent: 0,
+            inputs_applied: 0,
+            denied_inputs: 0,
+            codec_fallbacks: 0,
+            codec: String::new(),
+            ended: "join-failed".to_string(),
+        });
+        (auth, report)
+    }
+
+    #[test]
+    fn known_only_refuses_strangers_before_session_start() {
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let (auth, report) = gate_run(gate_cfg(0, AcceptPolicy::KnownOnly, None), store, |_| {});
+        assert!(auth.is_err(), "stranger must not get a session");
+        assert_eq!(report.ended, "stranger-needs-local-user");
+        assert_eq!(report.frames_sent, 0);
+    }
+
+    #[test]
+    #[allow(clippy::panic)]
+    fn declined_prompt_is_reported_to_the_controller() {
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let seen = Arc::new(std::sync::Mutex::new(None::<AcceptRequest>));
+        let seen2 = seen.clone();
+        let ask: AcceptFn = Arc::new(move |r: &AcceptRequest| {
+            if let Ok(mut g) = seen2.lock() {
+                *g = Some(r.clone());
+            }
+            AcceptDecision::Deny
+        });
+        let (auth, report) = gate_run(gate_cfg(0, AcceptPolicy::Prompt(ask), None), store, |_| {});
+        match auth {
+            Err(TetherError::Denied(m)) => assert!(m.contains("declined-by-host-user"), "{m}"),
+            Err(e) => panic!("expected a host refusal, got {e:?}"),
+            Ok(_) => panic!("expected a refusal, the session was admitted"),
+        }
+        assert_eq!(report.ended, "declined-by-host-user");
+        let req = seen.lock().ok().and_then(|g| g.clone());
+        let req = req.unwrap_or_else(|| panic!("prompt was never shown"));
+        assert_eq!(req.tier, "stranger");
+        assert!(req.first_contact);
+        assert_eq!(req.words.split(' ').count(), 8);
+    }
+
+    #[test]
+    fn end_session_from_the_indicator_stops_the_session() {
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let (tx, rx) = mpsc::channel();
+        let ask: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let (auth, report) = gate_run(
+            gate_cfg(0, AcceptPolicy::Prompt(ask), Some(tx)),
+            store,
+            move |_sess| {
+                if let Ok(HostEvent::SessionStarted { end, .. }) =
+                    rx.recv_timeout(Duration::from_secs(10))
+                {
+                    end.store(true, Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(auth.is_ok());
+        assert_eq!(report.ended, "ended-by-host-user");
+    }
     fn gate_always_on() -> bool {
         true
     }
@@ -1181,6 +1396,8 @@ mod tests {
             codec: "raw".to_string(),
             pin_key: None,
             share_root: None,
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
         };
         let signing = SigningKey::from_bytes(&[3u8; 32]);
         let store = must(tethercraft_store::Store::open_in_memory());
@@ -1221,6 +1438,8 @@ mod tests {
             codec: "raw".to_string(),
             pin_key: None,
             share_root: Some(dir.clone()),
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {

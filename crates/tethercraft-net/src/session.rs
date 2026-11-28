@@ -544,6 +544,12 @@ pub fn controller_handshake(
     let (k_c2h, k_h2c) = derive_session_keys(&key_a, &my_pub, &host_key.to_bytes());
     stream.enable_e2e(k_c2h, k_h2c);
     let back = recv_or_refused(stream)?;
+    if back.kind == MessageKind::SessionEnd {
+        let why = String::from_utf8_lossy(&back.payload).to_string();
+        return Err(TetherError::Denied(format!(
+            "the host refused the session: {why}"
+        )));
+    }
     expect_kind(&back, MessageKind::SessionStart, "controller")?;
     let start: StartPayload = parse_json(&back.payload)?;
     Ok(ControllerAuth {
@@ -560,6 +566,9 @@ pub struct HostAuth {
     pub peer_key: [u8; 32],
 }
 
+/// Host-side admission gate: peer id and verified device key in, Ok to admit.
+pub type ApproveFn<'a> = dyn Fn(&str, &[u8; 32]) -> Result<(), TetherError> + 'a;
+
 /// Everything the host needs to run a handshake except the socket, key and limiter.
 pub struct HostHandshake<'a> {
     pub my_id: &'a str,
@@ -567,6 +576,12 @@ pub struct HostHandshake<'a> {
     pub peer_label: &'a str,
     pub fps: u8,
     pub grants: Vec<tethercraft_core::Permission>,
+    /// Local gate run after the password proof and before `SessionStart`:
+    /// peer id and verified device key in, Ok to admit. An Err is sent to the
+    /// controller as `SessionEnd` (encrypted) and returned from the handshake.
+    /// This is where the host's accept prompt, blocklist and pin checks live, so
+    /// the controller is never admitted to frame mode before the local user says yes.
+    pub approve: Option<&'a ApproveFn<'a>>,
 }
 
 pub fn host_handshake(
@@ -581,6 +596,7 @@ pub fn host_handshake(
         peer_label,
         fps,
         grants,
+        approve,
     } = hs;
     if my_id.is_empty() {
         return Err(TetherError::Invalid("device id required".to_string()));
@@ -648,6 +664,20 @@ pub fn host_handshake(
     // Enable ChaCha20-Poly1305 E2E encryption before SessionStart.
     let (k_c2h, k_h2c) = derive_session_keys(&key_b, &peer_key.to_bytes(), &my_pub);
     stream.enable_e2e(k_h2c, k_c2h);
+    if let Some(gate) = approve {
+        if let Err(e) = gate(&hello.id, &peer_key.to_bytes()) {
+            let reason = match &e {
+                TetherError::Denied(m) => m.trim_start_matches("gate: ").to_string(),
+                other => other.to_string(),
+            };
+            let _ = stream.send_envelope(&Envelope::new(
+                MessageKind::SessionEnd,
+                my_pub,
+                reason.into_bytes(),
+            ));
+            return Err(e);
+        }
+    }
     stream.send_envelope(&Envelope::new(
         MessageKind::SessionStart,
         my_pub,
@@ -970,6 +1000,7 @@ mod tests {
                     peer_label: "test-peer",
                     fps: 10,
                     grants: vec![tethercraft_core::Permission::Keyboard],
+                    approve: None,
                 },
                 &mut limiter,
             )
@@ -1009,6 +1040,7 @@ mod tests {
                     peer_label: "test-peer",
                     fps: 10,
                     grants: Vec::new(),
+                    approve: None,
                 },
                 &mut limiter,
             )
@@ -1037,6 +1069,7 @@ mod tests {
                     peer_label: "test-peer",
                     fps: 10,
                     grants: Vec::new(),
+                    approve: None,
                 },
                 &mut limiter,
             )
@@ -1107,6 +1140,7 @@ mod tests {
                     peer_label: "test-peer",
                     fps: 10,
                     grants: Vec::new(),
+                    approve: None,
                 },
                 &mut limiter,
             )?;

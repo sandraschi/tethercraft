@@ -8,6 +8,7 @@ use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, p
 
 mod board;
 mod help;
+mod host_panel;
 mod service;
 mod ui;
 
@@ -153,6 +154,10 @@ enum Cmd {
         identity_file: Option<String>,
         #[arg(long)]
         share: Option<String>,
+        /// No host panel: nobody can accept a prompt, so only peers already
+        /// promoted to trusted_helper or managed are admitted.
+        #[arg(long, default_value_t = false)]
+        no_ui: bool,
     },
     Serve {
         peer: String,
@@ -1553,6 +1558,7 @@ fn run() -> Result<(), TetherError> {
             pin_key,
             identity_file,
             share,
+            no_ui,
         } => {
             if fps == 0 || fps > 60 {
                 return Err(TetherError::Invalid("fps must be 1..=60".to_string()));
@@ -1596,6 +1602,22 @@ fn run() -> Result<(), TetherError> {
             }
             let store = open_store()?;
             let listener = tethercraft_net::session::listen(&format!("0.0.0.0:{port}"))?;
+            let (prompt_tx, prompt_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            // R2/R7: with the panel every session needs a local click; without it
+            // (`--no-ui`) only already-promoted peers get in. Never accept-all.
+            let accept = if no_ui {
+                tethercraft_host::serve::AcceptPolicy::KnownOnly
+            } else {
+                tethercraft_host::serve::AcceptPolicy::Prompt(host_panel::prompt_via_panel(
+                    prompt_tx,
+                ))
+            };
+            let summary = format!(
+                "port {port}   id {short}\nthis PC's words: {words}\ngrants: {g:?}",
+                short = id.chars().take(16).collect::<String>(),
+                g = grant_names(&grant_list)
+            );
             let cfg = tethercraft_host::serve::ServeConfig {
                 port,
                 password,
@@ -1608,6 +1630,8 @@ fn run() -> Result<(), TetherError> {
                 codec: codec.clone(),
                 pin_key: pin_key.clone(),
                 share_root: share.map(std::path::PathBuf::from),
+                accept,
+                events: (!no_ui).then_some(event_tx),
             };
             print_out(
                 cli.json,
@@ -1625,17 +1649,21 @@ fn run() -> Result<(), TetherError> {
                     "codec": codec,
                 }),
             );
-            if let Some(server) = cli.via.as_deref() {
-                eprintln!("awaiting controller via relay {server} as {id}");
-                loop {
-                    match tethercraft_net::session::relay_await(server, &id) {
-                        Ok(stream) => {
-                            match tethercraft_host::serve::serve_stream(
-                                stream, "relay", &cfg, &signing, &store,
-                            ) {
-                                Ok(report) => {
-                                    print_out(
-                                        cli.json,
+            let json_out = cli.json;
+            let via = cli.via.clone();
+            let stop = cfg.stop.clone();
+            let serve_all = move || {
+                if let Some(server) = via.as_deref() {
+                    eprintln!("awaiting controller via relay {server} as {id}");
+                    loop {
+                        match tethercraft_net::session::relay_await(server, &id) {
+                            Ok(stream) => {
+                                match tethercraft_host::serve::serve_stream(
+                                    stream, "relay", &cfg, &signing, &store,
+                                ) {
+                                    Ok(report) => {
+                                        print_out(
+                                        json_out,
                                         format!(
                                             "session with {p}: frames {f} ({b} bytes), inputs {i}, denied {d}, fallbacks {fb}, ended {e}",
                                             p = report.peer_id,
@@ -1657,22 +1685,22 @@ fn run() -> Result<(), TetherError> {
                                             "ended": report.ended,
                                         }),
                                     );
+                                    }
+                                    Err(e) => eprintln!("session error: {e}"),
                                 }
-                                Err(e) => eprintln!("session error: {e}"),
                             }
-                        }
-                        Err(e) => {
-                            eprintln!("relay wait failed (retrying in 5s): {e}");
-                            std::thread::sleep(std::time::Duration::from_secs(5));
+                            Err(e) => {
+                                eprintln!("relay wait failed (retrying in 5s): {e}");
+                                std::thread::sleep(std::time::Duration::from_secs(5));
+                            }
                         }
                     }
                 }
-            }
-            loop {
-                match tethercraft_host::serve::serve_one(&listener, &cfg, &signing, &store) {
-                    Ok(report) => {
-                        print_out(
-                            cli.json,
+                loop {
+                    match tethercraft_host::serve::serve_one(&listener, &cfg, &signing, &store) {
+                        Ok(report) => {
+                            print_out(
+                            json_out,
                             format!(
                                 "session with {p}: frames {f} ({b} bytes), inputs {i}, denied {d}, fallbacks {fb}, ended {e}",
                                 p = report.peer_id,
@@ -1694,10 +1722,17 @@ fn run() -> Result<(), TetherError> {
                                 "ended": report.ended,
                             }),
                         );
+                        }
+                        Err(e) => eprintln!("session error: {e}"),
                     }
-                    Err(e) => eprintln!("session error: {e}"),
                 }
+            };
+            if no_ui {
+                serve_all();
+                return Ok(());
             }
+            std::thread::spawn(serve_all);
+            host_panel::run(summary, stop, prompt_rx, event_rx)
         }
         Cmd::Serve {
             peer,

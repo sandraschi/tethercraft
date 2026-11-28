@@ -117,6 +117,20 @@ ASCII, no em dash, single trunk.
 
 ### Phase A: make the claims true (4 days)
 
+Progress 2026-11-28 (Claude):
+
+- A1 done: CI green on both legs (Windows-only items gated; host send loop now caps
+  frame packets per turn, which fixed a real starvation of file and input requests).
+- R1 done: host and service re-check the onboarding answer per incoming session.
+- R3 done for the CLI: `book promote` uses `core::trust` with a persisted 24 h
+  cooling period; no in-person shortcut on the CLI.
+- Indicator and accept prompt done for `tethercraft host`: always-on-top panel,
+  Allow/Deny before `SessionStart` (25 s, then Deny), red live banner, End session,
+  Ctrl+Shift+E while focused, closing the panel stops hosting. `--no-ui` and the
+  Windows service admit only promoted peers (`AcceptPolicy::KnownOnly`).
+- Still open in A2: global hotkey without focus, capture exclusion of the prompt,
+  forced recording for strangers, R4/R5/R6 wiring, siren; A3 user-session helper.
+
 A1. CI green (0.5 day). Fix the dead-code error with a `cfg(windows)` or a real use of
 `frame_no`; confirm the Windows leg; add `cargo deny check` and an `xtask ci` call.
 
@@ -174,6 +188,19 @@ THREAT_MODEL item 3 (TCP plus AEAD now, QUIC deferred); amend PRD D2; rewrite AG
 - Check the current Storytold app list for collisions; fill the 4-field form at
   getartcraft.com/beta; write docs/STORYTOLD_BETA_TODO.md like the Tier A repos have.
 
+Files v2 (added 2026-11-28 after review of the transfer path):
+
+- Today: `files ls/get/put/mv/rm/mkdir`, `broadcast-file`, `collect-files`, and
+  `sync` (SHA-256 diff, push/pull/both, newer/keep-both/ask, `--dry-run`, deletes
+  need `--delete --confirm`); MCP has the same verbs, confirm-gated. Host serves only
+  a `--share DIR` root and only to peers holding the File permission.
+- Gaps: whole-file in memory with an 8 MiB cap (`MAX_TRANSFER_BYTES`), no resume,
+  one `FileHash` round trip per file when walking a tree, no remote-side copy, no
+  standalone diff, no GUI browser, clipboard files are permission mapping only, and
+  the share jail is lexical (symlinks or junctions inside the share are not resolved).
+- Work: stream to and from disk in chunks with resume by offset plus hash; canonical
+  jail that refuses reparse points; one `FileManifest` verb for a whole tree;
+  `files cp` and `files diff`; then a two-pane browser in the Session view. About 2 days.
 ### Phase C: real-world proof and hardening (3 to 4 days)
 
 - Two-machine run over LAN and Tailscale, glass-to-glass latency recorded in BENCH.md.

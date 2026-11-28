@@ -225,6 +225,10 @@ pub fn run_host_service(
         codec: params.codec.clone(),
         pin_key: params.pin_key.clone(),
         share_root: params.share.clone(),
+        // Session 0 has no desktop to show a prompt on. Until the user-session
+        // helper (Phase A3) exists, the service admits only promoted peers.
+        accept: tethercraft_host::serve::AcceptPolicy::KnownOnly,
+        events: None,
     };
     if json {
         println!(
