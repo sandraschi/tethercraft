@@ -1480,17 +1480,28 @@ mod tests {
         let (auth, report) = gate_run(
             gate_cfg(0, AcceptPolicy::Prompt(ask), Some(tx)),
             store,
-            move |_sess| {
+            move |sess| {
                 if let Ok(HostEvent::SessionStarted { end, .. }) =
                     rx.recv_timeout(Duration::from_secs(10))
                 {
                     end.store(true, Ordering::Relaxed);
+                }
+                // Stay connected until the host says goodbye, so the end reason
+                // is the host-side End and not our hang-up.
+                let _ = sess.set_frame_timeouts();
+                for _ in 0..500 {
+                    match sess.recv_envelope() {
+                        Ok(env) if env.kind == MessageKind::SessionEnd => break,
+                        Ok(_) => continue,
+                        Err(_) => break,
+                    }
                 }
             },
         );
         assert!(auth.is_ok());
         assert_eq!(report.ended, "ended-by-host-user");
     }
+
     #[test]
     fn stranger_session_is_recorded_to_disk() {
         let dir = test_rec_dir().join("stranger");
