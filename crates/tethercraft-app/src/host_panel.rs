@@ -8,9 +8,10 @@
 //! Deny. Closing the window stops hosting, so the host can never keep running
 //! with its indicator hidden.
 //!
-//! Not yet here (tracked in docs/COMPLETION_PLAN.md, Phase A2): a global
-//! hotkey that works without focus, capture exclusion of the prompt, the
-//! Windows service variant (needs the user-session helper, Phase A3).
+//! The window is excluded from screen capture, so the remote side never sees
+//! the prompt or banner, and a global emergency hotkey ends the session from any
+//! window (see host_win). Not yet here: the Windows service variant, which
+//! needs the user-session helper (Phase A3).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -67,6 +68,10 @@ pub struct HostPanel {
     live: Option<LiveSession>,
     last_ended: Option<String>,
     zoom: f32,
+    /// Set by the global hotkey thread.
+    hotkey_hit: Arc<AtomicBool>,
+    hotkey_global: bool,
+    capture_hidden: bool,
 }
 
 impl HostPanel {
@@ -85,6 +90,9 @@ impl HostPanel {
             live: None,
             last_ended: None,
             zoom: 1.0,
+            hotkey_hit: Arc::new(AtomicBool::new(false)),
+            hotkey_global: false,
+            capture_hidden: false,
         }
     }
 
@@ -218,7 +226,14 @@ impl HostPanel {
                 if ui.add(b).clicked() {
                     end = true;
                 }
-                ui.small("Shortcut while this window has focus: Ctrl+Shift+E");
+                ui.small(if self.hotkey_global {
+                    format!("Emergency key from any window: {}", crate::host_win::HOTKEY_LABEL)
+                } else {
+                    format!(
+                        "Emergency key (another program holds the global one, so click here first): {}",
+                        crate::host_win::HOTKEY_LABEL
+                    )
+                });
             });
         if end {
             self.end_live();
@@ -234,13 +249,16 @@ impl eframe::App for HostPanel {
         let (dz, end_key, close) = ctx.input(|i| {
             (
                 i.zoom_delta(),
-                i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E),
+                i.modifiers.ctrl
+                    && i.modifiers.alt
+                    && i.modifiers.shift
+                    && i.key_pressed(egui::Key::E),
                 i.viewport().close_requested(),
             )
         });
         self.zoom = crate::ui::clamp_zoom(self.zoom * dz);
         ctx.set_zoom_factor(self.zoom.clamp(0.75, 2.5));
-        if end_key {
+        if end_key || self.hotkey_hit.swap(false, Ordering::Relaxed) {
             self.end_live();
         }
         if close {
@@ -270,6 +288,12 @@ impl eframe::App for HostPanel {
                 }
             }
             ui.separator();
+            if !self.capture_hidden {
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    "Note: this window could not be hidden from screen capture.",
+                );
+            }
             ui.small("Close this window to stop hosting.");
         });
         ctx.request_repaint_after(Duration::from_millis(250));
@@ -294,7 +318,20 @@ pub fn run(
     let out = eframe::run_native(
         "TetherCraft host",
         options,
-        Box::new(|_cc| Ok(Box::new(panel) as Box<dyn eframe::App>)),
+        Box::new(move |cc| {
+            let mut panel = panel;
+            use raw_window_handle::HasWindowHandle;
+            panel.capture_hidden = cc
+                .window_handle()
+                .map(|h| crate::host_win::exclude_from_capture(h.as_raw()))
+                .unwrap_or(false);
+            let ctx = cc.egui_ctx.clone();
+            panel.hotkey_global = crate::host_win::spawn_hotkey(
+                panel.hotkey_hit.clone(),
+                Box::new(move || ctx.request_repaint()),
+            );
+            Ok(Box::new(panel) as Box<dyn eframe::App>)
+        }),
     )
     .map_err(|e| TetherError::Invalid(format!("host panel failed: {e}")));
     stop.store(true, Ordering::Relaxed);

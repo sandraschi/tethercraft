@@ -9,6 +9,7 @@ use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, p
 mod board;
 mod help;
 mod host_panel;
+mod host_win;
 mod service;
 mod ui;
 

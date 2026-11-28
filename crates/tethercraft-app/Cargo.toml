@@ -25,9 +25,11 @@ tethercraft-store = { path = "../tethercraft-store" }
 tethercraft-host = { path = "../tethercraft-host" }
 tethercraft-input = { path = "../tethercraft-input" }
 tethercraft-server = { path = "../tethercraft-server" }
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.7"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

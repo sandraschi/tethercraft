@@ -126,10 +126,13 @@ Progress 2026-11-28 (Claude):
   cooling period; no in-person shortcut on the CLI.
 - Indicator and accept prompt done for `tethercraft host`: always-on-top panel,
   Allow/Deny before `SessionStart` (25 s, then Deny), red live banner, End session,
-  Ctrl+Shift+E while focused, closing the panel stops hosting. `--no-ui` and the
-  Windows service admit only promoted peers (`AcceptPolicy::KnownOnly`).
-- Still open in A2: global hotkey without focus, capture exclusion of the prompt,
-  forced recording for strangers, R4/R5/R6 wiring, siren; A3 user-session helper.
+  closing the panel stops hosting. `--no-ui` and the Windows service admit only
+  promoted peers (`AcceptPolicy::KnownOnly`).
+- Panel is excluded from screen capture (WDA_EXCLUDEFROMCAPTURE, verified 0x11 on
+  Goliath) and a global emergency hotkey Ctrl+Alt+Shift+E ends the live session from
+  any window (falls back to focus-only if another program holds the chord).
+- Still open in A2: forced recording for strangers, R4/R5/R6 wiring, siren;
+  A3 user-session helper.
 
 A1. CI green (0.5 day). Fix the dead-code error with a `cfg(windows)` or a real use of
 `frame_no`; confirm the Windows leg; add `cargo deny check` and an `xtask ci` call.
