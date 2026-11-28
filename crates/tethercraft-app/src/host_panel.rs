@@ -57,6 +57,7 @@ struct LiveSession {
     words: String,
     end: Arc<AtomicBool>,
     since: Instant,
+    recording: Option<String>,
 }
 
 pub struct HostPanel {
@@ -116,6 +117,7 @@ impl HostPanel {
                 tier,
                 words,
                 end,
+                recording,
             } => {
                 self.live = Some(LiveSession {
                     peer_id,
@@ -123,6 +125,7 @@ impl HostPanel {
                     words,
                     end,
                     since: now,
+                    recording,
                 });
             }
             HostEvent::SessionEnded { peer_id, ended } => {
@@ -220,6 +223,10 @@ impl HostPanel {
                 ui.label(format!("device: {}", live.peer_id));
                 ui.label(format!("trust: {}   connected {mins} min", live.tier));
                 ui.label(format!("their words: {}", live.words));
+                match &live.recording {
+                    Some(path) => ui.label(format!("Recorded on this PC: {path}")),
+                    None => ui.label("Not recorded (trusted peer)"),
+                };
                 ui.add_space(8.0);
                 let b = egui::Button::new(egui::RichText::new("End session").size(22.0))
                     .fill(egui::Color32::BLACK);
@@ -395,6 +402,7 @@ mod tests {
             tier: "stranger".to_string(),
             words: "a b c d e f g h".to_string(),
             end: end.clone(),
+            recording: None,
         });
         p.pump(t0);
         assert!(p.live.is_some());

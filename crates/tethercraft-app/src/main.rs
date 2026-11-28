@@ -253,6 +253,8 @@ enum RecordOp {
         #[arg(long)]
         dir: Option<String>,
     },
+    /// Show who and what a .tetherrec file recorded, and check it reads back.
+    Info { file: String },
 }
 
 /// Default local recordings directory next to the store.
@@ -1488,6 +1490,47 @@ fn run() -> Result<(), TetherError> {
                 );
                 Ok(())
             }
+            RecordOp::Info { file } => {
+                let bytes = std::fs::read(&file)
+                    .map_err(|e| TetherError::Invalid(format!("recording unreadable: {e}")))?;
+                let (header, _) = tethercraft_codec::rec::read_header(&bytes)?;
+                let records = tethercraft_codec::rec::play_back(&bytes)?;
+                let duration_ms = records.last().map(|r| r.timestamp_ms).unwrap_or(0);
+                let (mut h264, mut raw) = (0u64, 0u64);
+                for r in &records {
+                    match r.payload.first() {
+                        Some(&k) if k == tethercraft_codec::rec::REC_KIND_H264 => h264 += 1,
+                        Some(&k) if k == tethercraft_codec::rec::REC_KIND_RAW => raw += 1,
+                        _ => {}
+                    }
+                }
+                let human = match &header {
+                    Some(h) => format!(
+                        "peer {p} ({t}), started {s}, codec {c}\n{n} records ({h264} h264, {raw} raw), {d:.1} s, {b} bytes",
+                        p = h.peer_id,
+                        t = h.tier,
+                        s = h.started_utc,
+                        c = h.codec,
+                        n = records.len(),
+                        d = duration_ms as f64 / 1000.0,
+                        b = bytes.len()
+                    ),
+                    None => format!("version 1 recording, {} records", records.len()),
+                };
+                print_out(
+                    cli.json,
+                    human,
+                    json!({
+                        "header": header,
+                        "records": records.len(),
+                        "h264": h264,
+                        "raw": raw,
+                        "duration_ms": duration_ms,
+                        "bytes": bytes.len(),
+                    }),
+                );
+                Ok(())
+            }
         },
         Cmd::UpdateCheck {
             metadata,
@@ -1632,6 +1675,7 @@ fn run() -> Result<(), TetherError> {
                 pin_key: pin_key.clone(),
                 share_root: share.map(std::path::PathBuf::from),
                 accept,
+                record_dir: Some(recordings_dir()),
                 events: (!no_ui).then_some(event_tx),
             };
             print_out(

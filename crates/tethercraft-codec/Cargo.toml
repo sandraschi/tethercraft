@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 egui = "0.32"
 openh264 = { version = "0.9", optional = true }
 thiserror = { workspace = true }

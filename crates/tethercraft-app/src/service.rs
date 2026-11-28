@@ -228,6 +228,7 @@ pub fn run_host_service(
         // Session 0 has no desktop to show a prompt on. Until the user-session
         // helper (Phase A3) exists, the service admits only promoted peers.
         accept: tethercraft_host::serve::AcceptPolicy::KnownOnly,
+        record_dir: Some(crate::recordings_dir()),
         events: None,
     };
     if json {

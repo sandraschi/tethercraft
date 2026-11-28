@@ -66,6 +66,8 @@ pub enum HostEvent {
         words: String,
         /// Set to end this session from the host side (End session button).
         end: Arc<AtomicBool>,
+        /// Local recording file, when this session is recorded.
+        recording: Option<String>,
     },
     SessionEnded {
         peer_id: String,
@@ -90,6 +92,9 @@ pub struct ServeConfig {
     /// Root of the shared folder for file transfer. None disables file verbs.
     pub share_root: Option<PathBuf>,
     pub accept: AcceptPolicy,
+    /// Where forced stranger recordings go (R2). None means strangers are
+    /// refused, because a stranger session must never run unrecorded.
+    pub record_dir: Option<PathBuf>,
     /// Indicator feed. Sends never block the session; a closed panel is ignored.
     pub events: Option<mpsc::Sender<HostEvent>>,
 }
@@ -391,6 +396,44 @@ pub fn serve_one(
     serve_stream(stream, &addr.to_string(), cfg, signing, store)
 }
 
+/// Size cap for one forced stranger recording. Reaching it ends the session.
+pub const STRANGER_RECORDING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Raw frames are self-contained, so a stranger recording keeps one every 5 s.
+/// H.264 packets are all kept: P-frames need their references.
+pub const RAW_RECORD_INTERVAL_MS: u64 = 5_000;
+
+/// Recording file name from a peer-supplied id: only [A-Za-z0-9_-], at most 24
+/// characters, so the remote side cannot steer the path.
+pub fn recording_file_name(peer_id: &str, now: chrono::DateTime<Utc>) -> String {
+    let safe: String = peer_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    let safe = if safe.is_empty() {
+        "peer".to_string()
+    } else {
+        safe
+    };
+    format!("{}_{safe}.tetherrec", now.format("%Y%m%d-%H%M%SZ"))
+}
+
+fn open_recording(
+    dir: &std::path::Path,
+    header: &tethercraft_codec::rec::RecHeader,
+) -> Result<(tethercraft_codec::rec::RecWriter, PathBuf), TetherError> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| TetherError::Invalid(format!("recordings dir: {e}")))?;
+    let base = recording_file_name(&header.peer_id, Utc::now());
+    let mut path = dir.join(&base);
+    let mut n = 1;
+    while path.exists() && n < 100 {
+        path = dir.join(base.replace(".tetherrec", &format!("_{n}.tetherrec")));
+        n += 1;
+    }
+    let w = tethercraft_codec::rec::RecWriter::create(&path, header, STRANGER_RECORDING_CAP_BYTES)?;
+    Ok((w, path))
+}
 /// Run one full session over an already-connected socket (direct accept or
 /// relay-claimed). Shared by the LAN path and the relay path.
 pub fn serve_stream(
@@ -422,6 +465,9 @@ pub fn serve_stream(
     // Gate run inside the handshake, before SessionStart: pin, blocklist, then
     // the accept policy. Remembers the stored tier for the session below.
     let gate_tier: std::cell::RefCell<Option<(String, bool)>> = std::cell::RefCell::new(None);
+    #[allow(clippy::type_complexity)]
+    let gate_rec: std::cell::RefCell<Option<(tethercraft_codec::rec::RecWriter, PathBuf)>> =
+        std::cell::RefCell::new(None);
     let gate = |peer_id: &str, key: &[u8; 32]| -> Result<(), TetherError> {
         let peer_hex = hex::encode(key);
         if let Some(pin) = &cfg.pin_key {
@@ -459,6 +505,30 @@ pub fn serve_stream(
             return Err(TetherError::Denied(
                 "gate: declined-by-host-user".to_string(),
             ));
+        }
+        if tier == "stranger" {
+            // R2: forced local recording, fail closed before SessionStart.
+            let Some(dir) = &cfg.record_dir else {
+                return Err(TetherError::Denied(
+                    "gate: recording-unavailable".to_string(),
+                ));
+            };
+            let header = tethercraft_codec::rec::RecHeader {
+                codec: cfg.codec.clone(),
+                host_id: my_id.clone(),
+                peer_id: peer_id.to_string(),
+                peer_key_hex: peer_hex.clone(),
+                tier: tier.clone(),
+                started_utc: Utc::now().to_rfc3339(),
+            };
+            match open_recording(dir, &header) {
+                Ok(r) => *gate_rec.borrow_mut() = Some(r),
+                Err(_) => {
+                    return Err(TetherError::Denied(
+                        "gate: recording-unavailable".to_string(),
+                    ))
+                }
+            }
         }
         *gate_tier.borrow_mut() = Some((tier, first_contact));
         Ok(())
@@ -518,12 +588,26 @@ pub fn serve_stream(
         let _ = store.add_peer(&auth.peer_id, None, &peer_hex, None);
     }
     let end_flag = Arc::new(AtomicBool::new(false));
+    let (mut recorder, rec_path) = match gate_rec.borrow_mut().take() {
+        Some((w, p)) => (Some(w), Some(p.display().to_string())),
+        None => (None, None),
+    };
+    if let Some(path) = &rec_path {
+        audit(
+            store,
+            &auth.peer_id,
+            "recording",
+            &format!("started {path}"),
+        );
+    }
+    let mut next_raw_ms = 0u64;
     if let Some(tx) = &cfg.events {
         let _ = tx.send(HostEvent::SessionStarted {
             peer_id: auth.peer_id.clone(),
             tier: known_tier.clone(),
             words: tethercraft_net::fingerprint_words(&auth.peer_key).join(" "),
             end: end_flag.clone(),
+            recording: rec_path.clone(),
         });
     }
     let mut host = Host::new();
@@ -611,6 +695,28 @@ pub fn serve_stream(
                         report.ended = "frame-send-failed".to_string();
                         send_failed = true;
                         break;
+                    }
+                    if let Some(rec) = recorder.as_mut() {
+                        let ts = started.elapsed().as_millis() as u64;
+                        let kind_byte = match env.kind {
+                            MessageKind::FrameH264 => Some(tethercraft_codec::rec::REC_KIND_H264),
+                            MessageKind::Frame if ts >= next_raw_ms => {
+                                next_raw_ms = ts + RAW_RECORD_INTERVAL_MS;
+                                Some(tethercraft_codec::rec::REC_KIND_RAW)
+                            }
+                            _ => None,
+                        };
+                        if let Some(k) = kind_byte {
+                            let mut rec_payload = Vec::with_capacity(1 + env.payload.len());
+                            rec_payload.push(k);
+                            rec_payload.extend_from_slice(&env.payload);
+                            if rec.push(ts, &rec_payload).is_err() {
+                                // R2: a stranger session never continues unrecorded.
+                                report.ended = "recording-limit-reached".to_string();
+                                send_failed = true;
+                                break;
+                            }
+                        }
                     }
                     report.frames_sent = report.frames_sent.saturating_add(1);
                     if fallback {
@@ -1025,6 +1131,14 @@ pub fn serve_stream(
 
     let end = Envelope::new(MessageKind::SessionEnd, my_pub, Vec::new());
     let _ = sess.send_envelope(&end);
+    if let Some(rec) = recorder.take() {
+        let frames = rec.frames;
+        let detail = match rec.finish() {
+            Ok(bytes) => format!("{frames} records, {bytes} bytes"),
+            Err(e) => format!("close failed: {e}"),
+        };
+        audit(store, &auth.peer_id, "recording", &detail);
+    }
     audit(store, &auth.peer_id, "session-end", &report.ended);
     if let Some(tx) = &cfg.events {
         let _ = tx.send(HostEvent::SessionEnded {
@@ -1103,6 +1217,7 @@ mod tests {
             codec: "h264".to_string(),
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
+            record_dir: Some(test_rec_dir()),
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1192,6 +1307,7 @@ mod tests {
             codec: "h264".to_string(),
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
+            record_dir: Some(test_rec_dir()),
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1279,6 +1395,7 @@ mod tests {
             codec: "raw".to_string(),
             pin_key: None,
             share_root: None,
+            record_dir: Some(test_rec_dir()),
             accept,
             events,
         }
@@ -1305,6 +1422,8 @@ mod tests {
         if auth.is_ok() {
             after(&mut sess);
         }
+        // Hang up so the host loop sees the peer leave before we join it.
+        drop(sess);
         let report = handle.join().unwrap_or_else(|_| SessionReport {
             peer_id: String::new(),
             frames_sent: 0,
@@ -1372,6 +1491,75 @@ mod tests {
         assert!(auth.is_ok());
         assert_eq!(report.ended, "ended-by-host-user");
     }
+    #[test]
+    fn stranger_session_is_recorded_to_disk() {
+        let dir = test_rec_dir().join("stranger");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let ask: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let mut cfg = gate_cfg(0, AcceptPolicy::Prompt(ask), None);
+        cfg.record_dir = Some(dir.clone());
+        let (auth, report) = gate_run(cfg, store, |sess| {
+            let _ = sess.set_frame_timeouts();
+            for _ in 0..20 {
+                match sess.recv_envelope() {
+                    Ok(env) if env.kind == MessageKind::Frame => break,
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        assert!(auth.is_ok());
+        assert!(report.frames_sent >= 1);
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert_eq!(files.len(), 1, "one recording per stranger session");
+        let bytes = std::fs::read(&files[0]).unwrap_or_default();
+        let (header, _) = must(tethercraft_codec::rec::read_header(&bytes));
+        let header = header.unwrap_or_else(|| tethercraft_codec::rec::RecHeader {
+            codec: String::new(),
+            host_id: String::new(),
+            peer_id: String::new(),
+            peer_key_hex: String::new(),
+            tier: String::new(),
+            started_utc: String::new(),
+        });
+        assert_eq!(header.tier, "stranger");
+        assert_eq!(header.peer_id, "ctrl");
+        let records = must(tethercraft_codec::rec::play_back(&bytes));
+        assert!(!records.is_empty());
+        assert_eq!(records[0].payload[0], tethercraft_codec::rec::REC_KIND_RAW);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stranger_refused_when_recording_is_unavailable() {
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let ask: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let mut cfg = gate_cfg(0, AcceptPolicy::Prompt(ask), None);
+        cfg.record_dir = None;
+        let (auth, report) = gate_run(cfg, store, |_| {});
+        assert!(auth.is_err());
+        assert_eq!(report.ended, "recording-unavailable");
+        assert_eq!(report.frames_sent, 0);
+    }
+
+    #[test]
+    fn recording_name_cannot_escape_the_directory() {
+        let now = Utc::now();
+        let n = recording_file_name("..\\..\\Windows/evil:name*", now);
+        assert!(!n.contains('/') && !n.contains('\\') && !n.contains(':') && !n.contains(".."));
+        assert!(n.ends_with("_Windowsevilname.tetherrec"), "{n}");
+        assert!(recording_file_name("", now).ends_with("_peer.tetherrec"));
+    }
+
+    fn test_rec_dir() -> PathBuf {
+        let mut d = std::env::temp_dir();
+        d.push(format!("tether-rec-test-{}", std::process::id()));
+        d
+    }
+
     fn gate_always_on() -> bool {
         true
     }
@@ -1396,6 +1584,7 @@ mod tests {
             codec: "raw".to_string(),
             pin_key: None,
             share_root: None,
+            record_dir: Some(test_rec_dir()),
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1438,6 +1627,7 @@ mod tests {
             codec: "raw".to_string(),
             pin_key: None,
             share_root: Some(dir.clone()),
+            record_dir: Some(test_rec_dir()),
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };

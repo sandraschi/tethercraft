@@ -131,8 +131,13 @@ Progress 2026-11-28 (Claude):
 - Panel is excluded from screen capture (WDA_EXCLUDEFROMCAPTURE, verified 0x11 on
   Goliath) and a global emergency hotkey Ctrl+Alt+Shift+E ends the live session from
   any window (falls back to focus-only if another program holds the chord).
-- Still open in A2: forced recording for strangers, R4/R5/R6 wiring, siren;
-  A3 user-session helper.
+- R2 recording done: every stranger session is recorded to
+  `%LOCALAPPDATA%\tethercraft\recordings\*.tetherrec` (format v2, JSON header, streamed
+  to disk, all H.264 packets, raw frames every 5 s, 2 GiB cap ends the session). If the
+  file cannot be created the stranger is refused before `SessionStart`. Shown on the
+  host panel; `tethercraft recordings info <file>` reads one back.
+- Still open in A2: R4/R5/R6 wiring, siren; A3 user-session helper; a player for
+  recordings (info only today).
 
 A1. CI green (0.5 day). Fix the dead-code error with a `cfg(windows)` or a real use of
 `frame_no`; confirm the Windows leg; add `cargo deny check` and an `xtask ci` call.

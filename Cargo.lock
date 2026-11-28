@@ -3553,6 +3553,7 @@ dependencies = [
  "egui",
  "openh264",
  "serde",
+ "serde_json",
  "tethercraft-core",
  "thiserror 2.0.21",
 ]
