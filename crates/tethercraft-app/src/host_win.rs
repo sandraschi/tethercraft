@@ -1,7 +1,7 @@
 //! Win32 pieces of the host panel: capture exclusion and the global
 //! emergency hotkey. Kept tiny and isolated because they need `unsafe`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 /// Emergency key that ends the live session from any window.
@@ -39,6 +39,7 @@ pub fn spawn_hotkey(hit: Arc<AtomicBool>, wake: Box<dyn Fn() + Send>) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
     };
+    use std::sync::atomic::Ordering;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
     const VK_E: u32 = 0x45;
     let (tx, rx) = std::sync::mpsc::channel();
