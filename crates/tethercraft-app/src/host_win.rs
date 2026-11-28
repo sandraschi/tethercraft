@@ -36,10 +36,10 @@ pub fn exclude_from_capture(_handle: raw_window_handle::RawWindowHandle) -> bool
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub fn spawn_hotkey(hit: Arc<AtomicBool>, wake: Box<dyn Fn() + Send>) -> bool {
+    use std::sync::atomic::Ordering;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
     };
-    use std::sync::atomic::Ordering;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
     const VK_E: u32 = 0x45;
     let (tx, rx) = std::sync::mpsc::channel();
