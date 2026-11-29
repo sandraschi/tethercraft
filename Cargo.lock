@@ -3517,6 +3517,7 @@ version = "0.9.0"
 dependencies = [
  "chrono",
  "clap",
+ "ed25519-dalek",
  "eframe",
  "hex",
  "raw-window-handle",

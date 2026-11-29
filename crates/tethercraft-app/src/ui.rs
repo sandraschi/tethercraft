@@ -506,6 +506,9 @@ impl ControllerUi {
         };
         self.onboarding_open = false;
         self.outgoing_only = marker.active(now);
+        if yes_or_unsure && !cfg!(test) {
+            crate::siren::sound();
+        }
         if let Some(path) = &self.marker_path {
             let _ = std::fs::write(path, render_marker(&marker));
         }

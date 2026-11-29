@@ -11,6 +11,8 @@ mod help;
 mod host_panel;
 mod host_win;
 mod service;
+mod session_helper;
+mod siren;
 mod ui;
 
 #[derive(Parser)]
@@ -159,6 +161,10 @@ enum Cmd {
         /// promoted to trusted_helper or managed are admitted.
         #[arg(long, default_value_t = false)]
         no_ui: bool,
+        /// Read password and identity key as JSON from stdin. Used by the
+        /// Windows service when it starts the per-session helper.
+        #[arg(long, default_value_t = false)]
+        secrets_stdin: bool,
     },
     Serve {
         peer: String,
@@ -255,6 +261,15 @@ enum RecordOp {
     },
     /// Show who and what a .tetherrec file recorded, and check it reads back.
     Info { file: String },
+}
+
+/// settings.txt next to the store (`siren=off` and friends).
+fn settings_path() -> std::path::PathBuf {
+    let store = store_path();
+    match std::path::Path::new(&store).parent() {
+        Some(d) => d.join("settings.txt"),
+        None => std::path::PathBuf::from("settings.txt"),
+    }
 }
 
 /// Default local recordings directory next to the store.
@@ -1603,6 +1618,7 @@ fn run() -> Result<(), TetherError> {
             identity_file,
             share,
             no_ui,
+            secrets_stdin,
         } => {
             if fps == 0 || fps > 60 {
                 return Err(TetherError::Invalid("fps must be 1..=60".to_string()));
@@ -1620,7 +1636,24 @@ fn run() -> Result<(), TetherError> {
                     ));
                 }
             }
-            let password = load_password(cli.password_file.as_deref())?;
+            // The service helper gets password and machine identity over stdin.
+            let injected = if secrets_stdin {
+                if cli.password_file.is_some() {
+                    return Err(TetherError::Invalid(
+                        "use either --secrets-stdin or --password-file".to_string(),
+                    ));
+                }
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                    .map_err(|e| TetherError::Invalid(format!("stdin: {e}")))?;
+                Some(service::parse_launch_secrets(&text)?)
+            } else {
+                None
+            };
+            let password = match &injected {
+                Some((pw, _, _)) => pw.clone(),
+                None => load_password(cli.password_file.as_deref())?,
+            };
             if password.is_empty() {
                 return Err(TetherError::Invalid("empty password".to_string()));
             }
@@ -1635,12 +1668,16 @@ fn run() -> Result<(), TetherError> {
                     .unwrap_or(std::path::Path::new("."))
                     .join("host_identity.key"),
             };
-            let (signing, fresh) = tethercraft_host::serve::load_or_create_identity(&id_path)?;
+            let (signing, fresh) = match &injected {
+                Some((_, key, _)) => (ed25519_dalek::SigningKey::from_bytes(key), false),
+                None => tethercraft_host::serve::load_or_create_identity(&id_path)?,
+            };
             let pubkey = tethercraft_net::public_key_bytes(&signing);
             let id = hex::encode(pubkey);
             // R5 signal: a host identity younger than 48 h means a fresh install,
             // the typical state when a caller just talked someone into installing.
-            let young_install = fresh
+            let young_install = injected.as_ref().is_some_and(|(_, _, y)| *y)
+                || fresh
                 || std::fs::metadata(&id_path)
                     .and_then(|m| m.created())
                     .ok()

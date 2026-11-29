@@ -149,6 +149,9 @@ impl HostPanel {
                 if let Some(live) = self.live.as_mut() {
                     live.risk = Some((score, reasons));
                     self.raise = true;
+                    if !cfg!(test) {
+                        crate::siren::sound();
+                    }
                 }
             }
             HostEvent::Blocked { evidence } => {

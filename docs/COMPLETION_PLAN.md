@@ -146,8 +146,18 @@ Progress 2026-11-28 (Claude):
   Limits: browser pages are recognised by window title only (no UI Automation URL
   read yet); `ExecutableDownload` and `BlankingRequested` are never raised because
   strangers cannot transfer files or blank the screen in the first place.
-- Still open in A2: siren; A3 user-session helper; a player for recordings
-  (info only today).
+- Siren done: a generated two-tone wail (no asset, no new crate, Win32 PlaySound)
+  when R1 is answered "Yes / not sure" and when an R5 warning fires. On by default;
+  `siren=off` in `settings.txt` next to the store turns it off.
+- A3 implemented (needs a live check as SYSTEM): the service's default `mode` is now
+  `helper`. Instead of hosting from session 0 it starts `tethercraft host --secrets-stdin`
+  in the active console session as the logged-on user (WTSQueryUserToken,
+  CreateProcessAsUserW on winsta0\default), handing password, machine identity key and
+  the young-install flag over a stdin pipe. It relaunches on crash (with backoff) and on
+  console session change, respects a deliberate panel close until the next logon, and
+  stops the helper with the service. Same host key in every session. `mode: "direct"`
+  keeps the old session-0 behaviour. Not covered: RDP sessions, logon screen, UAC, SAS.
+- Still open: a player for recordings (info only today).
 
 A1. CI green (0.5 day). Fix the dead-code error with a `cfg(windows)` or a real use of
 `frame_no`; confirm the Windows leg; add `cargo deny check` and an `xtask ci` call.

@@ -79,3 +79,23 @@ pub fn spawn_hotkey(hit: Arc<AtomicBool>, wake: Box<dyn Fn() + Send>) -> bool {
 pub fn spawn_hotkey(_hit: Arc<AtomicBool>, _wake: Box<dyn Fn() + Send>) -> bool {
     false
 }
+
+/// Play an in-memory WAV asynchronously. The buffer must outlive playback,
+/// hence `'static`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn play_wav_async(wav: &'static [u8]) {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    // SAFETY: SND_MEMORY reads the WAV from this pointer; the slice is 'static,
+    // so it stays valid for the whole asynchronous playback.
+    unsafe {
+        PlaySoundW(
+            wav.as_ptr() as *const u16,
+            std::ptr::null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn play_wav_async(_wav: &'static [u8]) {}

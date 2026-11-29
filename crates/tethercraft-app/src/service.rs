@@ -33,6 +33,17 @@ pub struct FileConfig {
     pub share: Option<String>,
     pub password_file: String,
     pub via: Option<String>,
+    /// `helper` (default): host in the logged-on user's session through a
+    /// per-session helper. `direct`: host from session 0 (no screen capture,
+    /// no prompt, promoted peers only); kept for headless machines.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceMode {
+    Helper,
+    Direct,
 }
 
 pub struct ResolvedHost {
@@ -46,6 +57,10 @@ pub struct ResolvedHost {
     pub share: Option<PathBuf>,
     pub password: Vec<u8>,
     pub via: Option<String>,
+    /// Grants exactly as written in the config, passed through to the helper.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub grants_spec: String,
+    pub mode: ServiceMode,
 }
 
 pub fn default_config_path() -> Result<PathBuf, TetherError> {
@@ -140,9 +155,16 @@ pub fn resolve_from_file(path: &Path) -> Result<ResolvedHost, TetherError> {
     if password.is_empty() {
         return Err(TetherError::Invalid("empty password".to_string()));
     }
-    let grants = match cfg.grants {
-        Some(g) => parse_grants(&g)?,
-        None => Vec::new(),
+    let grants_spec = cfg.grants.clone().unwrap_or_default();
+    let grants = parse_grants(&grants_spec)?;
+    let mode = match cfg.mode.as_deref().map(str::trim) {
+        None | Some("") | Some("helper") => ServiceMode::Helper,
+        Some("direct") => ServiceMode::Direct,
+        Some(other) => {
+            return Err(TetherError::Invalid(format!(
+                "mode must be helper or direct, not {other}"
+            )))
+        }
     };
     let identity_file = match cfg.identity_file {
         Some(p) => PathBuf::from(p),
@@ -162,7 +184,168 @@ pub fn resolve_from_file(path: &Path) -> Result<ResolvedHost, TetherError> {
         share: cfg.share.map(PathBuf::from),
         password,
         via: cfg.via,
+        grants_spec,
+        mode,
     })
+}
+
+/// What the service hands a helper on stdin. Hex so any password bytes survive.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LaunchSecrets {
+    pub password_hex: String,
+    pub identity_hex: String,
+    pub young_install: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn render_launch_secrets(password: &[u8], identity: &[u8; 32], young_install: bool) -> String {
+    serde_json::to_string(&LaunchSecrets {
+        password_hex: hex::encode(password),
+        identity_hex: hex::encode(identity),
+        young_install,
+    })
+    .unwrap_or_default()
+}
+
+/// (password, identity key, young_install) from `host --secrets-stdin`.
+pub fn parse_launch_secrets(text: &str) -> Result<(Vec<u8>, [u8; 32], bool), TetherError> {
+    let s: LaunchSecrets = serde_json::from_str(text.trim())
+        .map_err(|e| TetherError::Invalid(format!("launch secrets: {e}")))?;
+    let password = hex::decode(&s.password_hex)
+        .map_err(|_| TetherError::Invalid("launch secrets: bad password".to_string()))?;
+    if password.is_empty() {
+        return Err(TetherError::Invalid("empty password".to_string()));
+    }
+    let key: [u8; 32] = hex::decode(&s.identity_hex)
+        .ok()
+        .and_then(|k| k.try_into().ok())
+        .ok_or_else(|| TetherError::Invalid("launch secrets: bad identity key".to_string()))?;
+    Ok((password, key, s.young_install))
+}
+
+/// Arguments for the per-session helper: the same host the config describes,
+/// with secrets on stdin. `--via` is a global flag and goes first.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn helper_args(p: &ResolvedHost) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    if let Some(v) = &p.via {
+        a.push("--via".to_string());
+        a.push(v.clone());
+    }
+    for x in [
+        "host".to_string(),
+        "--port".to_string(),
+        p.port.to_string(),
+        "--fps".to_string(),
+        p.fps.to_string(),
+        "--codec".to_string(),
+        p.codec.clone(),
+        "--secrets-stdin".to_string(),
+    ] {
+        a.push(x);
+    }
+    if !p.grants_spec.trim().is_empty() {
+        a.push("--grants".to_string());
+        a.push(p.grants_spec.clone());
+    }
+    if p.fake_frames {
+        a.push("--fake-frames".to_string());
+    }
+    if let Some(pin) = &p.pin_key {
+        a.push("--pin-key".to_string());
+        a.push(pin.clone());
+    }
+    if let Some(share) = &p.share {
+        a.push("--share".to_string());
+        a.push(share.display().to_string());
+    }
+    a
+}
+
+/// True when the identity file is younger than 48 h (R5 YoungInstall).
+pub fn identity_is_young(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.created())
+        .ok()
+        .and_then(|c| c.elapsed().ok())
+        .is_some_and(|age| age < std::time::Duration::from_secs(48 * 3600))
+}
+
+/// Keep a helper running in the active console session until `stop`.
+#[cfg(windows)]
+fn run_helper_supervisor(
+    params: &ResolvedHost,
+    identity: [u8; 32],
+    young_install: bool,
+    stop: Arc<AtomicBool>,
+) -> Result<(), TetherError> {
+    use crate::session_helper::{self as sh, HelperState, SupervisorStep};
+    let exe = std::env::current_exe()
+        .map_err(|e| TetherError::Invalid(format!("own exe path: {e}")))?
+        .display()
+        .to_string();
+    let args = helper_args(params);
+    let secrets = render_launch_secrets(&params.password, &identity, young_install);
+    let mut current: Option<sh::Helper> = None;
+    let mut closed_in: Option<u32> = None;
+    let mut backoff = 0u32;
+    while !stop.load(Ordering::Relaxed) {
+        let console = sh::active_console_session();
+        let cur = current.as_ref().map(|h| (h.session, h.state()));
+        if let Some((s, HelperState::Closed)) = cur {
+            if closed_in != Some(s) {
+                eprintln!("helper closed by the user in session {s}; waiting for the next logon");
+            }
+            closed_in = Some(s);
+        }
+        if let Some((s, HelperState::Failed(code))) = cur {
+            eprintln!("helper in session {s} exited with {code}; relaunching");
+            backoff = (backoff + 1).min(5);
+        }
+        if closed_in.is_some() && console.is_some() && closed_in != console {
+            closed_in = None;
+        }
+        match sh::decide(console, cur, closed_in) {
+            SupervisorStep::Keep => {}
+            SupervisorStep::Idle => {
+                if let Some(h) = current.take() {
+                    h.stop();
+                }
+            }
+            SupervisorStep::Launch(s) => {
+                if let Some(h) = current.take() {
+                    h.stop();
+                }
+                match sh::launch_in_session(s, &exe, &args, secrets.as_bytes()) {
+                    Ok(h) => {
+                        println!("helper started in console session {s}");
+                        current = Some(h);
+                    }
+                    Err(e) => {
+                        eprintln!("helper launch in session {s} failed: {e}");
+                        backoff = (backoff + 1).min(5);
+                    }
+                }
+            }
+        }
+        // 2 s per tick, longer while things keep failing; stay responsive to stop.
+        for _ in 0..(8 * (1 + backoff)) {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if matches!(
+            current.as_ref().map(|h| h.state()),
+            Some(HelperState::Running)
+        ) {
+            backoff = 0;
+        }
+    }
+    if let Some(h) = current.take() {
+        h.stop();
+    }
+    Ok(())
 }
 
 fn report(json: bool, report: &tethercraft_host::serve::SessionReport) {
@@ -210,6 +393,22 @@ pub fn run_host_service(
     let words = tethercraft_net::fingerprint_words(&pubkey).join(" ");
     if fresh {
         eprintln!("new host identity generated: VERIFY these words out of band on first connect");
+    }
+    if params.mode == ServiceMode::Helper {
+        println!("host id {id}, words: {words}; hosting through the per-session helper");
+        let young = fresh || identity_is_young(&params.identity_file);
+        #[cfg(windows)]
+        {
+            let _ = json;
+            return run_helper_supervisor(&params, signing.to_bytes(), young, stop);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (json, young, stop);
+            return Err(TetherError::NotImplemented(
+                "the per-session helper needs Windows".to_string(),
+            ));
+        }
     }
     let store = tethercraft_store::Store::open_file(&store_path())
         .map_err(|e| TetherError::Invalid(format!("store: {e}")))?;
@@ -301,6 +500,7 @@ fn template_config() -> String {
         share: None,
         password_file: String::new(),
         via: None,
+        mode: Some("helper".to_string()),
     };
     serde_json::to_string_pretty(&example).unwrap_or_else(|_| String::from("{}"))
 }
@@ -555,3 +755,56 @@ mod imp {
 #[cfg(windows)]
 pub use imp::run_dispatcher;
 pub use imp::{install, start_svc, stop_svc, uninstall};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolved() -> ResolvedHost {
+        ResolvedHost {
+            port: 21120,
+            grants: Vec::new(),
+            fps: 10,
+            fake_frames: false,
+            codec: "h264".to_string(),
+            pin_key: None,
+            identity_file: PathBuf::from("id.key"),
+            share: Some(PathBuf::from("C:\\Shared Stuff")),
+            password: b"pw".to_vec(),
+            via: Some("relay.example:21116".to_string()),
+            grants_spec: "keyboard,touch".to_string(),
+            mode: ServiceMode::Helper,
+        }
+    }
+
+    #[test]
+    fn launch_secrets_roundtrip_and_reject_garbage() {
+        let text = render_launch_secrets(b"p\x00w\"x", &[7u8; 32], true);
+        assert!(!text.contains("p\u{0}w"), "password must not appear raw");
+        let back = parse_launch_secrets(&text);
+        assert!(matches!(&back, Ok((pw, key, true)) if pw == b"p\x00w\"x" && *key == [7u8; 32]));
+        assert!(parse_launch_secrets("{}").is_err());
+        assert!(parse_launch_secrets(&render_launch_secrets(b"", &[1u8; 32], false)).is_err());
+        let short = r#"{"password_hex":"7077","identity_hex":"0102","young_install":false}"#;
+        assert!(parse_launch_secrets(short).is_err());
+    }
+
+    #[test]
+    fn helper_args_carry_the_config_but_never_the_secret() {
+        let a = helper_args(&resolved());
+        assert_eq!(
+            &a[0..2],
+            &["--via".to_string(), "relay.example:21116".to_string()]
+        );
+        assert_eq!(a[2], "host");
+        assert!(a.contains(&"--secrets-stdin".to_string()));
+        let joined = a.join(" ");
+        assert!(joined.contains("--grants keyboard,touch"));
+        assert!(joined.contains("--share C:\\Shared Stuff"));
+        assert!(
+            !a.iter().any(|x| x == "pw"),
+            "password must never be an argument"
+        );
+        assert!(!a.iter().any(|x| x == "--password-file"));
+    }
+}
