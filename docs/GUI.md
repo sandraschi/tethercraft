@@ -1,8 +1,20 @@
 # Controller window
 
 `tethercraft` with no args (or `tethercraft gui`, or double-clicking
-`start.bat`) opens the native egui window. Five sections in the top tab bar,
-Board / Session / Chat / Settings / Help, plus a sidebar and an audit tail.
+`start.bat`) opens the native egui window. A top menu bar (Session, Edit,
+View, Command, Window, Help with the five standard dialogs), five tabbed
+sections, Board / Session / Chat / Settings / Help, plus a sidebar and an
+audit tail.
+
+## Menu bar
+
+Session (connect selected, end session, quit), Edit (copy peer ID, clear
+selection), View (section tabs, sidebar and audit toggles, zoom),
+Command (screenshot the on-screen frame to a temp file, open Chat, summarize
+the session with the LLM, command palette), Window (sidebar and audit
+toggles), Help (command palette, keyboard shortcuts, project files & docs,
+licenses & notices, about TetherCraft). `Ctrl+,` opens Settings, `Ctrl+B`
+toggles the sidebar.
 
 ## Board: the peer kanban
 
@@ -33,11 +45,12 @@ failing silently.
 
 ## Settings: appearance, chat LLM, about
 
-- **Appearance**: five console skins (Tether Dark default, Club Dark,
-  Midnight Ops, Daylight Booth, Synthwave Outrun), five procedural
-  backdrops (Solid, Brushed Metal, Carbon Weave, Starfield, Sparkle Club),
-  backdrop intensity and card opacity sliders. Persisted to `ui.json` next
-  to the store; Daylight Booth keeps full contrast for bright rooms.
+- **Appearance**: six console skins (Tether Dark default, Club Dark,
+  Midnight Ops, Daylight Booth, Synthwave Outrun, Baroque Velvet & Gold),
+  six procedural backdrops (Solid, Brushed Metal, Carbon Weave, Starfield,
+  Sparkle Club, Gold Damask), backdrop intensity and card opacity sliders.
+  Persisted to `ui.json` next to the store; Daylight Booth keeps full
+  contrast for bright rooms.
 - **Chat & LLM**: endpoint (default local Ollama `http://127.0.0.1:11434`)
   plus model name, saved to `ui.json`. No model is bundled and nothing
   phones home; with no model set the buttons say so.

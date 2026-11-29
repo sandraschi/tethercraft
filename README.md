@@ -44,7 +44,7 @@ Live today: E2E-encrypted sessions (32.5 fps 1080p H.264 loopback measured), GUI
 | Doc | What |
 |---|---|
 | [INSTALL.md](INSTALL.md) | Install, host setup, service, MCP, uninstall |
-| [docs/GUI.md](docs/GUI.md) | Window sections, peer kanban, chat, skins, settings, LLM |
+| [docs/GUI.md](docs/GUI.md) | Window, menu bar, peer kanban, chat, skins/backdrops, settings, LLM |
 | [docs/TOOLS.md](docs/TOOLS.md) | Every CLI verb with flags and permissions |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Passwords, identity, store, ports, service config |
 | [docs/FEATURES.md](docs/FEATURES.md) | Feature matrix vs PRD, what closed, closing plan, real blockers |
