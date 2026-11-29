@@ -136,8 +136,18 @@ Progress 2026-11-28 (Claude):
   to disk, all H.264 packets, raw frames every 5 s, 2 GiB cap ends the session). If the
   file cannot be created the stranger is refused before `SessionStart`. Shown on the
   host panel; `tethercraft recordings info <file>` reads one back.
-- Still open in A2: R4/R5/R6 wiring, siren; A3 user-session helper; a player for
-  recordings (info only today).
+- R4/R5/R6 wired into stranger sessions: a foreground-window sensor (title plus
+  program, every 300 ms) feeds `shield.rs` and `risk.rs`. Bank, payment or password
+  window in front: the caller gets opaque masked frames and its input is refused.
+  Risk score at 50 or more (for example fresh install plus a command window): input
+  frozen, screen masked, capture-excluded warning raised on the host panel with
+  "End session and block this caller" or "I know this person, continue". Block
+  bans the device key and writes `<recording>.evidence.json` (signals plus audit).
+  Limits: browser pages are recognised by window title only (no UI Automation URL
+  read yet); `ExecutableDownload` and `BlankingRequested` are never raised because
+  strangers cannot transfer files or blank the screen in the first place.
+- Still open in A2: siren; A3 user-session helper; a player for recordings
+  (info only today).
 
 A1. CI green (0.5 day). Fix the dead-code error with a `cfg(windows)` or a real use of
 `frame_no`; confirm the Windows leg; add `cargo deny check` and an `xtask ci` call.

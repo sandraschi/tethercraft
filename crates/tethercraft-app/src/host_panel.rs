@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use tethercraft_core::TetherError;
-use tethercraft_host::serve::{AcceptDecision, AcceptFn, AcceptRequest, HostEvent};
+use tethercraft_host::serve::{AcceptDecision, AcceptFn, AcceptRequest, HostEvent, SessionControl};
 
 /// Below the controller's 30 s handshake read timeout, so a late answer can
 /// never arrive after the controller already gave up.
@@ -55,9 +55,13 @@ struct LiveSession {
     peer_id: String,
     tier: String,
     words: String,
-    end: Arc<AtomicBool>,
+    control: Arc<SessionControl>,
     since: Instant,
     recording: Option<String>,
+    /// R4: title of the window currently hidden from the caller.
+    shield: Option<String>,
+    /// R5: open risk warning (score, signal names).
+    risk: Option<(u8, Vec<String>)>,
 }
 
 pub struct HostPanel {
@@ -69,6 +73,10 @@ pub struct HostPanel {
     live: Option<LiveSession>,
     last_ended: Option<String>,
     zoom: f32,
+    /// R6: where the last evidence bundle went.
+    last_blocked: Option<String>,
+    /// Bring the window to the front on the next frame (risk warning).
+    raise: bool,
     /// Set by the global hotkey thread.
     hotkey_hit: Arc<AtomicBool>,
     hotkey_global: bool,
@@ -91,6 +99,8 @@ impl HostPanel {
             live: None,
             last_ended: None,
             zoom: 1.0,
+            last_blocked: None,
+            raise: false,
             hotkey_hit: Arc::new(AtomicBool::new(false)),
             hotkey_global: false,
             capture_hidden: false,
@@ -116,16 +126,35 @@ impl HostPanel {
                 peer_id,
                 tier,
                 words,
-                end,
+                control,
                 recording,
             } => {
                 self.live = Some(LiveSession {
                     peer_id,
                     tier,
                     words,
-                    end,
+                    control,
                     since: now,
                     recording,
+                    shield: None,
+                    risk: None,
+                });
+            }
+            HostEvent::Shield { on, window } => {
+                if let Some(live) = self.live.as_mut() {
+                    live.shield = on.then_some(window);
+                }
+            }
+            HostEvent::RiskAlert { score, reasons } => {
+                if let Some(live) = self.live.as_mut() {
+                    live.risk = Some((score, reasons));
+                    self.raise = true;
+                }
+            }
+            HostEvent::Blocked { evidence } => {
+                self.last_blocked = Some(match evidence {
+                    Some(p) => format!("caller blocked; evidence saved to {p}"),
+                    None => "caller blocked (no evidence file could be written)".to_string(),
                 });
             }
             HostEvent::SessionEnded { peer_id, ended } => {
@@ -152,7 +181,22 @@ impl HostPanel {
 
     fn end_live(&mut self) {
         if let Some(live) = &self.live {
-            live.end.store(true, Ordering::Relaxed);
+            live.control.end.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// R6: end the session, block the caller's device key, save evidence.
+    fn block_live(&mut self) {
+        if let Some(live) = &self.live {
+            live.control.block.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// R5: the local user read the warning and continues on purpose.
+    fn continue_after_risk(&mut self) {
+        if let Some(live) = self.live.as_mut() {
+            live.control.risk_continue.store(true, Ordering::Relaxed);
+            live.risk = None;
         }
     }
 
@@ -213,37 +257,88 @@ impl HostPanel {
             return;
         };
         let mins = now.duration_since(live.since).as_secs() / 60;
-        let mut end = false;
-        egui::Frame::new()
-            .fill(egui::Color32::from_rgb(110, 0, 0))
-            .stroke(egui::Stroke::new(3.0_f32, egui::Color32::WHITE))
-            .inner_margin(12.0)
-            .show(ui, |ui| {
-                ui.heading("SOMEONE IS CONNECTED TO THIS PC");
-                ui.label(format!("device: {}", live.peer_id));
-                ui.label(format!("trust: {}   connected {mins} min", live.tier));
-                ui.label(format!("their words: {}", live.words));
-                match &live.recording {
-                    Some(path) => ui.label(format!("Recorded on this PC: {path}")),
-                    None => ui.label("Not recorded (trusted peer)"),
-                };
-                ui.add_space(8.0);
-                let b = egui::Button::new(egui::RichText::new("End session").size(22.0))
-                    .fill(egui::Color32::BLACK);
-                if ui.add(b).clicked() {
-                    end = true;
-                }
-                ui.small(if self.hotkey_global {
-                    format!("Emergency key from any window: {}", crate::host_win::HOTKEY_LABEL)
-                } else {
-                    format!(
-                        "Emergency key (another program holds the global one, so click here first): {}",
-                        crate::host_win::HOTKEY_LABEL
+        let mut action = None;
+        if let Some((score, reasons)) = &live.risk {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(90, 60, 0))
+                .stroke(egui::Stroke::new(4.0_f32, egui::Color32::YELLOW))
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.heading("STOP. This looks like a scam.");
+                    ui.label(format!(
+                        "The caller can no longer see your screen or use your mouse and keyboard. \
+                         They cannot see this message. (risk {score})"
+                    ));
+                    for r in reasons {
+                        ui.label(format!("- {}", reason_text(r)));
+                    }
+                    ui.label(
+                        "Banks, Microsoft and the police never ask you to let them into your computer. \
+                         If someone is on the phone with you now, hang up.",
+                    );
+                    ui.add_space(8.0);
+                    let block = egui::Button::new(
+                        egui::RichText::new("End session and block this caller").size(20.0),
                     )
+                    .fill(egui::Color32::from_rgb(120, 0, 0));
+                    if ui.add(block).clicked() {
+                        action = Some("block");
+                    }
+                    ui.add_space(6.0);
+                    if ui.button("I know this person, continue").clicked() {
+                        action = Some("continue");
+                    }
                 });
-            });
-        if end {
-            self.end_live();
+        } else {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(110, 0, 0))
+                .stroke(egui::Stroke::new(3.0_f32, egui::Color32::WHITE))
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.heading("SOMEONE IS CONNECTED TO THIS PC");
+                    ui.label(format!("device: {}", live.peer_id));
+                    ui.label(format!("trust: {}   connected {mins} min", live.tier));
+                    ui.label(format!("their words: {}", live.words));
+                    match &live.recording {
+                        Some(path) => ui.label(format!("Recorded on this PC: {path}")),
+                        None => ui.label("Not recorded (trusted peer)"),
+                    };
+                    if let Some(w) = &live.shield {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            format!("Hidden from the caller: {w}"),
+                        );
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let b = egui::Button::new(egui::RichText::new("End session").size(22.0))
+                            .fill(egui::Color32::BLACK);
+                        if ui.add(b).clicked() {
+                            action = Some("end");
+                        }
+                        ui.add_space(16.0);
+                        if ui.button("End and block caller").clicked() {
+                            action = Some("block");
+                        }
+                    });
+                    ui.small(if self.hotkey_global {
+                        format!(
+                            "Emergency key from any window: {}",
+                            crate::host_win::HOTKEY_LABEL
+                        )
+                    } else {
+                        format!(
+                            "Emergency key (another program holds the global one, so click here first): {}",
+                            crate::host_win::HOTKEY_LABEL
+                        )
+                    });
+                });
+        }
+        match action {
+            Some("end") => self.end_live(),
+            Some("block") => self.block_live(),
+            Some("continue") => self.continue_after_risk(),
+            _ => {}
         }
     }
 }
@@ -293,6 +388,9 @@ impl eframe::App for HostPanel {
                 if let Some(last) = &self.last_ended {
                     ui.small(last);
                 }
+                if let Some(b) = &self.last_blocked {
+                    ui.colored_label(egui::Color32::YELLOW, b);
+                }
             }
             ui.separator();
             if !self.capture_hidden {
@@ -303,7 +401,27 @@ impl eframe::App for HostPanel {
             }
             ui.small("Close this window to stop hosting.");
         });
+        if self.raise {
+            self.raise = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+/// Plain words for an R5 signal name.
+fn reason_text(signal: &str) -> &str {
+    match signal {
+        "BankUrlOpened" => "a bank, payment or password window was opened",
+        "ShellOpened" => "a command window was opened",
+        "SecuritySettings" => "security settings were opened",
+        "OwnSettingsOpened" => "TetherCraft's own settings were opened",
+        "YoungInstall" => "TetherCraft was installed very recently",
+        "StrangerTier" => "the caller is a stranger to this PC",
+        "ExecutableDownload" => "a program was downloaded",
+        "BlankingRequested" => "the caller asked to blank your screen",
+        other => other,
     }
 }
 
@@ -396,18 +514,30 @@ mod tests {
         p.answer(AcceptDecision::Accept);
         assert_eq!(answer.try_recv().ok(), Some(AcceptDecision::Accept));
 
-        let end = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(SessionControl::default());
         let _ = etx.send(HostEvent::SessionStarted {
             peer_id: "p".to_string(),
             tier: "stranger".to_string(),
             words: "a b c d e f g h".to_string(),
-            end: end.clone(),
+            control: control.clone(),
             recording: None,
         });
         p.pump(t0);
         assert!(p.live.is_some());
+        let _ = etx.send(HostEvent::RiskAlert {
+            score: 60,
+            reasons: vec!["BankUrlOpened".to_string()],
+        });
+        p.pump(t0);
+        assert!(p.live.as_ref().is_some_and(|l| l.risk.is_some()));
+        assert!(p.raise, "a risk warning must bring the panel to the front");
+        p.continue_after_risk();
+        assert!(control.risk_continue.load(Ordering::Relaxed));
+        assert!(p.live.as_ref().is_some_and(|l| l.risk.is_none()));
+        p.block_live();
+        assert!(control.block.load(Ordering::Relaxed));
         p.end_live();
-        assert!(end.load(Ordering::Relaxed));
+        assert!(control.end.load(Ordering::Relaxed));
         let _ = etx.send(HostEvent::SessionEnded {
             peer_id: "p".to_string(),
             ended: "ended-by-host-user".to_string(),

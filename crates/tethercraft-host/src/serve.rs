@@ -57,6 +57,20 @@ pub enum AcceptPolicy {
     KnownOnly,
 }
 
+/// Host-side controls for one live session, set from the panel.
+#[derive(Debug, Default)]
+pub struct SessionControl {
+    /// End the session (End session button, emergency hotkey).
+    pub end: AtomicBool,
+    /// R6: end, block the caller's device key and write an evidence bundle.
+    pub block: AtomicBool,
+    /// R5: the local user read the warning and chose to continue.
+    pub risk_continue: AtomicBool,
+}
+
+/// Probe for what is in front on this machine (R4/R5). `None` disables it.
+pub type SensorFn = fn() -> Option<crate::shield::ShieldObservation>;
+
 /// Session lifecycle for the visible host indicator.
 #[derive(Debug, Clone)]
 pub enum HostEvent {
@@ -64,14 +78,30 @@ pub enum HostEvent {
         peer_id: String,
         tier: String,
         words: String,
-        /// Set to end this session from the host side (End session button).
-        end: Arc<AtomicBool>,
+        /// Host-side controls for this session.
+        control: Arc<SessionControl>,
         /// Local recording file, when this session is recorded.
         recording: Option<String>,
     },
     SessionEnded {
         peer_id: String,
         ended: String,
+    },
+    /// R4: a bank, payment or password window is in front; the caller sees a
+    /// mask and cannot type into it.
+    Shield {
+        on: bool,
+        window: String,
+    },
+    /// R5: risk score crossed the threshold; caller input is frozen and the
+    /// screen masked until the local user answers on the panel.
+    RiskAlert {
+        score: u8,
+        reasons: Vec<String>,
+    },
+    /// R6: caller blocked; where the evidence bundle went.
+    Blocked {
+        evidence: Option<String>,
     },
 }
 
@@ -95,6 +125,10 @@ pub struct ServeConfig {
     /// Where forced stranger recordings go (R2). None means strangers are
     /// refused, because a stranger session must never run unrecorded.
     pub record_dir: Option<PathBuf>,
+    /// R4/R5 sensor for stranger sessions (`sensor::foreground` in the app).
+    pub sensor: Option<SensorFn>,
+    /// R5 signal: this host was installed or re-keyed recently.
+    pub young_install: bool,
     /// Indicator feed. Sends never block the session; a closed panel is ignored.
     pub events: Option<mpsc::Sender<HostEvent>>,
 }
@@ -218,6 +252,24 @@ fn spawn_reader(mut sess: SessionStream) -> mpsc::Receiver<Envelope> {
     rx
 }
 
+/// Opaque stand-in for a shielded frame. Not a blur: a blur can leak text.
+fn mask_frame(c: &tethercraft_capture::CapturedFrame) -> tethercraft_capture::CapturedFrame {
+    let px = [0x30u8, 0x30, 0x30, 0xFF];
+    let mut pixels = Vec::with_capacity(c.pixels.len());
+    while pixels.len() + 4 <= c.pixels.len() {
+        pixels.extend_from_slice(&px);
+    }
+    pixels.resize(c.pixels.len(), 0xFF);
+    tethercraft_capture::CapturedFrame {
+        meta: c.meta.clone(),
+        format: c.format,
+        pixels,
+    }
+}
+
+/// How often a stranger session looks at the foreground window (R4/R5).
+const SENSE_EVERY: Duration = Duration::from_millis(300);
+
 /// Pump frames in the background: capture, optionally H.264-encode, and hand
 /// the ready-to-send packet to the serve loop.
 ///
@@ -230,6 +282,7 @@ fn spawn_pump(
     fps: u8,
     stop: Arc<AtomicBool>,
     codec: String,
+    mask: Arc<AtomicBool>,
 ) -> mpsc::Receiver<PumpPacket> {
     let (tx, rx) = mpsc::sync_channel(2);
     let per_frame =
@@ -307,6 +360,16 @@ fn spawn_pump(
                 got
             };
 
+            // R4/R5: while shielded or frozen the caller gets an opaque mask of
+            // the same size, encoded through the same encoder so H.264 stays valid.
+            let masked;
+            let frame = match frame {
+                Some(c) if mask.load(Ordering::Relaxed) => {
+                    masked = mask_frame(c);
+                    Some(&masked)
+                }
+                other => other,
+            };
             if let Some(captured) = frame {
                 let w = captured.meta.width;
                 let h = captured.meta.height;
@@ -433,6 +496,50 @@ fn open_recording(
     }
     let w = tethercraft_codec::rec::RecWriter::create(&path, header, STRANGER_RECORDING_CAP_BYTES)?;
     Ok((w, path))
+}
+
+/// R6 evidence bundle next to the recording: peer, key, address, signals and
+/// this peer's audit trail. Local file only, nothing is uploaded.
+#[allow(clippy::too_many_arguments)]
+fn write_evidence(
+    cfg: &ServeConfig,
+    store: &tethercraft_store::Store,
+    peer_id: &str,
+    peer_label: &str,
+    peer_hex: &str,
+    rec_path: Option<&str>,
+    started: chrono::DateTime<Utc>,
+    signals: &[tethercraft_core::risk::RiskSignal],
+) -> Option<String> {
+    let dir = cfg.record_dir.as_ref()?;
+    std::fs::create_dir_all(dir).ok()?;
+    let stem = match rec_path {
+        Some(p) => std::path::Path::new(p)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "session".to_string()),
+        None => recording_file_name(peer_id, started).replace(".tetherrec", ""),
+    };
+    let path = dir.join(format!("{stem}.evidence.json"));
+    let mut trail: Vec<String> = store
+        .list_audit(2000)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.peer_id == peer_id || e.peer_id == peer_label)
+        .map(|e| format!("{} {} {}", e.at.to_rfc3339(), e.action, e.result))
+        .collect();
+    trail.reverse();
+    let bundle = tethercraft_core::risk::EvidenceBundle {
+        peer_id: peer_id.to_string(),
+        peer_key_hex: peer_hex.to_string(),
+        ip: Some(peer_label.to_string()),
+        started_at: started,
+        ended_at: Utc::now(),
+        signals: signals.iter().map(|s| format!("{s:?}")).collect(),
+        audit: trail,
+    };
+    std::fs::write(&path, bundle.to_json()).ok()?;
+    Some(path.display().to_string())
 }
 /// Run one full session over an already-connected socket (direct accept or
 /// relay-claimed). Shared by the LAN path and the relay path.
@@ -587,7 +694,8 @@ pub fn serve_stream(
     if first_contact {
         let _ = store.add_peer(&auth.peer_id, None, &peer_hex, None);
     }
-    let end_flag = Arc::new(AtomicBool::new(false));
+    let control = Arc::new(SessionControl::default());
+    let session_started_utc = Utc::now();
     let (mut recorder, rec_path) = match gate_rec.borrow_mut().take() {
         Some((w, p)) => (Some(w), Some(p.display().to_string())),
         None => (None, None),
@@ -606,7 +714,7 @@ pub fn serve_stream(
             peer_id: auth.peer_id.clone(),
             tier: known_tier.clone(),
             words: tethercraft_net::fingerprint_words(&auth.peer_key).join(" "),
-            end: end_flag.clone(),
+            control: control.clone(),
             recording: rec_path.clone(),
         });
     }
@@ -639,11 +747,13 @@ pub fn serve_stream(
         None => None,
     };
 
+    let mask = Arc::new(AtomicBool::new(false));
     let frames = spawn_pump(
         cfg.fake_frames,
         cfg.fps,
         cfg.stop.clone(),
         cfg.codec.clone(),
+        mask.clone(),
     );
     // Input arrives on its own thread; the main loop only writes frames.
     let input_sess = sess.clone_session()?;
@@ -662,14 +772,94 @@ pub fn serve_stream(
         ended: String::new(),
     };
 
+    // R4/R5 state for stranger sessions.
+    let is_stranger = known_tier == "stranger";
+    let shield_lists = crate::shield::ShieldLists::defaults();
+    let mut signals: Vec<tethercraft_core::risk::RiskSignal> = Vec::new();
+    if is_stranger {
+        signals.push(tethercraft_core::risk::RiskSignal::StrangerTier);
+        if cfg.young_install {
+            signals.push(tethercraft_core::risk::RiskSignal::YoungInstall);
+        }
+    }
+    let mut shield_on = false;
+    let mut frozen = false;
+    let mut risk_acked = signals.len();
+    let mut last_sense: Option<Instant> = None;
+    let mut blocked = false;
+
     loop {
         if cfg.stop.load(Ordering::Relaxed) {
             report.ended = "stop".to_string();
             break;
         }
-        if end_flag.load(Ordering::Relaxed) {
+        if control.end.load(Ordering::Relaxed) {
             report.ended = "ended-by-host-user".to_string();
             break;
+        }
+        if control.block.load(Ordering::Relaxed) {
+            report.ended = "ended-and-blocked".to_string();
+            blocked = true;
+            break;
+        }
+        if is_stranger {
+            if let Some(sense) = cfg.sensor {
+                if last_sense.is_none_or(|t| t.elapsed() >= SENSE_EVERY) {
+                    last_sense = Some(Instant::now());
+                    let obs = sense();
+                    let now_shield = obs
+                        .as_ref()
+                        .is_some_and(|o| crate::shield::shielded(&shield_lists, o));
+                    if now_shield != shield_on {
+                        shield_on = now_shield;
+                        let window = match &obs {
+                            Some(crate::shield::ShieldObservation::App { title, .. }) => {
+                                title.clone()
+                            }
+                            Some(crate::shield::ShieldObservation::Url(u)) => u.clone(),
+                            None => String::new(),
+                        };
+                        audit(
+                            store,
+                            &auth.peer_id,
+                            "shield",
+                            if shield_on { "on" } else { "off" },
+                        );
+                        if let Some(tx) = &cfg.events {
+                            let _ = tx.send(HostEvent::Shield {
+                                on: shield_on,
+                                window,
+                            });
+                        }
+                    }
+                    if let Some(o) = &obs {
+                        for s in crate::sensor::signals_for(&shield_lists, o) {
+                            if !signals.contains(&s) {
+                                signals.push(s);
+                                audit(store, &auth.peer_id, "risk", &format!("signal {s:?}"));
+                            }
+                        }
+                    }
+                }
+            }
+            if !frozen && signals.len() > risk_acked {
+                if let Some(inter) = tethercraft_core::risk::evaluate(&signals) {
+                    frozen = true;
+                    audit(store, &auth.peer_id, "risk", &inter.reason);
+                    if let Some(tx) = &cfg.events {
+                        let _ = tx.send(HostEvent::RiskAlert {
+                            score: tethercraft_core::risk::score(&signals),
+                            reasons: signals.iter().map(|s| format!("{s:?}")).collect(),
+                        });
+                    }
+                }
+            }
+            if control.risk_continue.swap(false, Ordering::Relaxed) && frozen {
+                frozen = false;
+                risk_acked = signals.len();
+                audit(store, &auth.peer_id, "risk", "continued by local user");
+            }
+            mask.store(shield_on || frozen, Ordering::Relaxed);
         }
         if started.elapsed().as_secs() as i64 > STRANGER_SESSION_CAP_SECS {
             report.ended = "session-cap".to_string();
@@ -748,6 +938,20 @@ pub fn serve_stream(
                     | MessageKind::TouchTap
                     | MessageKind::TouchHold
                     | MessageKind::TouchSwipe => {
+                        if is_stranger && (shield_on || frozen) {
+                            report.denied_inputs = report.denied_inputs.saturating_add(1);
+                            audit(
+                                store,
+                                &auth.peer_id,
+                                "input",
+                                if frozen {
+                                    "blocked: risk freeze"
+                                } else {
+                                    "blocked: scam shield"
+                                },
+                            );
+                            continue;
+                        }
                         let input: Result<tethercraft_input::InputEvent, _> =
                             session::parse_json(&env.payload);
                         match input {
@@ -1139,6 +1343,32 @@ pub fn serve_stream(
         };
         audit(store, &auth.peer_id, "recording", &detail);
     }
+    if blocked {
+        // R6: block the caller's device key for good and leave evidence locally.
+        let _ = store.block_peer(&peer_hex, "blocked by the local user (R6)", Utc::now());
+        audit(
+            store,
+            &auth.peer_id,
+            "block",
+            &format!("device key {peer_hex}"),
+        );
+        let evidence = write_evidence(
+            cfg,
+            store,
+            &auth.peer_id,
+            peer_label,
+            &peer_hex,
+            rec_path.as_deref(),
+            session_started_utc,
+            &signals,
+        );
+        if let Some(path) = &evidence {
+            audit(store, &auth.peer_id, "evidence", path);
+        }
+        if let Some(tx) = &cfg.events {
+            let _ = tx.send(HostEvent::Blocked { evidence });
+        }
+    }
     audit(store, &auth.peer_id, "session-end", &report.ended);
     if let Some(tx) = &cfg.events {
         let _ = tx.send(HostEvent::SessionEnded {
@@ -1218,6 +1448,8 @@ mod tests {
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
             record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1308,6 +1540,8 @@ mod tests {
             pin_key: None,
             share_root: Some(std::env::temp_dir()),
             record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1396,6 +1630,8 @@ mod tests {
             pin_key: None,
             share_root: None,
             record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
             accept,
             events,
         }
@@ -1481,10 +1717,10 @@ mod tests {
             gate_cfg(0, AcceptPolicy::Prompt(ask), Some(tx)),
             store,
             move |sess| {
-                if let Ok(HostEvent::SessionStarted { end, .. }) =
+                if let Ok(HostEvent::SessionStarted { control, .. }) =
                     rx.recv_timeout(Duration::from_secs(10))
                 {
-                    end.store(true, Ordering::Relaxed);
+                    control.end.store(true, Ordering::Relaxed);
                 }
                 // Stay connected until the host says goodbye, so the end reason
                 // is the host-side End and not our hang-up.
@@ -1565,6 +1801,169 @@ mod tests {
         assert!(recording_file_name("", now).ends_with("_peer.tetherrec"));
     }
 
+    fn bank_in_front() -> Option<crate::shield::ShieldObservation> {
+        Some(crate::shield::ShieldObservation::App {
+            id: "chrome".to_string(),
+            title: "George - Erste Bank - Google Chrome".to_string(),
+        })
+    }
+
+    fn shell_in_front() -> Option<crate::shield::ShieldObservation> {
+        Some(crate::shield::ShieldObservation::App {
+            id: "cmd".to_string(),
+            title: "Administrator: Command Prompt".to_string(),
+        })
+    }
+
+    /// R4: with a bank window in front the caller only gets masked frames and
+    /// its input is refused (F24 key-up, harmless if it ever got through).
+    #[test]
+    fn bank_window_masks_frames_and_blocks_input() {
+        let dir = test_rec_dir().join("shield");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let ask: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let (tx, rx) = mpsc::channel();
+        let mut cfg = gate_cfg(0, AcceptPolicy::Prompt(ask), Some(tx));
+        cfg.record_dir = Some(dir.clone());
+        cfg.sensor = Some(bank_in_front);
+        let masked_seen = Arc::new(AtomicBool::new(false));
+        let masked2 = masked_seen.clone();
+        let (auth, report) = gate_run(cfg, store, move |sess| {
+            let _ = sess.set_frame_timeouts();
+            let mut shield_on = false;
+            let mut control = None;
+            for _ in 0..200 {
+                while let Ok(ev) = rx.try_recv() {
+                    match ev {
+                        HostEvent::Shield { on: true, .. } => shield_on = true,
+                        HostEvent::SessionStarted { control: c, .. } => control = Some(c),
+                        _ => {}
+                    }
+                }
+                match sess.recv_envelope() {
+                    Ok(env) if env.kind == MessageKind::Frame && shield_on => {
+                        if let Ok((_, _, px)) = session::decode_frame(&env.payload) {
+                            if px.chunks(4).all(|p| p == [0x30, 0x30, 0x30, 0xFF]) {
+                                masked2.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    }
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+            let key = tethercraft_input::InputEvent::Key {
+                code: 0x87,
+                down: false,
+            };
+            let _ = sess.send_envelope(&Envelope::new(
+                MessageKind::InputEvent,
+                [0u8; 32],
+                serde_json::to_vec(&key).unwrap_or_default(),
+            ));
+            std::thread::sleep(Duration::from_millis(300));
+            if let Some(c) = control {
+                c.end.store(true, Ordering::Relaxed);
+            }
+            for _ in 0..500 {
+                match sess.recv_envelope() {
+                    Ok(env) if env.kind == MessageKind::SessionEnd => break,
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        assert!(auth.is_ok());
+        assert!(
+            masked_seen.load(Ordering::Relaxed),
+            "caller saw the bank window"
+        );
+        assert!(
+            report.denied_inputs >= 1,
+            "input into a shielded window got through"
+        );
+        assert_eq!(report.inputs_applied, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R5 + R6: a shell on a fresh install trips the freeze; Block bans the
+    /// device key and leaves an evidence bundle with the signals.
+    #[test]
+    fn risk_freeze_then_block_writes_evidence() {
+        let dir = test_rec_dir().join("risk");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let db = dir.join("store.sqlite3");
+        let store = must(tethercraft_store::Store::open_file(
+            &db.display().to_string(),
+        ));
+        let ask: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let (tx, rx) = mpsc::channel();
+        let mut cfg = gate_cfg(0, AcceptPolicy::Prompt(ask), Some(tx));
+        cfg.record_dir = Some(dir.clone());
+        cfg.sensor = Some(shell_in_front);
+        cfg.young_install = true;
+        let alert = Arc::new(std::sync::Mutex::new(None::<(u8, Vec<String>)>));
+        let alert2 = alert.clone();
+        let evidence = Arc::new(std::sync::Mutex::new(None::<String>));
+        let evidence2 = evidence.clone();
+        let (auth, report) = gate_run(cfg, store, move |sess| {
+            let _ = sess.set_frame_timeouts();
+            let mut control = None;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                let _ = sess.recv_envelope();
+                while let Ok(ev) = rx.try_recv() {
+                    match ev {
+                        HostEvent::SessionStarted { control: c, .. } => control = Some(c),
+                        HostEvent::RiskAlert { score, reasons } => {
+                            if let Ok(mut g) = alert2.lock() {
+                                *g = Some((score, reasons));
+                            }
+                            if let Some(c) = &control {
+                                c.block.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        HostEvent::Blocked { evidence: e } => {
+                            if let Ok(mut g) = evidence2.lock() {
+                                *g = e;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if evidence2.lock().map(|g| g.is_some()).unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+        assert!(auth.is_ok());
+        assert_eq!(report.ended, "ended-and-blocked");
+        let a = alert.lock().ok().and_then(|g| g.clone());
+        let (score, reasons) = a.unwrap_or((0, Vec::new()));
+        assert!(score >= tethercraft_core::risk::RISK_THRESHOLD);
+        assert!(reasons.iter().any(|r| r == "ShellOpened"));
+        let ev_path = evidence
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_default();
+        let json = std::fs::read_to_string(&ev_path).unwrap_or_default();
+        assert!(
+            json.contains("ShellOpened"),
+            "evidence lacks signals: {ev_path}"
+        );
+        let reopened = must(tethercraft_store::Store::open_file(
+            &db.display().to_string(),
+        ));
+        let key = hex::encode(tethercraft_net::public_key_bytes(&SigningKey::from_bytes(
+            &[5u8; 32],
+        )));
+        assert!(reopened.is_blocked(&key), "caller key must be blocked");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     fn test_rec_dir() -> PathBuf {
         let mut d = std::env::temp_dir();
         d.push(format!("tether-rec-test-{}", std::process::id()));
@@ -1596,6 +1995,8 @@ mod tests {
             pin_key: None,
             share_root: None,
             record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };
@@ -1639,6 +2040,8 @@ mod tests {
             pin_key: None,
             share_root: Some(dir.clone()),
             record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
         };

@@ -229,6 +229,9 @@ pub fn run_host_service(
         // helper (Phase A3) exists, the service admits only promoted peers.
         accept: tethercraft_host::serve::AcceptPolicy::KnownOnly,
         record_dir: Some(crate::recordings_dir()),
+        // Session 0 has no foreground window to look at; strangers are refused anyway.
+        sensor: None,
+        young_install: false,
         events: None,
     };
     if json {

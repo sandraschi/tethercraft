@@ -8,6 +8,7 @@ pub mod inject;
 pub mod ops;
 pub mod printer;
 pub mod privacy;
+pub mod sensor;
 pub mod serve;
 pub mod shield;
 pub mod sync;

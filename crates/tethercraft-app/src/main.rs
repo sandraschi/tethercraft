@@ -1638,6 +1638,14 @@ fn run() -> Result<(), TetherError> {
             let (signing, fresh) = tethercraft_host::serve::load_or_create_identity(&id_path)?;
             let pubkey = tethercraft_net::public_key_bytes(&signing);
             let id = hex::encode(pubkey);
+            // R5 signal: a host identity younger than 48 h means a fresh install,
+            // the typical state when a caller just talked someone into installing.
+            let young_install = fresh
+                || std::fs::metadata(&id_path)
+                    .and_then(|m| m.created())
+                    .ok()
+                    .and_then(|c| c.elapsed().ok())
+                    .is_some_and(|age| age < std::time::Duration::from_secs(48 * 3600));
             let words = tethercraft_net::fingerprint_words(&pubkey).join(" ");
             if fresh {
                 eprintln!(
@@ -1676,6 +1684,8 @@ fn run() -> Result<(), TetherError> {
                 share_root: share.map(std::path::PathBuf::from),
                 accept,
                 record_dir: Some(recordings_dir()),
+                sensor: Some(tethercraft_host::sensor::foreground),
+                young_install,
                 events: (!no_ui).then_some(event_tx),
             };
             print_out(
