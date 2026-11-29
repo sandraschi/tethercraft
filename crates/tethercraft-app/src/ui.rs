@@ -16,6 +16,7 @@ use tethercraft_input::InputEvent;
 
 pub use super::board::{BoardCol, BoardState, PeerCard};
 use super::help::{render_help, HelpTopic};
+use super::skin::{apply_skin, paint_backdrop, Backdrop, UiSettings, SKINS};
 
 /// How long the R1 screen waits before the answer buttons activate.
 pub const ONBOARDING_WAIT_SECS: u64 = 20;
@@ -28,16 +29,26 @@ pub const OUTGOING_ONLY_SECS: i64 = 24 * 60 * 60;
 pub enum AppSection {
     Board,
     Session,
+    Chat,
+    Settings,
     Help,
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 3] = [AppSection::Board, AppSection::Session, AppSection::Help];
+    pub const ALL: [AppSection; 5] = [
+        AppSection::Board,
+        AppSection::Session,
+        AppSection::Chat,
+        AppSection::Settings,
+        AppSection::Help,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             AppSection::Board => "Board",
             AppSection::Session => "Session",
+            AppSection::Chat => "Chat",
+            AppSection::Settings => "Settings",
             AppSection::Help => "Help",
         }
     }
@@ -100,6 +111,14 @@ pub struct ControllerUi {
     pub dial_prompt: Option<DialPrompt>,
     pub tofu_notice: Option<TofuNotice>,
     pub on_tofu: Option<TofuCallback>,
+    pub settings: UiSettings,
+    pub show_sidebar: bool,
+    pub chat_log: Vec<String>,
+    pub chat_input: String,
+    pub llm_endpoint: String,
+    pub llm_model: String,
+    pub llm_result: Option<String>,
+    pub llm_answer: Option<mpsc::Receiver<String>>,
 }
 
 /// Where session frames come from. Synthetic keeps headless CI green; Live
@@ -112,6 +131,7 @@ pub enum FrameSource {
 pub struct LiveSource {
     pub frames: mpsc::Receiver<(u32, u32, Vec<u8>)>,
     pub input: mpsc::Sender<InputEvent>,
+    pub chat: mpsc::Sender<String>,
     pub view_only: bool,
     pub greeting: String,
 }
@@ -156,10 +176,12 @@ pub fn connect_live_pinned(
     )?;
     sess.set_frame_timeouts()?;
     let mut out_sess = sess.clone_session()?;
+    let mut chat_sess = sess.clone_session()?;
     let my_pub = tethercraft_net::public_key_bytes(&signing);
 
     let (frame_tx, frame_rx) = mpsc::channel::<(u32, u32, Vec<u8>)>();
     let (input_tx, input_rx) = mpsc::channel::<InputEvent>();
+    let (chat_tx, chat_rx) = mpsc::channel::<String>();
     let words = auth.host_words.join(" ");
 
     std::thread::spawn(move || {
@@ -206,9 +228,23 @@ pub fn connect_live_pinned(
         let _ = seq;
     });
 
+    // Chat runs on its own cloned session so typing never waits on input.
+    std::thread::spawn(move || {
+        while let Ok(text) = chat_rx.recv() {
+            if text.is_empty() || text.len() > 4096 {
+                continue;
+            }
+            let env = Envelope::new(MessageKind::ChatMsg, my_pub, text.into_bytes());
+            if chat_sess.send_envelope(&env).is_err() {
+                break;
+            }
+        }
+    });
+
     let live = LiveSource {
         frames: frame_rx,
         input: input_tx,
+        chat: chat_tx,
         view_only,
         greeting: format!("connected to {} (E2E, words: {words})", auth.host_id),
     };
@@ -223,6 +259,9 @@ impl ControllerUi {
         needs_answer: bool,
         marker_path: Option<PathBuf>,
     ) -> Self {
+        let settings = UiSettings::load();
+        let llm_endpoint = settings.llm_endpoint.clone();
+        let llm_model = settings.llm_model.clone();
         Self {
             board: BoardState::new(peers),
             selected: None,
@@ -248,6 +287,14 @@ impl ControllerUi {
             dial_prompt: None,
             tofu_notice: None,
             on_tofu: None,
+            settings,
+            show_sidebar: true,
+            chat_log: Vec::new(),
+            chat_input: String::new(),
+            llm_endpoint,
+            llm_model,
+            llm_result: None,
+            llm_answer: None,
         }
     }
 
@@ -550,6 +597,251 @@ impl ControllerUi {
         }
     }
 
+    fn push_chat(&mut self, line: String) {
+        self.chat_log.push(line);
+        if self.chat_log.len() > 200 {
+            let excess = self.chat_log.len() - 200;
+            self.chat_log.drain(..excess);
+        }
+    }
+
+    /// Send one chat line over the live session. Local echo is recorded
+    /// immediately; the host stores it in the session log (there is no
+    /// host-to-controller chat stream, so no remote echo arrives).
+    pub fn send_chat(&mut self) {
+        let text = self.chat_input.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let sent = match &mut self.source {
+            FrameSource::Live(live) if !live.view_only => live.chat.send(text.clone()).is_ok(),
+            _ => false,
+        };
+        self.chat_input.clear();
+        if sent {
+            self.push_chat(format!("you: {text}"));
+            self.push_audit("chat sent");
+        } else {
+            self.push_chat("not sent: no live writable session".to_string());
+        }
+    }
+
+    /// Collect a finished background LLM answer without blocking the window.
+    fn poll_llm(&mut self, ctx: &egui::Context) {
+        let done = match &self.llm_answer {
+            Some(rx) => match rx.try_recv() {
+                Ok(text) => Some(text),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint();
+                    None
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some("LLM worker exited unexpectedly".to_string())
+                }
+            },
+            None => None,
+        };
+        if let Some(text) = done {
+            self.llm_answer = None;
+            self.llm_result = Some(text);
+        }
+    }
+
+    fn llm_busy(&self) -> bool {
+        self.llm_answer.is_some()
+    }
+
+    /// Summarize the audit tail with the configured local model, on a worker
+    /// thread. Result (or the exact failure) lands in `llm_result`.
+    pub fn summarize_session(&mut self) {
+        if self.llm_busy() {
+            return;
+        }
+        let endpoint = self.llm_endpoint.clone();
+        let model = self.llm_model.clone();
+        let prompt = super::llm::summarize_prompt(&self.audit);
+        let (tx, rx) = mpsc::channel::<String>();
+        self.llm_answer = Some(rx);
+        self.llm_result = None;
+        std::thread::spawn(move || {
+            let out = match super::llm::chat_once(&endpoint, &model, &prompt) {
+                Ok(text) => text,
+                Err(e) => format!(
+                    "LLM unreachable ({e}). Start Ollama (or any OpenAI-style /api/chat server) or fix the endpoint in Settings."
+                ),
+            };
+            let _ = tx.send(out);
+        });
+    }
+
+    /// One-shot connectivity check with a fixed ping prompt.
+    pub fn test_llm(&mut self) {
+        if self.llm_busy() {
+            return;
+        }
+        let endpoint = self.llm_endpoint.clone();
+        let model = self.llm_model.clone();
+        let (tx, rx) = mpsc::channel::<String>();
+        self.llm_answer = Some(rx);
+        self.llm_result = None;
+        std::thread::spawn(move || {
+            let out = match super::llm::chat_once(&endpoint, &model, "Reply with exactly: pong") {
+                Ok(text) => format!("LLM ok, model answered: {text}"),
+                Err(e) => format!("LLM test failed: {e}"),
+            };
+            let _ = tx.send(out);
+        });
+    }
+
+    /// Session chat tab: local history plus a send box. The host stores
+    /// lines in its session log; there is no host-to-controller chat
+    /// stream, so remote replies do not appear here.
+    fn render_chat(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Session chat");
+        ui.small("Sent lines go to the host session log. Replies are not streamed back.");
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("chat_log")
+            .max_height(300.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.chat_log.is_empty() {
+                    ui.small("No chat yet. Connect to a session, then say hello.");
+                }
+                for line in &self.chat_log {
+                    ui.label(line);
+                }
+            });
+        ui.separator();
+        let resp = ui.text_edit_singleline(&mut self.chat_input);
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.horizontal(|ui| {
+            if ui.button("Send").clicked() || enter {
+                self.send_chat();
+            }
+            if ui
+                .add_enabled(
+                    !self.llm_busy(),
+                    egui::Button::new("Summarize session (LLM)"),
+                )
+                .clicked()
+            {
+                self.summarize_session();
+            }
+        });
+        if self.llm_busy() {
+            ui.small("LLM working...");
+        }
+        if let Some(result) = self.llm_result.clone() {
+            ui.separator();
+            ui.small("LLM summary:");
+            egui::ScrollArea::vertical()
+                .id_salt("llm_out")
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    ui.label(result);
+                });
+        }
+    }
+
+    /// Settings tab: appearance (skins, backdrops), chat LLM endpoint, and
+    /// an about block. Everything persists to ui.json next to the store.
+    fn render_settings(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Settings");
+        ui.separator();
+        ui.strong("Appearance");
+        let mut changed = false;
+        egui::ComboBox::from_label("Skin")
+            .selected_text(self.settings.skin.clone())
+            .show_ui(ui, |ui| {
+                for skin in SKINS {
+                    if ui
+                        .selectable_value(&mut self.settings.skin, skin.name.to_string(), skin.name)
+                        .clicked()
+                    {
+                        changed = true;
+                    }
+                }
+            });
+        egui::ComboBox::from_label("Backdrop")
+            .selected_text(self.settings.backdrop.clone())
+            .show_ui(ui, |ui| {
+                for backdrop in Backdrop::ALL {
+                    let title = backdrop.title().to_string();
+                    if ui
+                        .selectable_value(&mut self.settings.backdrop, title.clone(), title)
+                        .clicked()
+                    {
+                        changed = true;
+                    }
+                }
+            });
+        if ui
+            .add(
+                egui::Slider::new(&mut self.settings.backdrop_intensity, 0.2..=2.0)
+                    .text("Backdrop intensity"),
+            )
+            .changed()
+        {
+            changed = true;
+        }
+        if ui
+            .add(egui::Slider::new(&mut self.settings.card_opacity, 0.5..=1.0).text("Card opacity"))
+            .changed()
+        {
+            changed = true;
+        }
+        if changed {
+            self.settings.backdrop_intensity = self.settings.backdrop_intensity.clamp(0.2, 2.0);
+            self.settings.card_opacity = self.settings.card_opacity.clamp(0.5, 1.0);
+            if !self.settings.save() {
+                self.push_audit("settings save failed");
+            }
+        }
+        ui.separator();
+        ui.strong("Chat and local LLM");
+        ui.small("Ollama-compatible endpoint (OpenAI /api/chat, non-streaming).");
+        ui.horizontal(|ui| {
+            ui.label("Endpoint:");
+            if ui.text_edit_singleline(&mut self.llm_endpoint).changed() {
+                let _ = self.settings.save();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Model:");
+            if ui.text_edit_singleline(&mut self.llm_model).changed() {
+                let _ = self.settings.save();
+            }
+        });
+        let mut llm_changed = false;
+        if ui.button("Save LLM settings").clicked() {
+            llm_changed = true;
+        }
+        if ui
+            .add_enabled(!self.llm_busy(), egui::Button::new("Test LLM"))
+            .clicked()
+        {
+            self.test_llm();
+        }
+        if llm_changed {
+            self.settings.llm_endpoint = self.llm_endpoint.trim().to_string();
+            self.settings.llm_model = self.llm_model.trim().to_string();
+            if self.settings.save() {
+                self.push_audit("LLM settings saved");
+            } else {
+                self.push_audit("LLM settings save failed");
+            }
+        }
+        if self.llm_busy() {
+            ui.small("LLM working...");
+        }
+        ui.separator();
+        ui.strong("About");
+        ui.small(format!("TetherCraft {}", env!("CARGO_PKG_VERSION")));
+        ui.small("Native sessions with E2E encryption; relay sees only ciphertext.");
+        ui.monospace(format!("store: {}", super::store_path()));
+    }
+
     fn paint_frame(&mut self, ctx: &egui::Context) {
         match &mut self.source {
             FrameSource::Synthetic => {
@@ -720,6 +1012,8 @@ impl ControllerUi {
 
 impl eframe::App for ControllerUi {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let skin = self.settings.skin();
+        apply_skin(ctx, skin);
         let (dz, reset_zoom) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (i.zoom_delta(), ctrl && i.key_pressed(egui::Key::Num0))
@@ -781,6 +1075,12 @@ impl eframe::App for ControllerUi {
                     }
                 }
                 ui.separator();
+                if ui
+                    .add(egui::Button::selectable(self.show_sidebar, "Sidebar"))
+                    .clicked()
+                {
+                    self.show_sidebar = !self.show_sidebar;
+                }
                 if self.session_active {
                     let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
                     if ui.add(end).clicked() {
@@ -795,6 +1095,7 @@ impl eframe::App for ControllerUi {
         });
 
         self.poll_dial_result(ctx);
+        self.poll_llm(ctx);
 
         if self.outgoing_only {
             egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
@@ -828,31 +1129,37 @@ impl eframe::App for ControllerUi {
             self.tofu_notice = None;
         }
 
-        egui::SidePanel::left("peers")
-            .resizable(true)
-            .default_width(210.0)
-            .width_range(150.0..=360.0)
-            .show(ctx, |ui| {
-                ui.heading("Peers");
-                ui.text_edit_singleline(&mut self.board.filter);
-                ui.label(format!(
-                    "{} of {} shown",
-                    self.board.total_shown(),
-                    self.board.cards.len()
-                ));
-                if ui.button("Connect").clicked() {
-                    if let Some(id) = self.selected.clone() {
-                        self.request_connect(&id);
+        if self.show_sidebar {
+            egui::SidePanel::left("peers")
+                .resizable(true)
+                .default_width(210.0)
+                .width_range(150.0..=360.0)
+                .show(ctx, |ui| {
+                    ui.heading("Peers");
+                    ui.text_edit_singleline(&mut self.board.filter);
+                    ui.label(format!(
+                        "{} of {} shown",
+                        self.board.total_shown(),
+                        self.board.cards.len()
+                    ));
+                    if ui.button("Connect").clicked() {
+                        if let Some(id) = self.selected.clone() {
+                            self.request_connect(&id);
+                        }
                     }
-                }
-                ui.separator();
-                ui.small(
-                    "Click a card to select. Double-click a card (or press Connect) to start.",
-                );
-                if self.board.filter.is_empty() {
-                    ui.small("Type above to filter by name, id, tier, or address.");
-                }
-            });
+                    ui.separator();
+                    ui.small(
+                        "Click a card to select. Double-click a card (or press Connect) to start.",
+                    );
+                    if self.board.filter.is_empty() {
+                        ui.small("Type above to filter by name, id, tier, or address.");
+                    }
+                });
+        }
+
+        // Background drain: the user can browse the Board or Help while a
+        // session runs; queued frames are dropped so the channel stays empty.
+        self.drain_background_frames();
 
         // Background drain: the user can browse the Board or Help while a
         // session runs; queued frames are dropped so the channel stays empty.
@@ -861,9 +1168,29 @@ impl eframe::App for ControllerUi {
         let mut pick: Option<String> = None;
         let mut go = false;
         egui::CentralPanel::default().show(ctx, |ui| {
+            // Procedural backdrop behind Board, Chat, Help and Settings -
+            // never over the live stream.
+            if !matches!(self.section, AppSection::Session) {
+                let backdrop_skin = self.settings.skin();
+                let kind = self.settings.backdrop();
+                let intensity = self.settings.backdrop_intensity;
+                paint_backdrop(
+                    &ui.painter().clone(),
+                    ui.max_rect(),
+                    backdrop_skin,
+                    kind,
+                    intensity,
+                );
+            }
             match self.section {
                 AppSection::Help => {
                     render_help(ui, &mut self.help_topic);
+                }
+                AppSection::Chat => {
+                    self.render_chat(ui);
+                }
+                AppSection::Settings => {
+                    self.render_settings(ui);
                 }
                 AppSection::Session if self.session_active => {
                     self.paint_frame(ctx);
@@ -891,6 +1218,15 @@ impl eframe::App for ControllerUi {
                 AppSection::Board => {
                     // Peer kanban: Ready / First contact / Needs address
                     // columns, cards sorted by name, filter from the sidebar.
+                    let skin = self.settings.skin();
+                    let opacity = self.settings.card_opacity.clamp(0.5, 1.0);
+                    let mut card_fill = skin.panel;
+                    card_fill = egui::Color32::from_rgba_unmultiplied(
+                        card_fill.r(),
+                        card_fill.g(),
+                        card_fill.b(),
+                        (255.0 * opacity) as u8,
+                    );
                     let mut connect_id: Option<String> = None;
                     let selected = self.selected.clone();
                     let empty_book = self.board.cards.is_empty();
@@ -918,11 +1254,9 @@ impl eframe::App for ControllerUi {
                                                 egui::Color32::YELLOW
                                             };
                                             let frame = egui::Frame::group(ui.style())
+                                                .fill(card_fill)
                                                 .stroke(if is_sel {
-                                                    egui::Stroke::new(
-                                                        2.0_f32,
-                                                        egui::Color32::LIGHT_BLUE,
-                                                    )
+                                                    egui::Stroke::new(2.0_f32, skin.accent)
                                                 } else {
                                                     ui.style()
                                                         .visuals

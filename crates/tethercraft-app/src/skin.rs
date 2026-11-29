@@ -1,0 +1,402 @@
+//! Console skins and textured backdrops, djcraft-style.
+//!
+//! Skins recolor the whole window through egui visuals plus a small accent
+//! set used by cards, dots, banners and the chat dock. Backdrops are painted
+//! procedurally behind panel content (no image files ship in the repo), and
+//! everything persists in `%LOCALAPPDATA%\tethercraft\ui.json` next to the
+//! store. Keep the count small and every skin high-contrast in light mode.
+
+use eframe::egui;
+
+/// One named console skin: egui panel colors plus the accents the app paints
+/// with directly (selection ring, status dots, banner text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Skin {
+    pub name: &'static str,
+    pub bg: egui::Color32,
+    pub panel: egui::Color32,
+    pub text: egui::Color32,
+    pub muted: egui::Color32,
+    pub accent: egui::Color32,
+    pub warn: egui::Color32,
+    pub danger: egui::Color32,
+    pub ok: egui::Color32,
+    pub dark_widgets: bool,
+}
+
+/// Built-in console skins. Light mode stays high-contrast everywhere.
+pub const SKINS: &[Skin] = &[
+    Skin {
+        name: "Tether Dark",
+        bg: egui::Color32::from_rgb(10, 14, 26),
+        panel: egui::Color32::from_rgb(18, 24, 42),
+        text: egui::Color32::from_rgb(226, 232, 240),
+        muted: egui::Color32::from_rgb(148, 163, 184),
+        accent: egui::Color32::from_rgb(45, 212, 191),
+        warn: egui::Color32::YELLOW,
+        danger: egui::Color32::from_rgb(248, 113, 113),
+        ok: egui::Color32::from_rgb(52, 211, 153),
+        dark_widgets: true,
+    },
+    Skin {
+        name: "Club Dark",
+        bg: egui::Color32::from_rgb(12, 12, 30),
+        panel: egui::Color32::from_rgb(22, 22, 50),
+        text: egui::Color32::from_rgb(255, 244, 224),
+        muted: egui::Color32::from_rgb(180, 160, 140),
+        accent: egui::Color32::from_rgb(251, 191, 36),
+        warn: egui::Color32::YELLOW,
+        danger: egui::Color32::from_rgb(248, 113, 113),
+        ok: egui::Color32::from_rgb(52, 211, 153),
+        dark_widgets: true,
+    },
+    Skin {
+        name: "Midnight Ops",
+        bg: egui::Color32::BLACK,
+        panel: egui::Color32::from_rgb(8, 10, 18),
+        text: egui::Color32::from_rgb(224, 242, 254),
+        muted: egui::Color32::from_rgb(125, 211, 252),
+        accent: egui::Color32::from_rgb(34, 211, 238),
+        warn: egui::Color32::from_rgb(249, 115, 22),
+        danger: egui::Color32::from_rgb(244, 63, 94),
+        ok: egui::Color32::from_rgb(52, 211, 153),
+        dark_widgets: true,
+    },
+    Skin {
+        name: "Daylight Booth",
+        bg: egui::Color32::WHITE,
+        panel: egui::Color32::from_rgb(226, 232, 240),
+        text: egui::Color32::BLACK,
+        muted: egui::Color32::from_rgb(71, 85, 105),
+        accent: egui::Color32::from_rgb(2, 132, 199),
+        warn: egui::Color32::from_rgb(180, 83, 9),
+        danger: egui::Color32::from_rgb(185, 28, 28),
+        ok: egui::Color32::from_rgb(21, 128, 61),
+        dark_widgets: false,
+    },
+    Skin {
+        name: "Synthwave Outrun",
+        bg: egui::Color32::from_rgb(26, 11, 46),
+        panel: egui::Color32::from_rgb(45, 27, 78),
+        text: egui::Color32::from_rgb(253, 224, 255),
+        muted: egui::Color32::from_rgb(192, 132, 252),
+        accent: egui::Color32::from_rgb(34, 211, 238),
+        warn: egui::Color32::from_rgb(251, 191, 36),
+        danger: egui::Color32::from_rgb(244, 114, 182),
+        ok: egui::Color32::from_rgb(52, 211, 153),
+        dark_widgets: true,
+    },
+];
+
+/// Procedural textured underlays painted behind panel content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    Solid,
+    BrushedMetal,
+    CarbonWeave,
+    Starfield,
+    Sparkle,
+}
+
+impl Backdrop {
+    pub const ALL: [Backdrop; 5] = [
+        Backdrop::Solid,
+        Backdrop::BrushedMetal,
+        Backdrop::CarbonWeave,
+        Backdrop::Starfield,
+        Backdrop::Sparkle,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Backdrop::Solid => "Solid",
+            Backdrop::BrushedMetal => "Brushed Metal",
+            Backdrop::CarbonWeave => "Carbon Weave",
+            Backdrop::Starfield => "Starfield",
+            Backdrop::Sparkle => "Sparkle Club",
+        }
+    }
+
+    pub fn from_title(name: &str) -> Backdrop {
+        Backdrop::ALL
+            .iter()
+            .find(|b| b.title() == name)
+            .copied()
+            .unwrap_or(Backdrop::Solid)
+    }
+}
+
+/// Persisted window preferences. Serde would add a dependency for three
+/// strings, so the file is a tiny `key=value` text format instead.
+#[derive(Debug, Clone)]
+pub struct UiSettings {
+    pub skin: String,
+    pub backdrop: String,
+    pub backdrop_intensity: f32,
+    pub card_opacity: f32,
+    pub llm_endpoint: String,
+    pub llm_model: String,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            skin: SKINS[0].name.to_string(),
+            backdrop: Backdrop::Solid.title().to_string(),
+            backdrop_intensity: 1.0,
+            card_opacity: 1.0,
+            llm_endpoint: "http://127.0.0.1:11434".to_string(),
+            llm_model: String::new(),
+        }
+    }
+}
+
+impl UiSettings {
+    pub fn skin(&self) -> Skin {
+        SKINS
+            .iter()
+            .find(|s| s.name == self.skin)
+            .copied()
+            .unwrap_or(SKINS[0])
+    }
+
+    pub fn backdrop(&self) -> Backdrop {
+        Backdrop::from_title(&self.backdrop)
+    }
+
+    pub fn path() -> std::path::PathBuf {
+        let base = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .unwrap_or_else(|_| ".".to_string());
+        std::path::PathBuf::from(format!("{base}/tethercraft/ui.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::load_from(&Self::path())
+    }
+
+    pub fn load_from(path: &std::path::Path) -> Self {
+        let mut out = Self::default();
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(_) => return out,
+        };
+        for line in text.lines() {
+            let (k, v) = match line.split_once('=') {
+                Some(p) => p,
+                None => continue,
+            };
+            match k.trim() {
+                "skin" => out.skin = v.trim().to_string(),
+                "backdrop" => out.backdrop = v.trim().to_string(),
+                "backdrop_intensity" => {
+                    if let Ok(f) = v.trim().parse::<f32>() {
+                        out.backdrop_intensity = f.clamp(0.2, 2.0);
+                    }
+                }
+                "card_opacity" => {
+                    if let Ok(f) = v.trim().parse::<f32>() {
+                        out.card_opacity = f.clamp(0.5, 1.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub fn save(&self) -> bool {
+        Self::save_to(&Self::path(), self)
+    }
+
+    pub fn save_to(path: &std::path::Path, settings: &UiSettings) -> bool {
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        let text = format!(
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\nllm_endpoint={}\nllm_model={}\n",
+            settings.skin,
+            settings.backdrop,
+            settings.backdrop_intensity,
+            settings.card_opacity,
+            settings.llm_endpoint.trim(),
+            settings.llm_model.trim()
+        );
+        std::fs::write(path, text).is_ok()
+    }
+}
+
+/// Apply a skin to the egui context. Call once per frame is fine; egui
+/// only rebuilds what changed.
+pub fn apply_skin(ctx: &egui::Context, skin: Skin) {
+    let mut visuals = if skin.dark_widgets {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = skin.panel;
+    visuals.window_fill = skin.panel;
+    visuals.extreme_bg_color = skin.bg;
+    visuals.faint_bg_color = skin.panel;
+    visuals.widgets.noninteractive.bg_fill = skin.panel;
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, skin.muted);
+    visuals.selection.bg_fill = skin.accent.linear_multiply(0.35);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, skin.accent);
+    visuals.hyperlink_color = skin.accent;
+    visuals.warn_fg_color = skin.warn;
+    visuals.error_fg_color = skin.danger;
+    ctx.set_visuals(visuals);
+}
+
+/// Paint a procedural backdrop over `rect`. Deterministic per frame (seeded
+/// by position), so nothing flickers and nothing allocates per frame beyond
+/// the mesh. `intensity` scales the pattern alpha.
+pub fn paint_backdrop(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    skin: Skin,
+    kind: Backdrop,
+    intensity: f32,
+) {
+    let a = (140.0 * intensity.clamp(0.2, 2.0).min(1.6)) as u8;
+    let faint = egui::Color32::from_rgba_unmultiplied(
+        skin.accent.r(),
+        skin.accent.g(),
+        skin.accent.b(),
+        a / 3,
+    );
+    let mid = egui::Color32::from_rgba_unmultiplied(
+        skin.accent.r(),
+        skin.accent.g(),
+        skin.accent.b(),
+        a / 2,
+    );
+    match kind {
+        Backdrop::Solid => {}
+        Backdrop::BrushedMetal => {
+            let mut y = rect.min.y;
+            let mut i = 0u32;
+            while y < rect.max.y {
+                if i.is_multiple_of(4) {
+                    painter.hline(
+                        rect.min.x..=rect.max.x,
+                        y,
+                        egui::Stroke::new(1.0_f32, faint),
+                    );
+                }
+                y += 6.0;
+                i = i.wrapping_add(1);
+            }
+            painter.hline(
+                rect.min.x..=rect.max.x,
+                rect.min.y + rect.height() * 0.3,
+                egui::Stroke::new(2.0_f32, mid),
+            );
+        }
+        Backdrop::CarbonWeave => {
+            let step = 14.0;
+            let mut k = -rect.height();
+            while k < rect.width() + rect.height() {
+                let a0 = egui::Pos2::new(rect.min.x + k.max(0.0), rect.min.y + (0.0f32).max(-k));
+                let a1 = egui::Pos2::new(
+                    rect.min.x + (k + rect.height()).min(rect.width()),
+                    rect.min.y + rect.height().min(k + rect.height() + rect.height()),
+                );
+                painter.line_segment([a0, a1], egui::Stroke::new(1.0_f32, faint));
+                k += step;
+            }
+        }
+        Backdrop::Starfield => {
+            let w = rect.width().max(1.0) as u64;
+            let h = rect.height().max(1.0) as u64;
+            for i in 0..90u64 {
+                let x = hash01(i.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(11));
+                let y = hash01(i.wrapping_mul(0xBF58476D1CE4E5B9).wrapping_add(77));
+                let p = egui::Pos2::new(rect.min.x + x * w as f32, rect.min.y + y * h as f32);
+                let r = if i % 9 == 0 { 2.0 } else { 1.0 };
+                painter.circle_filled(p, r, if i % 5 == 0 { mid } else { faint });
+            }
+        }
+        Backdrop::Sparkle => {
+            let w = rect.width().max(1.0) as u64;
+            let h = rect.height().max(1.0) as u64;
+            for i in 0..46u64 {
+                let x = hash01(i.wrapping_mul(0x94D049BB133111EB).wrapping_add(3));
+                let y = hash01(i.wrapping_mul(0xBF58476D1CE4E5B9).wrapping_add(999));
+                let p = egui::Pos2::new(rect.min.x + x * w as f32, rect.min.y + y * h as f32);
+                let r = 1.5 + 2.5 * hash01(i.wrapping_add(0x9E3779B9));
+                painter.circle_filled(p, r, mid);
+                painter.circle_stroke(p, r + 2.0, egui::Stroke::new(1.0_f32, faint));
+            }
+        }
+    }
+}
+
+/// Deterministic 0..1 from an integer (mulberry-style mix, no tables).
+fn hash01(mut x: u64) -> f32 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58476D1CE4E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D049BB133111EB);
+    x ^= x >> 31;
+    ((x >> 11) & 0x1FFFFF) as f32 / 0x1FFFFF as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skins_unique_and_high_contrast() {
+        assert!(!SKINS.is_empty());
+        let mut names = std::collections::HashSet::new();
+        for s in SKINS {
+            assert!(names.insert(s.name), "duplicate skin {}", s.name);
+            // Text must differ strongly from its panel (contrast by construction).
+            let dr = (s.text.r() as i32 - s.panel.r() as i32).abs();
+            let dg = (s.text.g() as i32 - s.panel.g() as i32).abs();
+            let db = (s.text.b() as i32 - s.panel.b() as i32).abs();
+            assert!(dr + dg + db > 200, "low contrast skin {}", s.name);
+        }
+    }
+
+    #[test]
+    fn settings_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("tether-ui-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("ui.json");
+        let s = UiSettings {
+            skin: "Club Dark".to_string(),
+            backdrop: "Starfield".to_string(),
+            backdrop_intensity: 1.5,
+            ..UiSettings::default()
+        };
+        assert!(UiSettings::save_to(&path, &s));
+        let back = UiSettings::load_from(&path);
+        assert!(back.skin == "Club Dark");
+        assert!(back.backdrop() == Backdrop::Starfield);
+        assert!((back.backdrop_intensity - 1.5).abs() < 0.01);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_names_fall_back() {
+        let s = UiSettings {
+            skin: "Nope".to_string(),
+            backdrop: "Nope".to_string(),
+            ..UiSettings::default()
+        };
+        assert!(s.skin() == SKINS[0]);
+        assert!(s.backdrop() == Backdrop::Solid);
+    }
+
+    #[test]
+    fn hash01_in_range() {
+        for i in 0..200u64 {
+            let v = hash01(i.wrapping_mul(0x9E3779B97F4A7C15));
+            assert!((0.0..=1.0).contains(&v));
+        }
+    }
+}
