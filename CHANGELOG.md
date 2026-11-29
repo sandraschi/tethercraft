@@ -1,6 +1,28 @@
 # Changelog
 
-## 0.9.0 - 2026-11-25
+## 0.10.0 - 2026-11-29
+
+- Single-exe everything: `host`, `server` (rendezvous + relay), and the
+  Windows service (`service install|start|stop|uninstall`, hidden
+  `service-run`) are subcommands of one `tethercraft.exe`; the MCP stdio
+  bridge stays a second small exe (`tethercraft-mcp.exe`). Bare run opens
+  the GUI window (Board, Session, Help sections).
+- Relay-first NAT: rendezvous `await_bridge`/`bridge`/`check`/`claim` with
+  one-time tokens, `--via` on every controller verb and host relay-await
+  mode. Self-host only until end-to-end encryption lands (the operator can
+  read paired sessions).
+- Live command bus over sessions, all permission-gated and audited: file
+  transfer, folder sync with content diff, broadcast/collect/batch, exec,
+  power, TCP tunnels, chat, screenshots. Stateful MCP with confirm gates.
+- RustDesk-style peer kanban in the GUI with search, tier badges, pinned-key
+  dots, double-click connect, and in-app Help. `start.ps1`/`start.bat`
+  launcher with smoke check.
+- Codec notes corrected: OpenH264 0.9 compiles vendored C++ statically at
+  build time (no download, offline-safe). Measured: 14.5 KB H.264 vs
+  8.3 MB raw per 1080p frame; loopback synthetic 21 fps; NAT raw 7-9 fps.
+- Host pump uses deadline pacing; install via `scripts\install-craft.ps1`
+  (per-user, no elevation) or the plain exe download.
+- Gates green: clippy with `-D warnings`, fmt check, workspace tests.
 
 - Trust on first use, enforced. `book add` takes an optional key; the first
   successful handshake records the host key and warns loudly to verify the
