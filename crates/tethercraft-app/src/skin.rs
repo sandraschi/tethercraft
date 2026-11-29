@@ -86,6 +86,18 @@ pub const SKINS: &[Skin] = &[
         ok: egui::Color32::from_rgb(52, 211, 153),
         dark_widgets: true,
     },
+    Skin {
+        name: "Baroque Velvet & Gold",
+        bg: egui::Color32::from_rgb(24, 10, 16),
+        panel: egui::Color32::from_rgb(52, 20, 32),
+        text: egui::Color32::from_rgb(255, 243, 224),
+        muted: egui::Color32::from_rgb(190, 150, 120),
+        accent: egui::Color32::from_rgb(212, 175, 55),
+        warn: egui::Color32::from_rgb(251, 191, 36),
+        danger: egui::Color32::from_rgb(220, 80, 90),
+        ok: egui::Color32::from_rgb(120, 200, 130),
+        dark_widgets: true,
+    },
 ];
 
 /// Procedural textured underlays painted behind panel content.
@@ -96,15 +108,17 @@ pub enum Backdrop {
     CarbonWeave,
     Starfield,
     Sparkle,
+    Damask,
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 5] = [
+    pub const ALL: [Backdrop; 6] = [
         Backdrop::Solid,
         Backdrop::BrushedMetal,
         Backdrop::CarbonWeave,
         Backdrop::Starfield,
         Backdrop::Sparkle,
+        Backdrop::Damask,
     ];
 
     pub fn title(self) -> &'static str {
@@ -114,6 +128,7 @@ impl Backdrop {
             Backdrop::CarbonWeave => "Carbon Weave",
             Backdrop::Starfield => "Starfield",
             Backdrop::Sparkle => "Sparkle Club",
+            Backdrop::Damask => "Gold Damask",
         }
     }
 
@@ -329,6 +344,46 @@ pub fn paint_backdrop(
                 let r = 1.5 + 2.5 * hash01(i.wrapping_add(0x9E3779B9));
                 painter.circle_filled(p, r, mid);
                 painter.circle_stroke(p, r + 2.0, egui::Stroke::new(1.0_f32, faint));
+            }
+        }
+        Backdrop::Damask => {
+            // Gilded diamond lattice with rosette medallions at the knots.
+            let step = 34.0;
+            let w = rect.width().max(1.0);
+            let h = rect.height().max(1.0);
+            let mut k = -h;
+            while k < w + h {
+                let a0 = egui::Pos2::new(rect.min.x + k.max(0.0), rect.min.y + (0.0f32).max(-k));
+                let a1 = egui::Pos2::new(
+                    rect.min.x + (k + h).min(w),
+                    rect.min.y + h.min(k + h + h).min(h),
+                );
+                painter.line_segment([a0, a1], egui::Stroke::new(1.0_f32, faint));
+                k += step;
+            }
+            let mut j = -h;
+            while j < w + h {
+                let b0 =
+                    egui::Pos2::new(rect.min.x + (j + h).min(w), rect.min.y + (0.0f32).max(-j));
+                let b1 = egui::Pos2::new(
+                    rect.min.x + j.max(0.0),
+                    rect.min.y + h.min(j + h + h).min(h),
+                );
+                painter.line_segment([b0, b1], egui::Stroke::new(1.0_f32, faint));
+                j += step;
+            }
+            let mut gx = rect.min.x + (step / 2.0);
+            while gx < rect.max.x {
+                let mut gy = rect.min.y + (step / 2.0);
+                while gy < rect.max.y {
+                    painter.circle_stroke(
+                        egui::Pos2::new(gx, gy),
+                        3.0,
+                        egui::Stroke::new(1.0_f32, mid),
+                    );
+                    gy += step;
+                }
+                gx += step;
             }
         }
     }

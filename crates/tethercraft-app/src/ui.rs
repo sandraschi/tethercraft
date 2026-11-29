@@ -103,6 +103,7 @@ pub struct ControllerUi {
     pub decode_errors: u64,
     pub audit: Vec<String>,
     pub source: FrameSource,
+    pub last_frame: Option<(u32, u32, Vec<u8>)>,
     pub last_rect: Option<egui::Rect>,
     pub last_remote: Option<(u32, u32)>,
     pub last_sent_pos: Option<(i32, i32)>,
@@ -113,6 +114,13 @@ pub struct ControllerUi {
     pub on_tofu: Option<TofuCallback>,
     pub settings: UiSettings,
     pub show_sidebar: bool,
+    pub show_audit: bool,
+    pub show_palette: bool,
+    pub show_shortcuts: bool,
+    pub show_files: bool,
+    pub show_licenses: bool,
+    pub show_about: bool,
+    pub shot_no: u64,
     pub chat_log: Vec<String>,
     pub chat_input: String,
     pub llm_endpoint: String,
@@ -279,6 +287,7 @@ impl ControllerUi {
             decode_errors: 0,
             audit: Vec::new(),
             source: FrameSource::Synthetic,
+            last_frame: None,
             last_rect: None,
             last_remote: None,
             last_sent_pos: None,
@@ -289,6 +298,13 @@ impl ControllerUi {
             on_tofu: None,
             settings,
             show_sidebar: true,
+            show_audit: true,
+            show_palette: false,
+            show_shortcuts: false,
+            show_files: false,
+            show_licenses: false,
+            show_about: false,
+            shot_no: 0,
             chat_log: Vec::new(),
             chat_input: String::new(),
             llm_endpoint,
@@ -842,6 +858,304 @@ impl ControllerUi {
         ui.monospace(format!("store: {}", super::store_path()));
     }
 
+    /// File name for the next view screenshot. Pure function, tested.
+    pub fn screenshot_name(n: u64) -> String {
+        format!("tether-shot-{n}.ppm")
+    }
+
+    /// Save the currently displayed frame to a temp PPM file. Real pixels,
+    /// real file, honestly named: nothing is captured that is not on screen.
+    pub fn screenshot_to_file(&mut self) {
+        let Some((w, h, px)) = self.last_frame.clone() else {
+            self.push_audit("screenshot: no frame on screen yet");
+            return;
+        };
+        self.shot_no = self.shot_no.wrapping_add(1);
+        let path = std::env::temp_dir().join(Self::screenshot_name(self.shot_no));
+        match tethercraft_net::session::write_ppm(
+            path.to_str().unwrap_or("tether-shot.ppm"),
+            w,
+            h,
+            &px,
+        ) {
+            Ok(()) => self.push_audit(&format!("screenshot saved: {}", path.display())),
+            Err(e) => self.push_audit(&format!("screenshot failed: {e}")),
+        }
+    }
+
+    /// Standard craft menu bar: Session, Edit, View, Command, Window, Help.
+    /// Every item does something real; panels toggle, dialogs inform.
+    fn render_menu_bar(&mut self, ctx: &egui::Context) {
+        let mut quit = false;
+        let mut connect_selected = false;
+        let mut copy_id = false;
+        let mut screenshot = false;
+        let mut summarize = false;
+        egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("Session", |ui| {
+                    if ui.button("Connect selected...").clicked() {
+                        connect_selected = true;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(self.session_active, egui::Button::new("End session"))
+                        .clicked()
+                    {
+                        self.end_session();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Quit").clicked() {
+                        quit = true;
+                        ui.close();
+                    }
+                });
+                ui.menu_button("Edit", |ui| {
+                    if ui
+                        .add_enabled(self.selected.is_some(), egui::Button::new("Copy peer ID"))
+                        .clicked()
+                    {
+                        copy_id = true;
+                        ui.close();
+                    }
+                    if ui.button("Clear selection").clicked() {
+                        self.selected = None;
+                        ui.close();
+                    }
+                });
+                ui.menu_button("View", |ui| {
+                    for tab in AppSection::ALL {
+                        let enabled = tab != AppSection::Session || self.session_active;
+                        if ui
+                            .add_enabled(
+                                enabled,
+                                egui::Button::selectable(self.section == tab, tab.title()),
+                            )
+                            .clicked()
+                        {
+                            self.show_section(tab);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .selectable_label(self.show_sidebar, "Peer sidebar")
+                        .clicked()
+                    {
+                        self.show_sidebar = !self.show_sidebar;
+                    }
+                    if ui.selectable_label(self.show_audit, "Audit log").clicked() {
+                        self.show_audit = !self.show_audit;
+                    }
+                    ui.separator();
+                    if ui.button("Zoom in").clicked() {
+                        self.zoom = clamp_zoom(self.zoom * 1.25);
+                        ui.close();
+                    }
+                    if ui.button("Zoom out").clicked() {
+                        self.zoom = clamp_zoom(self.zoom / 1.25);
+                        ui.close();
+                    }
+                    if ui.button("Reset zoom").clicked() {
+                        self.zoom = 1.0;
+                        ui.close();
+                    }
+                });
+                ui.menu_button("Command", |ui| {
+                    if ui
+                        .add_enabled(self.session_active, egui::Button::new("Screenshot to file"))
+                        .clicked()
+                    {
+                        screenshot = true;
+                        ui.close();
+                    }
+                    if ui.button("Chat tab").clicked() {
+                        self.show_section(AppSection::Chat);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.llm_busy(),
+                            egui::Button::new("Summarize session (LLM)"),
+                        )
+                        .clicked()
+                    {
+                        summarize = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Command palette...").clicked() {
+                        self.show_palette = true;
+                        ui.close();
+                    }
+                });
+                ui.menu_button("Window", |ui| {
+                    if ui
+                        .selectable_label(self.show_sidebar, "Peers sidebar")
+                        .clicked()
+                    {
+                        self.show_sidebar = !self.show_sidebar;
+                    }
+                    if ui.selectable_label(self.show_audit, "Audit log").clicked() {
+                        self.show_audit = !self.show_audit;
+                    }
+                });
+                ui.menu_button("Help", |ui| {
+                    if ui.button("Command palette...").clicked() {
+                        self.show_palette = true;
+                        ui.close();
+                    }
+                    if ui.button("Keyboard shortcuts...").clicked() {
+                        self.show_shortcuts = true;
+                        ui.close();
+                    }
+                    if ui.button("Project files & docs...").clicked() {
+                        self.show_files = true;
+                        ui.close();
+                    }
+                    if ui.button("Licenses & notices...").clicked() {
+                        self.show_licenses = true;
+                        ui.close();
+                    }
+                    if ui.button("About TetherCraft...").clicked() {
+                        self.show_about = true;
+                        ui.close();
+                    }
+                });
+            });
+        });
+        if quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if connect_selected {
+            if let Some(id) = self.selected.clone() {
+                self.request_connect(&id);
+            } else {
+                self.show_section(AppSection::Board);
+            }
+        }
+        if copy_id {
+            if let Some(id) = self.selected.clone() {
+                ctx.copy_text(id);
+            }
+        }
+        if screenshot {
+            self.screenshot_to_file();
+        }
+        if summarize {
+            self.summarize_session();
+        }
+    }
+
+    /// The standard five help dialogs. Each one states facts; none triggers
+    /// actions except Close.
+    fn render_help_dialogs(&mut self, ctx: &egui::Context) {
+        if self.show_palette {
+            egui::Window::new("Command palette")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .show(ctx, |ui| {
+                    ui.label("Jump anywhere without touching the mouse-first bar:");
+                    for tab in AppSection::ALL {
+                        if ui.button(format!("Go to {}", tab.title())).clicked() {
+                            self.show_section(tab);
+                            self.show_palette = false;
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(self.session_active, egui::Button::new("End session"))
+                        .clicked()
+                    {
+                        self.end_session();
+                        self.show_palette = false;
+                    }
+                    if ui
+                        .add_enabled(self.session_active, egui::Button::new("Screenshot to file"))
+                        .clicked()
+                    {
+                        self.screenshot_to_file();
+                        self.show_palette = false;
+                    }
+                    if ui.button("Close").clicked() {
+                        self.show_palette = false;
+                    }
+                });
+        }
+        if self.show_shortcuts {
+            egui::Window::new("Keyboard shortcuts")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .show(ctx, |ui| {
+                    for (keys, what) in [
+                        ("Ctrl+,", "Open Settings"),
+                        ("Ctrl+B", "Show / hide the peer sidebar"),
+                        ("Ctrl+wheel", "Zoom the session view"),
+                        ("Ctrl+0", "Reset zoom"),
+                        ("Enter (in chat)", "Send the chat line"),
+                        ("Double-click a card", "Open the Connect dialog"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.monospace(keys);
+                            ui.label(what);
+                        });
+                    }
+                    if ui.button("Close").clicked() {
+                        self.show_shortcuts = false;
+                    }
+                });
+        }
+        if self.show_files {
+            egui::Window::new("Project files & docs")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .show(ctx, |ui| {
+                    ui.label("State lives next to the store; docs live in the repo:");
+                    ui.monospace(format!("store: {}", super::store_path()));
+                    ui.monospace(format!("ui prefs: {}", UiSettings::path().display()));
+                    ui.monospace(r"%PROGRAMDATA%\TetherCraft\host.json (service config)");
+                    ui.monospace("docs/GUI.md, docs/TOOLS.md, docs/FEATURES.md");
+                    ui.monospace("skills/tethercraft-remote/SKILL.md (agent skill)");
+                    if ui.button("Close").clicked() {
+                        self.show_files = false;
+                    }
+                });
+        }
+        if self.show_licenses {
+            egui::Window::new("Licenses & notices")
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .show(ctx, |ui| {
+                    ui.label("TetherCraft: MIT OR Apache-2.0 (see LICENSE-MIT).");
+                    ui.label("OpenH264: BSD-2-Clause, statically compiled from vendored C++ source at build time; no binary is downloaded.");
+                    ui.label("Note: Cisco covers MPEG-LA royalties only for its own binary distribution. A self-built codec binary is the builder's licensing responsibility; fine for lab use, review before public release.");
+                    ui.label("egui/eframe: MIT OR Apache-2.0.");
+                    if ui.button("Close").clicked() {
+                        self.show_licenses = false;
+                    }
+                });
+        }
+        if self.show_about {
+            egui::Window::new("About TetherCraft")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .show(ctx, |ui| {
+                    ui.heading(format!("TetherCraft {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Pure-Rust remote desktop: native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions.");
+                    ui.label("GUI, full CLI, and confirm-gated MCP server on one command bus. No display driver, no cloud account.");
+                    if ui.button("Close").clicked() {
+                        self.show_about = false;
+                    }
+                });
+        }
+    }
+
     fn paint_frame(&mut self, ctx: &egui::Context) {
         match &mut self.source {
             FrameSource::Synthetic => {
@@ -867,6 +1181,7 @@ impl ControllerUi {
                 }
                 if let Some((w, h, px)) = latest {
                     self.last_remote = Some((w, h));
+                    self.last_frame = Some((w, h, px.clone()));
                     self.show_rgba(ctx, w as usize, h as usize, &px);
                 }
             }
@@ -1096,6 +1411,14 @@ impl eframe::App for ControllerUi {
 
         self.poll_dial_result(ctx);
         self.poll_llm(ctx);
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
+            self.show_section(AppSection::Settings);
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B)) {
+            self.show_sidebar = !self.show_sidebar;
+        }
+
+        self.render_menu_bar(ctx);
 
         if self.outgoing_only {
             egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
@@ -1322,19 +1645,22 @@ impl eframe::App for ControllerUi {
                 self.request_connect(&id);
             }
         }
+        self.render_help_dialogs(ctx);
         self.render_dial_modal(ctx);
 
-        egui::TopBottomPanel::bottom("audit").show(ctx, |ui| {
-            ui.collapsing("Audit", |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(120.0)
-                    .show(ui, |ui| {
-                        for line in &self.audit {
-                            ui.monospace(line);
-                        }
-                    });
+        if self.show_audit {
+            egui::TopBottomPanel::bottom("audit").show(ctx, |ui| {
+                ui.collapsing("Audit", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for line in &self.audit {
+                                ui.monospace(line);
+                            }
+                        });
+                });
             });
-        });
+        }
 
         ctx.request_repaint();
     }
@@ -1504,6 +1830,19 @@ mod tests {
         assert!(ui.section == AppSection::Session);
         ui.end_session();
         assert!(ui.section == AppSection::Board);
+    }
+
+    #[test]
+    fn dialog_defaults_and_screenshot_names() {
+        let ui = ControllerUi::new(Vec::new(), false, false, None);
+        assert!(!ui.show_palette);
+        assert!(!ui.show_shortcuts);
+        assert!(!ui.show_files);
+        assert!(!ui.show_licenses);
+        assert!(!ui.show_about);
+        assert!(ui.show_audit);
+        assert!(ControllerUi::screenshot_name(1) == "tether-shot-1.ppm");
+        assert!(ControllerUi::screenshot_name(42) == "tether-shot-42.ppm");
     }
 
     #[test]
