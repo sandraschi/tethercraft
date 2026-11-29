@@ -9,6 +9,8 @@ Start here: [README.md](../README.md) (status, quickstart, feature matrix),
 | [../INSTALL.md](../INSTALL.md) | Pre-release binary, source build, Windows service, MCP setup, uninstall |
 | [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) | Why TetherCraft exists: remote-app money-grabs, the RustDesk story, tech-support scam mitigation (R1-R7), feature gaps |
 | [USE_CASES.md](USE_CASES.md) | Supported use cases vs. restricted/unsupported ones (QuickSupport, stealth, silent install, privacy mode) |
+| [GUI.md](GUI.md) | Window sections, peer kanban, chat, skins, settings, LLM |
+| [FEATURES.md](FEATURES.md) | Feature matrix vs PRD, what closed, closing plan, real blockers |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Crate map, SPAKE2 + ChaCha20-Poly1305 E2E flow, persistent WGC + H.264 pipeline |
 | [IOS_PLAN.md](IOS_PLAN.md) | Tier 5 iOS controller plan: thin SwiftUI shell + Rust FFI + VideoToolbox hardware H.264 |
 | [GAME_STREAMING.md](GAME_STREAMING.md) | Tier 4/5 game streaming plan (UNDER DEVELOPMENT / TODO): zero-copy GPU encode, QUIC/UDP, audio, gamepad |

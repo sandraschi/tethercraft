@@ -1,0 +1,89 @@
+# Feature matrix (PRD section 6 rows)
+
+Statuses re-graded 2026-11-29 against `main` (154 workspace tests green).
+Partial means the domain model and policy enforcement exist and are tested;
+Implemented means proven end to end with a test or a measurement.
+
+## Recently closed (evidence on main)
+
+- Session **screenshot** is Implemented: CLI verb, RPC, MCP tool, GUI path, loopback-tested.
+- Access **audit log with controller attribution** is Implemented: every session and mutating action is logged; MCP tests assert it.
+- Net **direct LAN** is Implemented: Goliath to Ubuntu 24.04 VirtualBox guest over NAT, handshake plus 10 H.264 frames plus input probe, words identical both ends (`docs/BENCH.md`). Tailscale/WireGuard addresses specifically are still untested, so the row stays Partial.
+- Data **text chat** works controller-to-host over CLI, MCP, and the GUI Chat tab (host keeps it in the session log; no host-to-controller stream yet, so the row stays Partial).
+
+## The matrix
+
+| Area | Feature | Tier | Status |
+|---|---|---|---|
+| Session | view and control, view-only, per-permission custom access | 1 | Partial |
+| Session | multi-monitor switch and show-all, restore last monitor on reconnect | 2 | Planned |
+| Session | scaling modes, quality presets, fps cap, remote resolution change, HiDPI/Retina | 1-2 | Partial |
+| Session | remote cursor, show my cursor, relative mouse mode, stylus | 2-3 | Planned |
+| Session | keyboard modes map / translate / legacy, international layouts, Wayland keyboard | 2-3 | Planned |
+| Session | configurable session shortcuts | 2 | Planned |
+| Session | Ctrl+Alt+Del / SAS, lock, restart remote, logon-screen access, UAC elevation on demand | 2 | Planned |
+| Session | connect to a specific Windows session; terminal-server sessions | 3 | Planned |
+| Session | tabs or separate windows | 1 | Planned |
+| Session | screenshot | 1 | Implemented |
+| Session | recording (local and host-side storage, visible to host) | 4 | Partial |
+| Video | software codecs VP9 and AV1, hardware H.264/H.265, zero-copy GPU path, 4:4:4 | 1 (one codec), 3 (all) | Partial |
+| Video | virtual display for headless Windows, headless Linux | 4 | Partial |
+| Video | privacy mode incl. multi-monitor; macOS privacy mode | 4 | Partial |
+| Data | clipboard text and images | 1 | Partial |
+| Data | clipboard files (copy on one side, paste on the other) | 2 | Partial |
+| Data | file transfer manager: browse, upload, download, resume, folders | 2 | Partial |
+| Data | audio from remote | 2 | Partial |
+| Data | text chat, session notes | 2 | Partial |
+| Data | voice call | 4 | Planned |
+| Data | camera view of remote host | 4 | Planned |
+| Data | remote printer (Windows to Windows first) | 4 | Planned |
+| Data | TCP tunnel (port forwarding), RDP over tunnel | 2 | Partial |
+| Data | terminal with PTY, persistent sessions, reconnection buffer | 2 | Partial |
+| Access | one-time password (alphanumeric / numeric), permanent password, approve by click, both | 1 | Partial |
+| Access | 2FA (TOTP), trusted devices | 2 | Partial |
+| Access | per-connection and per-user permissions (keyboard, clipboard, file, audio, camera, terminal, printer, tunnel, restart, recording, privacy) | 1-2 | Partial |
+| Access | IP allowlist, LAN discovery, direct IP access | 1 | Planned |
+| Access | audit log with controller attribution | 1 | Implemented |
+| Net | direct LAN and Tailscale/WireGuard addresses | 1 | Partial |
+| Net | rendezvous + relay server (self-hosted, one binary), UDP/TCP hole punching, IPv6, relay fallback, force relay | 3 | Partial |
+| Net | WebSocket transport for proxies and web client; SOCKS5 and HTTP proxy | 3-4 | Planned |
+| Manage | address book with tags, aliases, favourites, recent, discovered | 1 | Partial |
+| Manage | Wake-on-LAN | 1 | Partial |
+| Manage | deployment: config string import/export, silent install, MSI, set/get ID, set password | 2 | Partial |
+| Manage | signed auto-update (metadata signature verified before download) | 4 | Partial |
+| Platform | Windows x64 and ARM64 (controller and host) | 1 | Partial |
+| Platform | Linux X11 and Wayland, macOS (controller and host) | 3 | Planned |
+| Platform | web client (controller only) | 4 | Planned |
+| Platform | Android (controller and host), iOS (controller) | 5 | Partial |
+| Pro-class | web console, OIDC/LDAP, strategies, multiple relays, device groups, custom client generator | 6 | Planned |
+| Scam R1 | install-time onboarding, 24 h outgoing-only on yes | 1 | Partial |
+| Scam R2 | peer tiers enforced on host, stranger defaults, 30 min cap, local recording | 1 | Partial |
+| Scam R3 | trusted-helper promotion via in-person token or 24 h cooling from local UI | 2 | Partial |
+| Scam R4 | scam shield blurring and input-blocking banking/payment/password windows in stranger sessions | 2 | Partial |
+| Scam R5 | risk scoring with input freeze and capture-excluded interstitial | 2 | Partial |
+| Scam R6 | evidence bundle and one-click peer block | 2 | Partial |
+| Scam R7 | consumer builds always run R1, no quick-support exe | 1 | Partial |
+
+## Closing plan: easy wins first
+
+1. **Wake-on-LAN send** (Manage row): magic packet, no new deps, one RPC plus CLI flag.
+2. **IP allowlist** (Access row): host-side check against a list; LAN discovery (broadcast/mDNS) follows as the medium half.
+3. **Address book tags/favourites/recent** (Manage row): store columns plus `book` flags; aliases already exist.
+4. **Config string import/export, set/get ID** (Manage deployment row): serde roundtrip of store plus identity.
+5. **MSI** (Manage deployment row): the NSIS script is vendored (`installer/craft-installer.nsi`); needs a `makensis` run, not a feature.
+6. **Configurable session shortcuts** (Session row): keybinding table for End session, zoom reset, tab switching.
+
+Note: the deployment row's "silent install" half is rejected by design (R7: no silent install, ever). It stays Planned only for MSI and config portability.
+
+## Medium (needs design, weeks)
+
+Multi-monitor switch, scaling modes and quality presets, remote cursor shapes, clipboard files, file resume offsets, TOTP 2FA (new dep plus enrollment UI), hole punching and IPv6, terminal-server sessions, hardware H.264 MFT encoder, camera capture, terminal with PTY (needs a conpty crate), audio from remote (needs a WASAPI capture crate first).
+
+## Real blockers (not scheduled, stated plainly)
+
+- **Ctrl+Alt+Del / SAS**: Windows blocks software-generated SAS; only Winlogon integration can do it.
+- **Logon-screen access and UAC elevation on demand**: needs a Winlogon-desktop helper next to the service - a second privileged component with its own threat model.
+- **Privacy-mode blanking**: needs a display driver, and staying driver-free is a deliberate least-privilege choice. Monitor-power APIs are the only driverless mitigation and they are crude.
+- **Web client**: a whole second frontend stack (WASM plus WebSocket transport).
+- **Linux/macOS host, Android/iOS**: new capture and input backends per OS, Tier 3-5 scope.
+- **Web console, OIDC/LDAP, device groups, custom client generator**: product-and-service scope, against the self-hosted single-binary philosophy until someone charters it.
