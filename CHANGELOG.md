@@ -9,8 +9,8 @@
   the GUI window (Board, Session, Help sections).
 - Relay-first NAT: rendezvous `await_bridge`/`bridge`/`check`/`claim` with
   one-time tokens, `--via` on every controller verb and host relay-await
-  mode. Self-host only until end-to-end encryption lands (the operator can
-  read paired sessions).
+  mode, ChaCha20-Poly1305 end-to-end session encryption (directional keys,
+  relay operators see only ciphertext).
 - Live command bus over sessions, all permission-gated and audited: file
   transfer, folder sync with content diff, broadcast/collect/batch, exec,
   power, TCP tunnels, chat, screenshots. Stateful MCP with confirm gates.

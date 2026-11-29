@@ -1,5 +1,7 @@
 # TetherCraft
 
+> Tell Claude, Cursor, Antigravity, or OpenCode: **install tethercraft from github sandraschi.**
+
 Pure-Rust remote desktop with RustDesk 1.5.1 feature parity as the goal, plus a
 complete CLI and an MCP server on one command bus. Session B build, Tier 0 + Tier 1,
 native protocol only, Windows only. Clean room: no RustDesk source is opened.
@@ -23,7 +25,19 @@ Tier 0 done. Tiers 1-5 domain logic done; Tier 3 security and GUI dial landed (2
 
 ## Install
 
-Pre-release `v0.9.0` binary (`tethercraft.exe`, unsigned lab use) and source build instructions live in [INSTALL.md](INSTALL.md). Double-clicking `start.bat` (or `.\start.ps1`) in a clone builds and launches the GUI window.
+One-liner on any Windows PC (needs `gh`; `winget install GitHub.cli` if
+missing). See [INSTALL.md](INSTALL.md) for the manual and source-build paths:
+
+```powershell
+$script = "$env:TEMP\tethercraft-install.ps1"
+Invoke-WebRequest https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
+powershell -NoProfile -ExecutionPolicy Bypass -File $script
+```
+
+That resolves the latest GitHub release, verifies SHA256, installs
+`tethercraft.exe` + `tethercraft-mcp.exe` per-user (PATH + Start Menu), and
+prints the host quickstart. Double-clicking `start.bat` (or `.\start.ps1`)
+in a clone builds and launches the GUI window instead.
 
 ## Documentation
 
@@ -50,7 +64,10 @@ and Help sections (tabs in the top bar). The Board is a RustDesk-style peer
 kanban: Ready to connect, First contact (verify words), and Needs an
 address columns; cards carry alias, id, address, trust tier, and a green
 key-pinned / amber first-contact dot. Click selects, double-click (or the
-Connect button) starts, Copy ID puts the id on the clipboard, and the search
+Connect button) opens the in-window dial dialog (masked password, optional
+`--via` relay, view-only toggle, non-blocking handshake); first contact
+shows a TOFU banner with the 8 fingerprint words until dismissed. Copy ID
+puts the id on the clipboard, and the search
 box filters by name, id, tier, or address. The Session section shows the
 live stream (or the headless hint when idle); Help renders the operator
 guide in-app. Always-visible End session button while connected, Ctrl +

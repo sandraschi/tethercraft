@@ -59,3 +59,14 @@ even though Guest Additions 7.2.6 are running and one command succeeded right
 after boot. Until someone logs into that VM interactively, nothing can be
 copied in or started there. The VM was restored to its `ready-1080p-2026-10-10`
 baseline and left powered off after the attempt.
+
+## Known interference: VBox guest over RustDesk remote control (2026-11-29)
+
+Driving a VirtualBox guest through a RustDesk-remote-controlled Goliath
+does not work reliably: typing into the guest failed (no text arrived),
+while the same guest driven while sitting at Goliath works perfectly.
+Suspected lost or reordered key events across the RustDesk link, not a
+TetherCraft defect. Rule of thumb: test TetherCraft in a VM with direct
+console access (sitting at Goliath, or from kaffeehaus/bathtub over a plain
+link without RustDesk in the path). VBox-over-RustDesk is iffy; that is a
+test-harness limitation, not a product result.

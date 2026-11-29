@@ -44,8 +44,10 @@ Compare the fingerprint words both ends on first connect. GUI bare run
 
 Host with `--via <server>`, controller verbs with the same `--via`, after
 one direct connect pins the key. Run the relay yourself:
-`tethercraft.exe server --port 21116`. The relay operator can read paired
-sessions until end-to-end encryption lands, so self-host only.
+`tethercraft.exe server --port 21116`. Sessions are ChaCha20-Poly1305
+end-to-end encrypted (directional keys derived from the SPAKE2 secret), so
+the relay operator sees only ciphertext - self-hosting is still recommended
+while hole punching is deferred.
 
 ## Caveats
 

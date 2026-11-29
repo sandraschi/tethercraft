@@ -1,21 +1,32 @@
 # Installing TetherCraft
 
-TetherCraft is a single-binary pure-Rust remote desktop app (GUI + CLI + host + relay server), with a companion `tethercraft-mcp` binary for AI agent integration.
+TetherCraft is a single-binary pure-Rust remote desktop app (GUI + CLI +
+host + relay server), with a companion `tethercraft-mcp.exe` for AI agents.
+Current release: **v0.10.0** ([notes](https://github.com/sandraschi/tethercraft/releases/tag/v0.10.0)).
 
-> **Current release status (2026-11-28):** `v0.9.0` is an unsigned **pre-release for lab use only**. No NSIS installer is published yet; download the plain executable or build from source.
+## The one-liner (any Windows PC with `gh`)
 
-## Option A: Pre-release binary (Windows x64)
+Tell your agent: **install tethercraft from github sandraschi.**
+It runs `scripts/install-from-release.ps1` from the repo (or below by hand):
 
-1. Download **`tethercraft.exe`** from the [`v0.9.0` pre-release](https://github.com/sandraschi/tethercraft/releases/tag/v0.9.0).
-2. Place it in a folder on your machine (for example `C:\Tools\TetherCraft\tethercraft.exe`).
-3. Run `tethercraft.exe`. Windows SmartScreen may warn because the pre-release binary is unsigned: choose **More info > Run anyway**.
-4. On first launch, complete the mandatory 20-second R1 onboarding check.
+```powershell
+winget install GitHub.cli --source winget --silent  # if gh is missing
+$script = "$env:TEMP\tethercraft-install.ps1"
+Invoke-WebRequest https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
+powershell -NoProfile -ExecutionPolicy Bypass -File $script
+```
 
-## Option B: Build from source (Windows, current `main`)
+Needs only `gh` (`winget install GitHub.cli`). Downloads the release exes,
+checks SHA256, installs per-user to `%LOCALAPPDATA%\Programs\TetherCraft`
+(PATH + Start Menu, no elevation).
 
-Prerequisites:
-- [Rust toolchain](https://rustup.rs/) 1.78+ (MSVC target on Windows)
-- Git
+## By hand (no repo, no toolchain)
+
+1. `gh release download --repo sandraschi/tethercraft --pattern "tethercraft*.exe" --dir .\dl`
+2. Copy both exes to `%LOCALAPPDATA%\Programs\TetherCraft`, add that folder
+   to your user PATH, done. Double-click `tethercraft.exe` to open the GUI.
+
+## From source
 
 ```powershell
 git clone https://github.com/sandraschi/tethercraft.git
@@ -23,41 +34,39 @@ cd tethercraft
 .\start.bat
 ```
 
-`start.bat` (or `.\start.ps1`) builds the workspace and opens the TetherCraft GUI window. No external codec downloads are needed: `openh264` compiles statically from vendored C++ source.
+Needs the Rust toolchain (https://rustup.rs). `start.bat` builds and opens
+the window; `.\start.ps1 -Smoke` proves the build with a CLI status check.
 
-## Installing the Windows Host Service (optional, admin)
+## Host this PC (the one being controlled)
 
-To run a host persistently across reboots (config-driven, grants nothing until an admin edits `%PROGRAMDATA%\TetherCraft\host.json`):
+Same exe, host mode. Console host first (keep the window open):
+
+```powershell
+tethercraft host --port 21120 --password-file .\pw.txt --grants keyboard,clipboard,file
+```
+
+First run prints the host id and fingerprint words. Then, as admin, for
+persistence across logoffs:
 
 ```powershell
 tethercraft service install
-# Edit %PROGRAMDATA%\TetherCraft\host.json (set password_file, grants, optional relay)
+# edit %PROGRAMDATA%\TetherCraft\host.json (password_file, grants)
 tethercraft service start
 ```
 
-Manage or remove at any time:
+Manage with `service stop` / `service uninstall`. The template config
+grants nothing until you edit it. No silent install exists and none is
+planned: every step is an explicit command you run yourself.
 
-```powershell
-tethercraft service status
-tethercraft service stop
-tethercraft service uninstall
-```
+## MCP setup (for AI agents)
 
-There is no silent install and no hidden tray mode.
-
-## MCP Server (optional, for AI agents)
-
-Build and point your MCP client at the stdio server binary:
-
-```powershell
-cargo build --release -p tethercraft-mcp
-# Binary: target\release\tethercraft-mcp.exe
-```
-
-Read tools are open; mutating tools require `confirm=true` and passwords come from `password_file` (never command-line arguments).
+Point the client at the stdio server `tethercraft-mcp.exe` (same folder).
+Read tools are open; mutating tools need `confirm=true` with the password in
+a file (`password_file`), never on the command line.
 
 ## Uninstall
 
-1. If you installed the host service, run `tethercraft service uninstall` from an elevated terminal.
-2. Delete `tethercraft.exe` (or the cloned repo folder).
-3. Optionally remove local state and audit logs in `%LOCALAPPDATA%\tethercraft\` and `%PROGRAMDATA%\TetherCraft\`.
+1. `tethercraft service uninstall` (elevated, if the service was installed).
+2. Delete `%LOCALAPPDATA%\Programs\TetherCraft` and remove it from user PATH.
+3. Optionally remove `%LOCALAPPDATA%\tethercraft\` (store, audit) and
+   `%PROGRAMDATA%\TetherCraft\` (service config).
