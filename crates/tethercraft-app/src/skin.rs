@@ -364,15 +364,13 @@ pub fn paint_backdrop(
             );
         }
         Backdrop::CarbonWeave => {
+            // One diagonal family (x - y = k), clipped exactly to the panel.
             let step = 14.0;
-            let mut k = -rect.height();
-            while k < rect.width() + rect.height() {
-                let a0 = egui::Pos2::new(rect.min.x + k.max(0.0), rect.min.y + (0.0f32).max(-k));
-                let a1 = egui::Pos2::new(
-                    rect.min.x + (k + rect.height()).min(rect.width()),
-                    rect.min.y + rect.height().min(k + rect.height() + rect.height()),
-                );
-                painter.line_segment([a0, a1], egui::Stroke::new(1.0_f32, faint));
+            let mut k = rect.min.x - rect.max.y;
+            while k <= rect.max.x - rect.min.y {
+                if let Some([a, b]) = diag_down(rect, k) {
+                    painter.line_segment([a, b], egui::Stroke::new(1.0_f32, faint));
+                }
                 k += step;
             }
         }
@@ -400,29 +398,21 @@ pub fn paint_backdrop(
             }
         }
         Backdrop::Damask => {
-            // Gilded diamond lattice with rosette medallions at the knots.
+            // Gilded diamond lattice: both diagonal families, clipped
+            // exactly, with rosette medallions at the grid knots.
             let step = 34.0;
-            let w = rect.width().max(1.0);
-            let h = rect.height().max(1.0);
-            let mut k = -h;
-            while k < w + h {
-                let a0 = egui::Pos2::new(rect.min.x + k.max(0.0), rect.min.y + (0.0f32).max(-k));
-                let a1 = egui::Pos2::new(
-                    rect.min.x + (k + h).min(w),
-                    rect.min.y + h.min(k + h + h).min(h),
-                );
-                painter.line_segment([a0, a1], egui::Stroke::new(1.0_f32, faint));
+            let mut k = rect.min.x - rect.max.y;
+            while k <= rect.max.x - rect.min.y {
+                if let Some([a, b]) = diag_down(rect, k) {
+                    painter.line_segment([a, b], egui::Stroke::new(1.0_f32, faint));
+                }
                 k += step;
             }
-            let mut j = -h;
-            while j < w + h {
-                let b0 =
-                    egui::Pos2::new(rect.min.x + (j + h).min(w), rect.min.y + (0.0f32).max(-j));
-                let b1 = egui::Pos2::new(
-                    rect.min.x + j.max(0.0),
-                    rect.min.y + h.min(j + h + h).min(h),
-                );
-                painter.line_segment([b0, b1], egui::Stroke::new(1.0_f32, faint));
+            let mut j = rect.min.x + rect.min.y;
+            while j <= rect.max.x + rect.max.y {
+                if let Some([a, b]) = diag_up(rect, j) {
+                    painter.line_segment([a, b], egui::Stroke::new(1.0_f32, faint));
+                }
                 j += step;
             }
             let mut gx = rect.min.x + (step / 2.0);
@@ -440,6 +430,28 @@ pub fn paint_backdrop(
             }
         }
     }
+}
+
+/// Clip the line x - y = k (down-right diagonal) to the rect. None when the
+/// line misses the rect entirely.
+fn diag_down(rect: egui::Rect, k: f32) -> Option<[egui::Pos2; 2]> {
+    let lo = rect.min.x.max(rect.min.y + k);
+    let hi = rect.max.x.min(rect.max.y + k);
+    if lo > hi {
+        return None;
+    }
+    Some([egui::Pos2::new(lo, lo - k), egui::Pos2::new(hi, hi - k)])
+}
+
+/// Clip the line x + y = k (up-right diagonal) to the rect. None when the
+/// line misses the rect entirely.
+fn diag_up(rect: egui::Rect, k: f32) -> Option<[egui::Pos2; 2]> {
+    let lo = rect.min.x.max(k - rect.max.y);
+    let hi = rect.max.x.min(k - rect.min.y);
+    if lo > hi {
+        return None;
+    }
+    Some([egui::Pos2::new(lo, k - lo), egui::Pos2::new(hi, k - hi)])
 }
 
 /// Deterministic 0..1 from an integer (mulberry-style mix, no tables).
@@ -518,5 +530,36 @@ mod tests {
             let v = hash01(i.wrapping_mul(0x9E3779B97F4A7C15));
             assert!((0.0..=1.0).contains(&v));
         }
+    }
+
+    fn on_rect(rect: egui::Rect, p: egui::Pos2) -> bool {
+        let e = 0.001;
+        p.x >= rect.min.x - e
+            && p.x <= rect.max.x + e
+            && p.y >= rect.min.y - e
+            && p.y <= rect.max.y + e
+    }
+
+    #[test]
+    fn diag_segments_stay_on_rect() {
+        let rect =
+            egui::Rect::from_min_max(egui::Pos2::new(10.0, 20.0), egui::Pos2::new(110.0, 70.0));
+        // Known case: line x - y = 0 crosses (10,20)-(110,70) through (20,20)-(70,70).
+        let seg = diag_down(rect, 0.0).unwrap_or([egui::Pos2::ZERO; 2]);
+        assert!((seg[0].x - 20.0).abs() < 0.01 && (seg[0].y - 20.0).abs() < 0.01);
+        assert!((seg[1].x - 70.0).abs() < 0.01 && (seg[1].y - 70.0).abs() < 0.01);
+        // Sweep both families: every produced endpoint lies on the rect.
+        let mut k = -200.0;
+        while k <= 300.0 {
+            for seg in [diag_down(rect, k), diag_up(rect, k)].into_iter().flatten() {
+                for p in seg {
+                    assert!(on_rect(rect, p), "off-rect point {p:?} at k={k}");
+                }
+            }
+            k += 7.0;
+        }
+        // Far away lines miss entirely.
+        assert!(diag_down(rect, 10000.0).is_none());
+        assert!(diag_up(rect, -10000.0).is_none());
     }
 }
