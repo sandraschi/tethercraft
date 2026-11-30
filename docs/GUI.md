@@ -39,11 +39,12 @@ drops queued frames so the background stays cheap.
 
 ## Chat: session text plus local LLM
 
+A right-side dock next to the live session (toggle it in the top bar).
 Sent lines go to the host session log over the encrypted channel (replies
-are not streamed back). The Summarize button sends the audit tail to the
-configured local model and shows the answer inline; Test LLM checks the
-endpoint with a one-line ping. Both say exactly what failed instead of
-failing silently.
+are not streamed back). The Summarize button sends the audit tail plus
+your elicitation instructions to the configured local model and shows the
+answer inline; Test LLM checks the endpoint with a one-line ping. Both say
+exactly what failed instead of failing silently.
 
 ## Settings: appearance, chat LLM, about
 
@@ -56,8 +57,9 @@ failing silently.
   Persisted to `ui.json` next to the store; Daylight Booth keeps full
   contrast for bright rooms.
 - **Chat & LLM**: endpoint (default local Ollama `http://127.0.0.1:11434`)
-  plus model name, saved to `ui.json`. No model is bundled and nothing
-  phones home; with no model set the buttons say so.
+  plus model name plus summary instructions (your elicitation wording),
+  saved to `ui.json`. No model is bundled and nothing phones home; with
+  no model set the buttons say so.
 - **About**: version, transport tier, store and config paths.
 
 Toggle the sidebar from the top bar. The R1 install gate (20-second wait,
