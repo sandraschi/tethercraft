@@ -33,8 +33,10 @@ cargo test --workspace
 Denials are workspace-wide: `unwrap_used`, `expect_used`, `panic`, `todo`,
 `unimplemented`. Unbuilt paths return `TetherError::NotImplemented`, never a
 panic and never fake success. GUI code is covered through data-level tests
-(board columns/filter/sort, help topics, section gating); `egui` rendering
-itself is exercised by running the window.
+(board columns/filter/sort, help topics, section gating) plus golden
+screenshots (`tests/snapshots/`, ignored in normal runs because they need a
+GPU: `cargo test -p tethercraft-app -- --ignored goldens`, bless with
+`UPDATE_SNAPSHOTS=1` after inspecting the `.new.png`).
 
 ## Commit discipline
 

@@ -2,9 +2,11 @@
 
 `tethercraft` with no args (or `tethercraft gui`, or double-clicking
 `start.bat`) opens the native egui window. A top menu bar (Session, Edit,
-View, Command, Window, Help with the five standard dialogs), five tabbed
-sections, Board / Session / Chat / Settings / Help, plus a sidebar and an
-audit tail.
+View, Command, Window, Help with the standard five dialogs), four tabbed
+sections, Board / Session / Settings / Help, plus a sidebar, a right-side
+chat dock, and an audit tail. Looks are locked by golden screenshots
+(`cargo test -p tethercraft-app -- --ignored goldens`,
+`UPDATE_SNAPSHOTS=1` to bless new ones after inspecting the `.new.png`).
 
 ## Menu bar
 

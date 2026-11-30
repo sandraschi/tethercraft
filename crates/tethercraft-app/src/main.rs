@@ -7,6 +7,8 @@ use tethercraft_core::TetherError;
 use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, public_key_bytes};
 
 mod board;
+#[cfg(test)]
+mod goldens;
 mod help;
 mod host_panel;
 mod host_win;
