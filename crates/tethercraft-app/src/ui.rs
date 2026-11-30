@@ -16,7 +16,7 @@ use tethercraft_input::InputEvent;
 
 pub use super::board::{BoardCol, BoardState, PeerCard};
 use super::help::{render_help, HelpTopic};
-use super::skin::{apply_skin, paint_backdrop, Backdrop, UiSettings, SKINS};
+use super::skin::{apply_skin, paint_backdrop, Backdrop, CardStyle, UiSettings, SKINS};
 
 /// How long the R1 screen waits before the answer buttons activate.
 pub const ONBOARDING_WAIT_SECS: u64 = 20;
@@ -807,6 +807,19 @@ impl ControllerUi {
         {
             changed = true;
         }
+        egui::ComboBox::from_label("Card style")
+            .selected_text(self.settings.card_style.clone())
+            .show_ui(ui, |ui| {
+                for style in CardStyle::ALL {
+                    let title = style.title().to_string();
+                    if ui
+                        .selectable_value(&mut self.settings.card_style, title.clone(), title)
+                        .clicked()
+                    {
+                        changed = true;
+                    }
+                }
+            });
         if changed {
             self.settings.backdrop_intensity = self.settings.backdrop_intensity.clamp(0.2, 2.0);
             self.settings.card_opacity = self.settings.card_opacity.clamp(0.5, 1.0);
@@ -1542,6 +1555,7 @@ impl eframe::App for ControllerUi {
                     // Peer kanban: Ready / First contact / Needs address
                     // columns, cards sorted by name, filter from the sidebar.
                     let skin = self.settings.skin();
+                    let card_style = self.settings.card_style();
                     let opacity = self.settings.card_opacity.clamp(0.5, 1.0);
                     let mut card_fill = skin.panel;
                     card_fill = egui::Color32::from_rgba_unmultiplied(
@@ -1576,45 +1590,128 @@ impl eframe::App for ControllerUi {
                                             } else {
                                                 egui::Color32::YELLOW
                                             };
-                                            let frame = egui::Frame::group(ui.style())
-                                                .fill(card_fill)
-                                                .stroke(if is_sel {
-                                                    egui::Stroke::new(2.0_f32, skin.accent)
-                                                } else {
-                                                    ui.style()
-                                                        .visuals
-                                                        .widgets
-                                                        .noninteractive
-                                                        .bg_stroke
-                                                })
-                                                .show(ui, |ui| {
-                                                    ui.set_min_size(egui::vec2(170.0, 132.0));
-                                                    ui.horizontal(|ui| {
-                                                        ui.colored_label(dot, "●");
-                                                        ui.strong(peer.display_name());
-                                                    });
-                                                    ui.monospace(&peer.id);
-                                                    ui.small(peer.addr.clone().unwrap_or_else(
-                                                        || "no address yet".to_string(),
-                                                    ));
-                                                    ui.small(format!("tier: {}", peer.tier));
-                                                    ui.small(if peer.has_key {
-                                                        "key pinned"
-                                                    } else {
-                                                        "first contact: verify words"
-                                                    });
-                                                    ui.horizontal(|ui| {
-                                                        if ui.small_button("Connect").clicked() {
-                                                            pick = Some(peer.id.clone());
-                                                            go = true;
-                                                        }
-                                                        if ui.small_button("Copy ID").clicked() {
-                                                            connect_id = Some(peer.id.clone());
-                                                        }
-                                                    });
+                                            let base_stroke = if is_sel {
+                                                egui::Stroke::new(2.0_f32, skin.accent)
+                                            } else {
+                                                ui.style().visuals.widgets.noninteractive.bg_stroke
+                                            };
+                                            let mut show_body = |ui: &mut egui::Ui| {
+                                                ui.set_min_size(egui::vec2(170.0, 132.0));
+                                                ui.horizontal(|ui| {
+                                                    ui.colored_label(dot, "●");
+                                                    ui.strong(peer.display_name());
                                                 });
-                                            let resp =
-                                                frame.response.interact(egui::Sense::click());
+                                                ui.monospace(&peer.id);
+                                                ui.small(peer.addr.clone().unwrap_or_else(|| {
+                                                    "no address yet".to_string()
+                                                }));
+                                                ui.small(format!("tier: {}", peer.tier));
+                                                ui.small(if peer.has_key {
+                                                    "key pinned"
+                                                } else {
+                                                    "first contact: verify words"
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    if ui.small_button("Connect").clicked() {
+                                                        pick = Some(peer.id.clone());
+                                                        go = true;
+                                                    }
+                                                    if ui.small_button("Copy ID").clicked() {
+                                                        connect_id = Some(peer.id.clone());
+                                                    }
+                                                });
+                                            };
+                                            let frame_resp = match card_style {
+                                                CardStyle::Shadow => egui::Frame::group(ui.style())
+                                                    .fill(card_fill)
+                                                    .stroke(base_stroke)
+                                                    .shadow(egui::Shadow {
+                                                        offset: [0, 6],
+                                                        blur: 14,
+                                                        spread: 0,
+                                                        color: egui::Color32::from_black_alpha(150),
+                                                    })
+                                                    .show(ui, |ui| {
+                                                        show_body(ui);
+                                                    }),
+                                                CardStyle::Glow => egui::Frame::group(ui.style())
+                                                    .fill(card_fill)
+                                                    .stroke(egui::Stroke::new(1.5_f32, skin.accent))
+                                                    .shadow(egui::Shadow {
+                                                        offset: [0, 0],
+                                                        blur: 22,
+                                                        spread: 2,
+                                                        color:
+                                                            egui::Color32::from_rgba_unmultiplied(
+                                                                skin.accent.r(),
+                                                                skin.accent.g(),
+                                                                skin.accent.b(),
+                                                                110,
+                                                            ),
+                                                    })
+                                                    .show(ui, |ui| {
+                                                        show_body(ui);
+                                                    }),
+                                                CardStyle::DoubleFrame => {
+                                                    let outer = egui::Frame::group(ui.style())
+                                                        .fill(card_fill)
+                                                        .stroke(egui::Stroke::new(
+                                                            2.0_f32,
+                                                            skin.accent,
+                                                        ))
+                                                        .inner_margin(4.0_f32)
+                                                        .show(ui, |ui| {
+                                                            egui::Frame::group(ui.style())
+                                                                .fill(card_fill)
+                                                                .stroke(egui::Stroke::new(
+                                                                    1.0_f32, skin.muted,
+                                                                ))
+                                                                .show(ui, |ui| {
+                                                                    show_body(ui);
+                                                                })
+                                                        });
+                                                    outer.inner
+                                                }
+                                                _ => egui::Frame::group(ui.style())
+                                                    .fill(card_fill)
+                                                    .stroke(base_stroke)
+                                                    .show(ui, |ui| {
+                                                        show_body(ui);
+                                                    }),
+                                            };
+                                            let mut resp =
+                                                frame_resp.response.interact(egui::Sense::click());
+                                            if card_style == CardStyle::Bracket {
+                                                let r = resp.rect;
+                                                let bar_w = 5.0;
+                                                let elbow = 22.0;
+                                                let bar = egui::Color32::from_rgba_unmultiplied(
+                                                    skin.accent.r(),
+                                                    skin.accent.g(),
+                                                    skin.accent.b(),
+                                                    230,
+                                                );
+                                                ui.painter().rect_filled(
+                                                    egui::Rect::from_min_max(
+                                                        egui::Pos2::new(r.min.x, r.min.y),
+                                                        egui::Pos2::new(r.min.x + bar_w, r.max.y),
+                                                    ),
+                                                    1.0_f32,
+                                                    bar,
+                                                );
+                                                ui.painter().rect_filled(
+                                                    egui::Rect::from_min_max(
+                                                        egui::Pos2::new(r.min.x, r.min.y),
+                                                        egui::Pos2::new(
+                                                            (r.min.x + elbow).min(r.max.x),
+                                                            r.min.y + bar_w,
+                                                        ),
+                                                    ),
+                                                    1.0_f32,
+                                                    bar,
+                                                );
+                                                resp = resp.interact(egui::Sense::click());
+                                            }
                                             if resp.clicked() {
                                                 pick = Some(peer.id.clone());
                                             }

@@ -25,7 +25,9 @@ Click selects, double-click (or per-card Connect) opens the in-window dial
 dialog: masked password, optional `--via` relay, view-only toggle,
 non-blocking handshake. First contact shows a TOFU banner with the 8
 fingerprint words until dismissed. Copy ID puts the id on the clipboard;
-the sidebar search box filters by name, id, tier, or address.
+the sidebar search box filters by name, id, tier, or address. Card
+decorations (Settings, Appearance, Card style): Clean Flat, Bold Drop
+Shadow, Neon Outer Glow, Baroque Double Frame, LCARS Bracket.
 
 ## Session: the live stream
 
@@ -48,7 +50,9 @@ failing silently.
 - **Appearance**: six console skins (Tether Dark default, Club Dark,
   Midnight Ops, Daylight Booth, Synthwave Outrun, Baroque Velvet & Gold),
   six procedural backdrops (Solid, Brushed Metal, Carbon Weave, Starfield,
-  Sparkle Club, Gold Damask), backdrop intensity and card opacity sliders.
+  Sparkle Club, Gold Damask), backdrop intensity, card opacity, and card
+  style (Clean Flat, Bold Drop Shadow, Neon Outer Glow, Baroque Double
+  Frame, LCARS Bracket) sliders and dropdowns.
   Persisted to `ui.json` next to the store; Daylight Booth keeps full
   contrast for bright rooms.
 - **Chat & LLM**: endpoint (default local Ollama `http://127.0.0.1:11434`)

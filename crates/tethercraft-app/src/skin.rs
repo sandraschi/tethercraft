@@ -143,12 +143,52 @@ impl Backdrop {
 
 /// Persisted window preferences. Serde would add a dependency for three
 /// strings, so the file is a tiny `key=value` text format instead.
+/// Card decoration styles, djcraft-style. Flat is the plain group box;
+/// the rest add depth or theme chrome around the same content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardStyle {
+    Flat,
+    Shadow,
+    Glow,
+    DoubleFrame,
+    Bracket,
+}
+
+impl CardStyle {
+    pub const ALL: [CardStyle; 5] = [
+        CardStyle::Flat,
+        CardStyle::Shadow,
+        CardStyle::Glow,
+        CardStyle::DoubleFrame,
+        CardStyle::Bracket,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            CardStyle::Flat => "Clean Flat",
+            CardStyle::Shadow => "Bold Drop Shadow",
+            CardStyle::Glow => "Neon Outer Glow",
+            CardStyle::DoubleFrame => "Baroque Double Frame",
+            CardStyle::Bracket => "LCARS Bracket",
+        }
+    }
+
+    pub fn from_title(name: &str) -> CardStyle {
+        CardStyle::ALL
+            .iter()
+            .find(|s| s.title() == name)
+            .copied()
+            .unwrap_or(CardStyle::Flat)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UiSettings {
     pub skin: String,
     pub backdrop: String,
     pub backdrop_intensity: f32,
     pub card_opacity: f32,
+    pub card_style: String,
     pub llm_endpoint: String,
     pub llm_model: String,
 }
@@ -160,6 +200,7 @@ impl Default for UiSettings {
             backdrop: Backdrop::Solid.title().to_string(),
             backdrop_intensity: 1.0,
             card_opacity: 1.0,
+            card_style: CardStyle::Flat.title().to_string(),
             llm_endpoint: "http://127.0.0.1:11434".to_string(),
             llm_model: String::new(),
         }
@@ -177,6 +218,10 @@ impl UiSettings {
 
     pub fn backdrop(&self) -> Backdrop {
         Backdrop::from_title(&self.backdrop)
+    }
+
+    pub fn card_style(&self) -> CardStyle {
+        CardStyle::from_title(&self.card_style)
     }
 
     pub fn path() -> std::path::PathBuf {
@@ -214,6 +259,9 @@ impl UiSettings {
                         out.card_opacity = f.clamp(0.5, 1.0);
                     }
                 }
+                "card_style" => out.card_style = v.trim().to_string(),
+                "llm_endpoint" => out.llm_endpoint = v.trim().to_string(),
+                "llm_model" => out.llm_model = v.trim().to_string(),
                 _ => {}
             }
         }
@@ -231,11 +279,12 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\nllm_endpoint={}\nllm_model={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nllm_endpoint={}\nllm_model={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
             settings.card_opacity,
+            settings.card_style,
             settings.llm_endpoint.trim(),
             settings.llm_model.trim()
         );
@@ -415,6 +464,18 @@ mod tests {
             let db = (s.text.b() as i32 - s.panel.b() as i32).abs();
             assert!(dr + dg + db > 200, "low contrast skin {}", s.name);
         }
+    }
+
+    #[test]
+    fn card_styles_named() {
+        assert!(CardStyle::ALL.len() == 5);
+        let mut names = std::collections::HashSet::new();
+        for s in CardStyle::ALL {
+            assert!(!s.title().is_empty());
+            assert!(names.insert(s.title()));
+            assert!(CardStyle::from_title(s.title()) == s);
+        }
+        assert!(CardStyle::from_title("Nope") == CardStyle::Flat);
     }
 
     #[test]
