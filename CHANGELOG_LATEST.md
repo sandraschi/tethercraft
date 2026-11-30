@@ -1,56 +1,51 @@
-# TetherCraft v0.10.0 - single exe, relay, live command bus
+# TetherCraft v0.11.0 - one-command install, dressed window
 
-Lab pre-release (self-hosted, same-LAN or Tailscale use). One exe does it
-all: `host`, `server` (rendezvous + relay), Windows service, GUI, CLI.
+Lab pre-release. One exe does it all (`host`, `server`, GUI, CLI, Windows
+service); `tethercraft-mcp.exe` is the confirm-gated MCP bridge.
 
-## Install (any Windows PC, no toolchain)
-
-1. Download `tethercraft-0.10.0-windows-x64.exe` below, rename to
-   `tethercraft.exe`.
-2. Or on the repo: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-craft.ps1`
-   (per-user install to `%LOCALAPPDATA%\Programs\TetherCraft`, PATH entry,
-   Start Menu shortcut, no elevation).
-3. Make a password file, e.g. `pw.txt` with one line, the password.
-
-## Install as a host (the PC that gets controlled)
-
-Same exe, host mode. Quick console host:
+## Install (any Windows PC, no checkout, no toolchain)
 
 ```powershell
-.\tethercraft.exe host --port 21120 --password-file .\pw.txt --grants keyboard,clipboard,file --codec h264
+$script = "$env:TEMP\tethercraft-install.ps1"
+Invoke-WebRequest https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
+powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 
-First run prints the host id plus fingerprint words - keep that window open.
-As a service (needs elevation, survives logoff):
+Needs only `gh` (`winget install GitHub.cli` if missing). SHA-verified,
+per-user, PATH + Start Menu, then prints the host quickstart.
+
+## Host the PC being controlled
 
 ```powershell
-.\tethercraft.exe service install
-notepad "$env:PROGRAMDATA\TetherCraft\host.json"  # set password_file + grants
-.\tethercraft.exe service start
+tethercraft host --port 21120 --password-file .\pw.txt --grants keyboard,clipboard,file
 ```
 
-## Connect (the PC you sit at)
+First run prints the host id plus fingerprint words. For persistence:
+`tethercraft service install`, edit `%PROGRAMDATA%\TetherCraft\host.json`,
+`tethercraft service start`. No silent install exists and none will.
+
+## Connect and drive
 
 ```powershell
-.\tethercraft.exe book add <name> <host-id-hex> --addr <HOST-LAN-IP>:21120 --alias <alias>
-.\tethercraft.exe serve <name> --password-file .\pw.txt --frames 10 --out frame.ppm
-.\tethercraft.exe gui
+tethercraft book add <name> <host-id-hex> --addr <HOST-IP>:21120
+tethercraft serve <name> --password-file .\pw.txt --frames 10 --out frame.ppm
+tethercraft   # opens the window: Board, Session, Chat, Settings, Help + menu bar
 ```
 
-Compare the fingerprint words both ends on first connect. GUI bare run
-(`tethercraft.exe` with no args) opens the window.
+Compare the fingerprint words both ends on first connect. The GUI has six
+skins, six backdrops, five card styles, session chat, and a local-LLM
+summarizer (bring your own Ollama; nothing phones home).
 
 ## NAT instead of LAN
 
-Host with `--via <server>`, controller verbs with the same `--via`, after
-one direct connect pins the key. Run the relay yourself:
-`tethercraft.exe server --port 21116`. Sessions are ChaCha20-Poly1305
-end-to-end encrypted (directional keys derived from the SPAKE2 secret), so
-the relay operator sees only ciphertext - self-hosting is still recommended
-while hole punching is deferred.
+Host with `--via SERVER`, controller verbs with the same `--via`, after
+one direct connect pins the key. All post-handshake traffic is
+ChaCha20-Poly1305 end-to-end encrypted; run your own
+`tethercraft server --port 21116`.
 
 ## Caveats
 
-Real 1080p runs ~1-2 fps (one-shot capture per frame is the current cap;
-persistent capture is next). No silent install, no hidden tray: every install
-step is an explicit command you run yourself.
+Real 1080p loopback runs ~32 fps H.264 after the persistent-capture work;
+two-machine glass-to-glass is still the pending measurement. Logon-screen
+and UAC flows need a Winlogon helper (not built). No silent install, no
+hidden tray, no web client - see `docs/FEATURES.md` for the honest list.

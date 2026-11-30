@@ -1,6 +1,26 @@
 # Changelog
 
-## 0.10.0 - 2026-11-29
+## 0.11.0 - 2026-11-30
+
+- One-command install: `scripts/install-from-release.ps1` downloads the
+  release exes, verifies SHA256, and installs per-user (PATH + Start Menu).
+  `tethercraft book rm` forgives unknown peers; bare run opens the GUI.
+- Window dressing: standard menu bar (Session, Edit, View, Command,
+  Window, Help) with the five-dialog help suite, six console skins
+  (Tether Dark, Club Dark, Midnight Ops, Daylight Booth, Synthwave
+  Outrun, Baroque Velvet & Gold), six procedural backdrops (Solid,
+  Brushed Metal, Carbon Weave, Starfield, Sparkle Club, Gold Damask),
+  and five card styles (Flat, Drop Shadow, Neon Glow, Baroque Double
+  Frame, LCARS Bracket), all persisted to `ui.json`.
+- Chat tab with session send and local-LLM summarize/test (Ollama-compatible,
+  dependency-free HTTP, no bundled model, failures say why). In-app Help
+  gains a Skins & Chat topic; `docs/GUI.md` covers the window.
+- README split into a cartoon-adorned front page plus `docs/` guides
+  (`FEATURES.md` matrix with closing plan and real blockers, `GUI.md`,
+  `ARCHITECTURE.md`); new `skills/tethercraft-remote/SKILL.md` for agents.
+- Docs honesty pass: v0.10.0 notes wrongly denied E2E (shipped in v0.10.0);
+  corrected on the release too. VBox-over-RustDesk typing hazard recorded.
+- Gates green: clippy with `-D warnings`, fmt check, whole workspace tests.
 
 - Single-exe everything: `host`, `server` (rendezvous + relay), and the
   Windows service (`service install|start|stop|uninstall`, hidden

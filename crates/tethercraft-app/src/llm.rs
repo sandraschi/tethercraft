@@ -117,11 +117,18 @@ pub fn chat_once(endpoint: &str, model: &str, prompt: &str) -> Result<String, Te
     parse_response(body)
 }
 
-/// Build the summarization prompt from an audit tail. Pure function, tested.
-pub fn summarize_prompt(audit: &[String]) -> String {
-    let mut p = String::from(
-        "Summarize this remote-desktop session audit log in 3 short bullets: what the user did, anything denied or failed, anything security-relevant. Log lines:\n",
-    );
+/// Build the summarization prompt from caller instructions plus the audit
+/// tail. Pure function, tested.
+pub fn summarize_prompt(instructions: &str, audit: &[String]) -> String {
+    let mut p = String::new();
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        p.push_str("Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.\n");
+    } else {
+        p.push_str(instructions);
+        p.push('\n');
+    }
+    p.push_str("Session audit log lines:\n");
     for line in audit.iter().rev().take(40).rev() {
         p.push_str("- ");
         p.push_str(line);
@@ -165,8 +172,11 @@ mod tests {
 
     #[test]
     fn prompt_mentions_bullets() {
-        let p = summarize_prompt(&["a denied: x".to_string()]);
+        let p = summarize_prompt("", &["a denied: x".to_string()]);
         assert!(p.contains("3 short bullets"));
         assert!(p.contains("a denied: x"));
+        let q = summarize_prompt("Be terse.", &["a denied: x".to_string()]);
+        assert!(q.contains("Be terse."));
+        assert!(!q.contains("3 short bullets"));
     }
 }
