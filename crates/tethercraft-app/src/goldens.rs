@@ -71,3 +71,61 @@ fn board_baroque_damask() {
         "Baroque Double Frame",
     );
 }
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dial_modal_password_prompt() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.request_connect("goliath");
+    }
+    harness.run_steps(8);
+    harness.snapshot("dial_modal");
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn tofu_banner_first_contact() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        app.settings.skin = "Baroque Velvet & Gold".to_string();
+        app.settings.backdrop = "Gold Damask".to_string();
+        app.settings.card_style = "Baroque Double Frame".to_string();
+        app.tofu_notice = Some(crate::ui::TofuNotice {
+            peer_id: "kaffeehaus".to_string(),
+            words: "echidna kestrel lumen trail zephyr eagle wolf garnet".to_string(),
+            key_hex: "e4db6c2f9a6f78a75a1d542dc14acf8e04db9ea4055bff3f16510e860d455d67".to_string(),
+        });
+    }
+    harness.run_steps(8);
+    harness.snapshot("tofu_banner");
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn settings_appearance() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        app.settings.skin = "Baroque Velvet & Gold".to_string();
+        app.settings.backdrop = "Gold Damask".to_string();
+        app.settings.card_style = "Baroque Double Frame".to_string();
+        app.show_section(crate::ui::AppSection::Settings);
+    }
+    harness.run_steps(8);
+    harness.snapshot("settings");
+}
