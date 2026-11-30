@@ -29,16 +29,14 @@ pub const OUTGOING_ONLY_SECS: i64 = 24 * 60 * 60;
 pub enum AppSection {
     Board,
     Session,
-    Chat,
     Settings,
     Help,
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 5] = [
+    pub const ALL: [AppSection; 4] = [
         AppSection::Board,
         AppSection::Session,
-        AppSection::Chat,
         AppSection::Settings,
         AppSection::Help,
     ];
@@ -47,7 +45,6 @@ impl AppSection {
         match self {
             AppSection::Board => "Board",
             AppSection::Session => "Session",
-            AppSection::Chat => "Chat",
             AppSection::Settings => "Settings",
             AppSection::Help => "Help",
         }
@@ -114,6 +111,7 @@ pub struct ControllerUi {
     pub on_tofu: Option<TofuCallback>,
     pub settings: UiSettings,
     pub show_sidebar: bool,
+    pub show_chat: bool,
     pub show_audit: bool,
     pub show_palette: bool,
     pub show_shortcuts: bool,
@@ -125,6 +123,7 @@ pub struct ControllerUi {
     pub chat_input: String,
     pub llm_endpoint: String,
     pub llm_model: String,
+    pub llm_instructions: String,
     pub llm_result: Option<String>,
     pub llm_answer: Option<mpsc::Receiver<String>>,
 }
@@ -270,6 +269,7 @@ impl ControllerUi {
         let settings = UiSettings::load();
         let llm_endpoint = settings.llm_endpoint.clone();
         let llm_model = settings.llm_model.clone();
+        let llm_instructions = settings.llm_instructions.clone();
         Self {
             board: BoardState::new(peers),
             selected: None,
@@ -298,6 +298,7 @@ impl ControllerUi {
             on_tofu: None,
             settings,
             show_sidebar: true,
+            show_chat: true,
             show_audit: true,
             show_palette: false,
             show_shortcuts: false,
@@ -309,6 +310,7 @@ impl ControllerUi {
             chat_input: String::new(),
             llm_endpoint,
             llm_model,
+            llm_instructions,
             llm_result: None,
             llm_answer: None,
         }
@@ -675,7 +677,8 @@ impl ControllerUi {
         }
         let endpoint = self.llm_endpoint.clone();
         let model = self.llm_model.clone();
-        let prompt = super::llm::summarize_prompt(&self.audit);
+        let instructions = self.llm_instructions.clone();
+        let prompt = super::llm::summarize_prompt(&instructions, &self.audit);
         let (tx, rx) = mpsc::channel::<String>();
         self.llm_answer = Some(rx);
         self.llm_result = None;
@@ -709,7 +712,7 @@ impl ControllerUi {
         });
     }
 
-    /// Session chat tab: local history plus a send box. The host stores
+    /// Session chat dock: local history plus a send box. The host stores
     /// lines in its session log; there is no host-to-controller chat
     /// stream, so remote replies do not appear here.
     fn render_chat(&mut self, ui: &mut egui::Ui) {
@@ -832,16 +835,14 @@ impl ControllerUi {
         ui.small("Ollama-compatible endpoint (OpenAI /api/chat, non-streaming).");
         ui.horizontal(|ui| {
             ui.label("Endpoint:");
-            if ui.text_edit_singleline(&mut self.llm_endpoint).changed() {
-                let _ = self.settings.save();
-            }
+            ui.text_edit_singleline(&mut self.llm_endpoint);
         });
         ui.horizontal(|ui| {
             ui.label("Model:");
-            if ui.text_edit_singleline(&mut self.llm_model).changed() {
-                let _ = self.settings.save();
-            }
+            ui.text_edit_singleline(&mut self.llm_model);
         });
+        ui.label("Summary instructions (what to ask the model about this session):");
+        ui.text_edit_multiline(&mut self.llm_instructions);
         let mut llm_changed = false;
         if ui.button("Save LLM settings").clicked() {
             llm_changed = true;
@@ -855,6 +856,7 @@ impl ControllerUi {
         if llm_changed {
             self.settings.llm_endpoint = self.llm_endpoint.trim().to_string();
             self.settings.llm_model = self.llm_model.trim().to_string();
+            self.settings.llm_instructions = self.llm_instructions.trim().to_string();
             if self.settings.save() {
                 self.push_audit("LLM settings saved");
             } else {
@@ -983,8 +985,8 @@ impl ControllerUi {
                         screenshot = true;
                         ui.close();
                     }
-                    if ui.button("Chat tab").clicked() {
-                        self.show_section(AppSection::Chat);
+                    if ui.button("Chat panel").clicked() {
+                        self.show_chat = true;
                         ui.close();
                     }
                     if ui
@@ -1387,6 +1389,8 @@ impl eframe::App for ControllerUi {
                 });
         }
 
+        self.render_menu_bar(ctx);
+
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 // Window sections, fleet-style horizontal tabs.
@@ -1409,6 +1413,12 @@ impl eframe::App for ControllerUi {
                 {
                     self.show_sidebar = !self.show_sidebar;
                 }
+                if ui
+                    .add(egui::Button::selectable(self.show_chat, "Chat"))
+                    .clicked()
+                {
+                    self.show_chat = !self.show_chat;
+                }
                 if self.session_active {
                     let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
                     if ui.add(end).clicked() {
@@ -1430,8 +1440,6 @@ impl eframe::App for ControllerUi {
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B)) {
             self.show_sidebar = !self.show_sidebar;
         }
-
-        self.render_menu_bar(ctx);
 
         if self.outgoing_only {
             egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
@@ -1493,9 +1501,15 @@ impl eframe::App for ControllerUi {
                 });
         }
 
-        // Background drain: the user can browse the Board or Help while a
-        // session runs; queued frames are dropped so the channel stays empty.
-        self.drain_background_frames();
+        if self.show_chat {
+            egui::SidePanel::right("chat")
+                .resizable(true)
+                .default_width(260.0)
+                .width_range(180.0..=420.0)
+                .show(ctx, |ui| {
+                    self.render_chat(ui);
+                });
+        }
 
         // Background drain: the user can browse the Board or Help while a
         // session runs; queued frames are dropped so the channel stays empty.
@@ -1504,8 +1518,8 @@ impl eframe::App for ControllerUi {
         let mut pick: Option<String> = None;
         let mut go = false;
         egui::CentralPanel::default().show(ctx, |ui| {
-            // Procedural backdrop behind Board, Chat, Help and Settings -
-            // never over the live stream.
+            // Procedural backdrop behind Board, Help and Settings -
+            // never over the live stream. The chat dock paints its own panel.
             if !matches!(self.section, AppSection::Session) {
                 let backdrop_skin = self.settings.skin();
                 let kind = self.settings.backdrop();
@@ -1521,9 +1535,6 @@ impl eframe::App for ControllerUi {
             match self.section {
                 AppSection::Help => {
                     render_help(ui, &mut self.help_topic);
-                }
-                AppSection::Chat => {
-                    self.render_chat(ui);
                 }
                 AppSection::Settings => {
                     self.render_settings(ui);

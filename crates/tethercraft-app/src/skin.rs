@@ -191,6 +191,7 @@ pub struct UiSettings {
     pub card_style: String,
     pub llm_endpoint: String,
     pub llm_model: String,
+    pub llm_instructions: String,
 }
 
 impl Default for UiSettings {
@@ -203,6 +204,7 @@ impl Default for UiSettings {
             card_style: CardStyle::Flat.title().to_string(),
             llm_endpoint: "http://127.0.0.1:11434".to_string(),
             llm_model: String::new(),
+            llm_instructions: "Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.".to_string(),
         }
     }
 }
@@ -262,6 +264,7 @@ impl UiSettings {
                 "card_style" => out.card_style = v.trim().to_string(),
                 "llm_endpoint" => out.llm_endpoint = v.trim().to_string(),
                 "llm_model" => out.llm_model = v.trim().to_string(),
+                "llm_instructions" => out.llm_instructions = v.trim().to_string(),
                 _ => {}
             }
         }
@@ -279,14 +282,15 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nllm_endpoint={}\nllm_model={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
             settings.card_opacity,
             settings.card_style,
             settings.llm_endpoint.trim(),
-            settings.llm_model.trim()
+            settings.llm_model.trim(),
+            settings.llm_instructions.trim()
         );
         std::fs::write(path, text).is_ok()
     }
