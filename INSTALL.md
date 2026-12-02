@@ -4,19 +4,18 @@ TetherCraft is a single-binary pure-Rust remote desktop app (GUI + CLI +
 host + relay server), with a companion `tethercraft-mcp.exe` for AI agents.
 Current release: **v0.10.0** ([notes](https://github.com/sandraschi/tethercraft/releases/tag/v0.10.0)).
 
-## The one-liner (any Windows PC with `gh`)
+## The one-liner (any Windows PC)
 
 Tell your agent: **install tethercraft from github sandraschi.**
 It runs `scripts/install-from-release.ps1` from the repo (or below by hand):
 
 ```powershell
-winget install GitHub.cli --source winget --silent  # if gh is missing
 $script = "$env:TEMP\tethercraft-install.ps1"
-Invoke-WebRequest https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
 powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 
-Needs only `gh` (`winget install GitHub.cli`). Downloads the release exes,
+Needs no `gh` and no login (public GitHub API). Downloads the release exes,
 checks SHA256, installs per-user to `%LOCALAPPDATA%\Programs\TetherCraft`
 (PATH + Start Menu, no elevation).
 

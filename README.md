@@ -12,11 +12,11 @@ Pure-Rust remote desktop: one `tethercraft.exe` for GUI, CLI, host, and relay se
 
 ## Install (one command, no checkout, no toolchain)
 
-Needs only `gh` (`winget install GitHub.cli` if missing):
+Needs nothing but Windows PowerShell (no `gh`, no login, no toolchain):
 
 ```powershell
 $script = "$env:TEMP\tethercraft-install.ps1"
-Invoke-WebRequest https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
 powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 

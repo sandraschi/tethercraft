@@ -6,7 +6,8 @@
 .DESCRIPTION
     Owned by this repo (not vendored): the no-checkout installer behind
     "tell Claude: install tethercraft from github sandraschi".
-    Needs only winget-provided gh (GitHub.cli). Downloads the release exes,
+    Needs nothing beyond Windows PowerShell 5.1 and access to github.com (no gh,
+    no login). Downloads the release exes,
     verifies SHA256, installs per-user (no elevation), adds PATH and a
     Start Menu shortcut, then prints the host quickstart.
 
@@ -23,19 +24,34 @@ $ErrorActionPreference = 'Stop'
 
 function Fail([string]$m) { Write-Host "[tethercraft] ERROR: $m" -ForegroundColor Red; exit 1 }
 
-if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-    Fail "gh not found. Run: winget install GitHub.cli --source winget --silent, then retry"
+# No gh, no login: the public GitHub REST API is enough for a public repo.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'  # Windows PowerShell 5.1 downloads crawl with the progress bar on
+$api = 'https://api.github.com/repos/sandraschi/tethercraft/releases'
+$headers = @{ 'User-Agent' = 'tethercraft-installer'; 'Accept' = 'application/vnd.github+json' }
+$uri = if ($Version) { "$api/tags/$Version" } else { "$api/latest" }
+try {
+    $rel = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri $uri
+} catch {
+    Fail "cannot read the release from GitHub ($($_.Exception.Message)). Check network, or pass -Version vX.Y.Z"
 }
-if (-not $Version) {
-    $Version = (& gh release view --repo sandraschi/tethercraft --json tagName -q .tagName 2>$null)
-    if (-not $Version) { Fail "cannot list releases. Check network, then pass -Version vX.Y.Z by hand" }
-}
+$Version = $rel.tag_name
 Write-Host "[tethercraft] release $Version" -ForegroundColor Cyan
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) "tethercraft-install-$PID"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-& gh release download $Version --repo sandraschi/tethercraft --pattern "tethercraft*.exe" --pattern "SHA256SUMS.txt" --dir $stage --clobber
-if ($LASTEXITCODE -ne 0) { Fail "download failed (exit $LASTEXITCODE)" }
+foreach ($name in @('tethercraft.exe', 'tethercraft-mcp.exe', 'SHA256SUMS.txt')) {
+    $asset = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    if (-not $asset) {
+        if ($name -eq 'SHA256SUMS.txt') { continue }
+        Fail "release $Version has no $name"
+    }
+    try {
+        Invoke-WebRequest -UseBasicParsing -Headers @{ 'User-Agent' = 'tethercraft-installer' } -Uri $asset.browser_download_url -OutFile (Join-Path $stage $name)
+    } catch {
+        Fail "download of $name failed ($($_.Exception.Message))"
+    }
+}
 
 $exe = Join-Path $stage 'tethercraft.exe'
 $mcp = Join-Path $stage 'tethercraft-mcp.exe'
