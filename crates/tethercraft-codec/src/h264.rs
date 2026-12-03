@@ -18,9 +18,17 @@ const DEFAULT_BITRATE_BPS: u32 = 4_000_000;
 /// Default target frame rate when none is specified.
 const DEFAULT_FPS: u8 = 30;
 
+enum EncoderBackend {
+    #[cfg(windows)]
+    Hardware(crate::mft::MftH264Encoder),
+    Software {
+        inner: Box<Encoder>,
+        yuv: YUVBuffer,
+    },
+}
+
 pub struct H264Encoder {
-    inner: Encoder,
-    yuv: YUVBuffer,
+    backend: EncoderBackend,
     width: usize,
     height: usize,
     frames_in: u64,
@@ -45,6 +53,23 @@ impl H264Encoder {
         if width as usize * height as usize > MAX_PIXELS {
             return Err(TetherError::Invalid("frame too large".to_string()));
         }
+        let w = width as usize;
+        let h = height as usize;
+
+        // Prefer Windows Media Foundation hardware H.264 MFT (NVENC / AMF / Quick Sync)
+        // for real desktop resolutions (>= 320x240), falling back cleanly to OpenH264.
+        #[cfg(windows)]
+        if width >= 320 && height >= 240 {
+            if let Ok(hw) = crate::mft::MftH264Encoder::new(width, height, fps, bitrate_bps) {
+                return Ok(Self {
+                    backend: EncoderBackend::Hardware(hw),
+                    width: w,
+                    height: h,
+                    frames_in: 0,
+                });
+            }
+        }
+
         let cfg = EncoderConfig::new()
             .usage_type(UsageType::ScreenContentRealTime)
             .complexity(Complexity::Low)
@@ -56,43 +81,63 @@ impl H264Encoder {
             .debug(false);
         let inner = Encoder::with_api_config(OpenH264API::from_source(), cfg)
             .map_err(|e| TetherError::Invalid(format!("h264 encoder: {e:?}")))?;
-        let w = width as usize;
-        let h = height as usize;
         Ok(Self {
-            inner,
-            yuv: YUVBuffer::new(w, h),
+            backend: EncoderBackend::Software {
+                inner: Box::new(inner),
+                yuv: YUVBuffer::new(w, h),
+            },
             width: w,
             height: h,
             frames_in: 0,
         })
     }
 
+    pub fn backend_name(&self) -> &'static str {
+        match &self.backend {
+            #[cfg(windows)]
+            EncoderBackend::Hardware(_) => "mft-hw-h264",
+            EncoderBackend::Software { .. } => "openh264-sw",
+        }
+    }
+
     pub fn encode_rgba(&mut self, rgba: &[u8]) -> Result<Vec<u8>, TetherError> {
         if rgba.len() != self.width * self.height * 4 {
             return Err(TetherError::Invalid("frame size mismatch".to_string()));
         }
-        let src = RgbaSliceU8::new(rgba, (self.width, self.height));
-        self.yuv.read_rgba8(src);
-        let stream = self
-            .inner
-            .encode(&self.yuv)
-            .map_err(|e| TetherError::Invalid(format!("h264 encode: {e:?}")))?;
+        let out = match &mut self.backend {
+            #[cfg(windows)]
+            EncoderBackend::Hardware(hw) => hw.encode_rgba(rgba)?,
+            EncoderBackend::Software { inner, yuv } => {
+                let src = RgbaSliceU8::new(rgba, (self.width, self.height));
+                yuv.read_rgba8(src);
+                let stream = inner
+                    .encode(&*yuv)
+                    .map_err(|e| TetherError::Invalid(format!("h264 encode: {e:?}")))?;
+                stream.to_vec()
+            }
+        };
         self.frames_in = self.frames_in.saturating_add(1);
-        Ok(stream.to_vec())
+        Ok(out)
     }
 
     pub fn encode_bgra(&mut self, bgra: &[u8]) -> Result<Vec<u8>, TetherError> {
         if bgra.len() != self.width * self.height * 4 {
             return Err(TetherError::Invalid("frame size mismatch".to_string()));
         }
-        let src = BgraSliceU8::new(bgra, (self.width, self.height));
-        self.yuv.read_bgra8(src);
-        let stream = self
-            .inner
-            .encode(&self.yuv)
-            .map_err(|e| TetherError::Invalid(format!("h264 encode: {e:?}")))?;
+        let out = match &mut self.backend {
+            #[cfg(windows)]
+            EncoderBackend::Hardware(hw) => hw.encode_bgra(bgra)?,
+            EncoderBackend::Software { inner, yuv } => {
+                let src = BgraSliceU8::new(bgra, (self.width, self.height));
+                yuv.read_bgra8(src);
+                let stream = inner
+                    .encode(&*yuv)
+                    .map_err(|e| TetherError::Invalid(format!("h264 encode: {e:?}")))?;
+                stream.to_vec()
+            }
+        };
         self.frames_in = self.frames_in.saturating_add(1);
-        Ok(stream.to_vec())
+        Ok(out)
     }
 
     pub fn frames_in(&self) -> u64 {

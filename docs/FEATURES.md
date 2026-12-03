@@ -10,6 +10,9 @@ Implemented means proven end to end with a test or a measurement.
 - Access **audit log with controller attribution** is Implemented: every session and mutating action is logged; MCP tests assert it.
 - Net **direct LAN** is Implemented: Goliath to Ubuntu 24.04 VirtualBox guest over NAT, handshake plus 10 H.264 frames plus input probe, words identical both ends (`docs/BENCH.md`). Tailscale/WireGuard addresses specifically are still untested, so the row stays Partial.
 - Data **text chat** works controller-to-host over CLI, MCP, and the GUI Chat tab (host keeps it in the session log; no host-to-controller stream yet, so the row stays Partial).
+- Data **clipboard text** is Implemented (2026-12-03): bidirectional `clipboard get|set` over E2E sessions (host `Permission::Clipboard` enforced, 1 MiB cap, stdin/stdout pipe, CLI + MCP); image clipboard stays Partial.
+- Session **multi-monitor enumeration and switching** is Partial -> live on Windows (2026-12-03): real WGC `Monitor::enumerate()` + per-monitor `WgcStream::start_monitor`, `monitors ls|select` CLI, `monitor_list`/`monitor_select` MCP, live pump switch without reconnecting.
+- Video **hardware H.264 encoder** is live on Windows (2026-12-03): Windows Media Foundation MFT (`crates/tethercraft-codec/src/mft.rs`, routes to NVENC/AMF/Quick Sync with automatic OpenH264 software fallback, verified roundtrip on Goliath RTX 4090).
 
 ## The matrix
 

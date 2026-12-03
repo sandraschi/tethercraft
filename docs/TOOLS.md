@@ -38,6 +38,8 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `sync <peer> <local> <remote> [--direction] [--conflict] [--dry-run] [--delete --confirm]` | file | Content diff by SHA-256; deletes need both flags |
 | `exec <peer> -- <command>` | terminal | 30 s kill, 64 KiB output cap |
 | `chat <peer> <text>` | none (session) | Stored in the host session log |
+| `clipboard get <peer>` / `clipboard set <peer> <text>` | clipboard | Bidirectional UTF-8 clipboard sync (1 MiB cap, permission-gated) |
+| `monitors ls [peer]` / `monitors select <peer> <id>` | view | Enumerate WGC monitors locally or remotely, switch active capture monitor live |
 | `tunnel <peer> <local-port:remote-target>` | tunnel | Local TCP forward through the session, Ctrl+C stops |
 | `restart|shutdown <peer>` | restart | Delay 5 s default |
 | `lock <peer>` | restart | Immediate workstation lock |
@@ -80,5 +82,7 @@ from `password_file` (never inline params).
 | `exec` | `confirm: true` | Run a command over the terminal channel (30 s kill, 64 KiB cap) |
 | `file_list`, `file_get`, `file_put`, `file_rename`, `file_rm`, `file_mkdir`, `file_hash` | `confirm: true` | Jailed share-root file operations |
 | `chat_send` | `confirm: true` | Send session chat text |
+| `clipboard_get`, `clipboard_set` | `confirm: true` | Read/write remote host clipboard text (`Permission::Clipboard`) |
+| `monitor_list`, `monitor_select` | read-only / `confirm: true` | Enumerate monitors locally or remotely; switch active capture monitor |
 | `tunnel_open`, `tunnel_send`, `tunnel_close` | `confirm: true` | TCP tunnel channels over the E2E session |
 | `restart`, `shutdown`, `lock` | `confirm: true` | Host power controls (permission-gated) |

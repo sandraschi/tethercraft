@@ -2,6 +2,8 @@
 
 #[cfg(feature = "h264")]
 pub mod h264;
+#[cfg(windows)]
+pub mod mft;
 pub mod rec;
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ pub fn vp9_available() -> bool {
 
 #[cfg(windows)]
 pub fn hardware_available() -> bool {
-    false
+    mft::hardware_available()
 }
 
 #[cfg(not(windows))]
@@ -79,7 +81,12 @@ mod tests {
 
     #[test]
     fn picks_vp9_until_gpu_lands() {
-        assert!(pick_encoder() == EncoderKind::Vp9Software);
+        let want = if hardware_available() {
+            EncoderKind::HardwareH264
+        } else {
+            EncoderKind::Vp9Software
+        };
+        assert!(pick_encoder() == want);
         assert!(vp9_available());
     }
 
