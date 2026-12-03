@@ -13,6 +13,7 @@ Implemented means proven end to end with a test or a measurement.
 - Data **clipboard text** is Implemented (2026-12-03): bidirectional `clipboard get|set` over E2E sessions (host `Permission::Clipboard` enforced, 1 MiB cap, stdin/stdout pipe, CLI + MCP); image clipboard stays Partial.
 - Session **multi-monitor enumeration and switching** is Partial -> live on Windows (2026-12-03): real WGC `Monitor::enumerate()` + per-monitor `WgcStream::start_monitor`, `monitors ls|select` CLI, `monitor_list`/`monitor_select` MCP, live pump switch without reconnecting.
 - Video **hardware H.264 encoder** is live on Windows (2026-12-03): Windows Media Foundation MFT (`crates/tethercraft-codec/src/mft.rs`, routes to NVENC/AMF/Quick Sync with automatic OpenH264 software fallback, verified roundtrip on Goliath RTX 4090).
+- Data **audio from remote** is live on Windows (2026-12-04): WASAPI shared-mode loopback capture (`crates/tethercraft-capture/src/audio.rs`, float32/PCM16 -> PCM16 LE) -> E2E `MessageKind::AudioFrame` (gated by `Permission::Audio`) -> controller WASAPI speaker playback (`AUTOCONVERTPCM`). Opus compression for low-bandwidth WAN follows next.
 
 ## The matrix
 

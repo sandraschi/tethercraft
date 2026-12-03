@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use tethercraft_core::TetherError;
 
 #[cfg(windows)]
+pub mod audio;
+#[cfg(windows)]
 pub mod wgc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -196,6 +196,8 @@ pub fn connect_live_pinned(
             Ok(d) => d,
             Err(_) => return,
         };
+        #[cfg(windows)]
+        let mut speaker: Option<tethercraft_capture::audio::AudioPlaybackStream> = None;
         while let Ok(env) = sess.recv_envelope() {
             match env.kind {
                 MessageKind::Frame | MessageKind::FrameH264 => {
@@ -203,6 +205,19 @@ pub fn connect_live_pinned(
                         if frame_tx.send((w, h, rgba)).is_err() {
                             break;
                         }
+                    }
+                }
+                MessageKind::AudioFrame => {
+                    #[cfg(windows)]
+                    if let Ok((rate, ch, pcm)) = session::decode_audio_frame(&env.payload) {
+                        let spk = speaker.get_or_insert_with(
+                            tethercraft_capture::audio::AudioPlaybackStream::start,
+                        );
+                        spk.push(tethercraft_capture::audio::AudioChunk {
+                            sample_rate: rate,
+                            channels: ch,
+                            pcm16_le: pcm.to_vec(),
+                        });
                     }
                 }
                 MessageKind::SessionEnd => break,

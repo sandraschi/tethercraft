@@ -36,7 +36,7 @@ pub fn rpc(
             Err(e) => return Err(e),
             Ok(None) => continue,
             Ok(Some(env)) => match env.kind {
-                MessageKind::Frame | MessageKind::FrameH264 => continue,
+                MessageKind::Frame | MessageKind::FrameH264 | MessageKind::AudioFrame => continue,
                 MessageKind::SessionEnd => {
                     return Err(TetherError::Invalid(
                         "host ended the session mid-request".to_string(),

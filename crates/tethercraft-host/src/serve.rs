@@ -771,6 +771,26 @@ pub fn serve_stream(
         mask.clone(),
         active_monitor.clone(),
     );
+    // Live system audio loopback (Windows WASAPI) when Permission::Audio is granted.
+    #[cfg(windows)]
+    let audio_stream = if !cfg.fake_frames
+        && host
+            .authorize(&auth.peer_id, MessageKind::AudioFrame, Utc::now())
+            .is_ok()
+    {
+        match tethercraft_capture::audio::AudioCaptureStream::start() {
+            Ok(s) => {
+                audit(store, &auth.peer_id, "audio", "wasapi-loopback-started");
+                Some(s)
+            }
+            Err(e) => {
+                audit(store, &auth.peer_id, "audio", &format!("unavailable: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     // Input arrives on its own thread; the main loop only writes frames.
     let input_sess = sess.clone_session()?;
     let incoming = spawn_reader(input_sess);
@@ -936,6 +956,27 @@ pub fn serve_stream(
         }
         if send_failed {
             break;
+        }
+        #[cfg(windows)]
+        if let Some(aud) = &audio_stream {
+            for _ in 0..4 {
+                let Some(chunk) = aud.try_recv() else {
+                    break;
+                };
+                if let Ok(payload) =
+                    session::encode_audio_frame(chunk.sample_rate, chunk.channels, &chunk.pcm16_le)
+                {
+                    let env = Envelope::new(MessageKind::AudioFrame, my_pub, payload);
+                    if sess.send_envelope(&env).is_err() {
+                        report.ended = "audio-send-failed".to_string();
+                        send_failed = true;
+                        break;
+                    }
+                }
+            }
+            if send_failed {
+                break;
+            }
         }
         match incoming.recv_timeout(poll_slice) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}

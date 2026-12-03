@@ -689,6 +689,42 @@ pub fn host_handshake(
     })
 }
 
+/// Compact binary wire format for `MessageKind::AudioFrame`:
+/// `rate: u32 LE`, `channels: u8`, `encoding: u8 (0 = PCM16 LE)`, then payload.
+pub fn encode_audio_frame(
+    sample_rate: u32,
+    channels: u8,
+    pcm16_le: &[u8],
+) -> Result<Vec<u8>, TetherError> {
+    if sample_rate == 0 || channels == 0 || channels > 2 {
+        return Err(TetherError::Invalid("bad audio format".to_string()));
+    }
+    if pcm16_le.is_empty() || pcm16_le.len() > 192_000 {
+        return Err(TetherError::Invalid("bad audio payload size".to_string()));
+    }
+    let mut out = Vec::with_capacity(6 + pcm16_le.len());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.push(channels);
+    out.push(0u8); // encoding 0 = 16-bit signed LE PCM
+    out.extend_from_slice(pcm16_le);
+    Ok(out)
+}
+
+pub fn decode_audio_frame(bytes: &[u8]) -> Result<(u32, u8, &[u8]), TetherError> {
+    if bytes.len() < 7 {
+        return Err(TetherError::Invalid("audio frame too short".to_string()));
+    }
+    let rate = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let channels = bytes[4];
+    let encoding = bytes[5];
+    if rate == 0 || channels == 0 || channels > 2 || encoding != 0 {
+        return Err(TetherError::Invalid(
+            "unsupported audio frame header".to_string(),
+        ));
+    }
+    Ok((rate, channels, &bytes[6..]))
+}
+
 /// Raw RGBA frame wire format: width u32 LE, height u32 LE, then bytes.
 pub fn encode_frame(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, TetherError> {
     if width == 0 || height == 0 || width > 7680 || height > 4320 {
@@ -1121,6 +1157,21 @@ mod tests {
         let got = dec.decode(MessageKind::Frame, &bytes).unwrap_or(None);
         assert!(got == Some((4, 4, rgba)));
         assert!(dec.decode(MessageKind::Ping, &bytes).is_err());
+    }
+
+    #[test]
+    fn audio_frame_roundtrip() {
+        let pcm = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+        let wire = encode_audio_frame(48_000, 2, &pcm).unwrap_or_default();
+        assert!(wire.len() == 6 + pcm.len());
+        let dec = decode_audio_frame(&wire);
+        assert!(dec.is_ok());
+        if let Ok((rate, ch, body)) = dec {
+            assert!(rate == 48_000 && ch == 2 && body == pcm.as_slice());
+        }
+        assert!(encode_audio_frame(0, 2, &pcm).is_err());
+        assert!(encode_audio_frame(48_000, 3, &pcm).is_err());
+        assert!(decode_audio_frame(b"short").is_err());
     }
 
     #[test]
