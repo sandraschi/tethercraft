@@ -37,6 +37,10 @@ fn tool_list() -> Value {
             {"name": "file_mkdir", "description": "create a remote dir (needs confirm, permission-gated)"},
             {"name": "file_hash", "description": "hash a remote file without downloading it (needs confirm, permission-gated)"},
             {"name": "chat_send", "description": "send session chat text (needs confirm)"},
+            {"name": "clipboard_get", "description": "read remote host clipboard text (needs confirm, permission-gated)"},
+            {"name": "clipboard_set", "description": "write UTF-8 text to remote host clipboard (needs confirm, permission-gated)"},
+            {"name": "monitor_list", "description": "list monitors locally or over a live session (read-only)"},
+            {"name": "monitor_select", "description": "switch remote host active capture monitor by id (needs confirm)"},
             {"name": "tunnel_open", "description": "open a TCP tunnel channel (needs confirm, permission-gated)"},
             {"name": "tunnel_send", "description": "send bytes on a tunnel channel as hex (needs confirm, permission-gated)"},
             {"name": "tunnel_close", "description": "close a tunnel channel (needs confirm, permission-gated)"},
@@ -229,6 +233,89 @@ fn handle(state: &mut McpState, method: &str, params: &Value) -> Value {
             } else {
                 let rep = tethercraft_host::health::collect_health(0, &watch);
                 ok_result(json!(rep))
+            }
+        }
+        "clipboard_get" => {
+            if !needs_confirm(params) {
+                return json!({"needs_confirm": true, "hint": "resend clipboard_get with confirm=true"});
+            }
+            let sess_name = param_str(params, "session").unwrap_or_default();
+            match state.sessions.get_mut(&sess_name) {
+                Some(live) => {
+                    let id = live.next_req();
+                    match tethercraft_net::rpc::clipboard_get(&mut live.sess, id) {
+                        Ok(text) => {
+                            audit(&state.store, &live.peer, "clipboard-get", "ok");
+                            ok_result(json!({"text": text}))
+                        }
+                        Err(e) => json!({"error": e.to_string()}),
+                    }
+                }
+                None => json!({"error": format!("no live session {sess_name}")}),
+            }
+        }
+        "clipboard_set" => {
+            if !needs_confirm(params) {
+                return json!({"needs_confirm": true, "hint": "resend clipboard_set with confirm=true"});
+            }
+            let sess_name = param_str(params, "session").unwrap_or_default();
+            let text = param_str(params, "text").unwrap_or_default();
+            match state.sessions.get_mut(&sess_name) {
+                Some(live) => {
+                    let id = live.next_req();
+                    match tethercraft_net::rpc::clipboard_set(&mut live.sess, id, &text) {
+                        Ok(()) => {
+                            audit(&state.store, &live.peer, "clipboard-set", "ok");
+                            ok_result(json!({"ok": true, "bytes": text.len()}))
+                        }
+                        Err(e) => json!({"error": e.to_string()}),
+                    }
+                }
+                None => json!({"error": format!("no live session {sess_name}")}),
+            }
+        }
+        "monitor_list" => {
+            if let Some(sess_name) = param_str(params, "session").filter(|s| !s.is_empty()) {
+                match state.sessions.get_mut(&sess_name) {
+                    Some(live) => {
+                        let id = live.next_req();
+                        match tethercraft_net::rpc::monitor_list(&mut live.sess, id) {
+                            Ok(rep) => ok_result(json!(rep)),
+                            Err(e) => json!({"error": e.to_string()}),
+                        }
+                    }
+                    None => json!({"error": format!("no live session {sess_name}")}),
+                }
+            } else {
+                match tethercraft_capture::list_monitors() {
+                    Ok(mons) => ok_result(json!({"monitors": mons})),
+                    Err(e) => json!({"error": e.to_string()}),
+                }
+            }
+        }
+        "monitor_select" => {
+            if !needs_confirm(params) {
+                return json!({"needs_confirm": true, "hint": "resend monitor_select with confirm=true"});
+            }
+            let sess_name = param_str(params, "session").unwrap_or_default();
+            let monitor_id = param_u32(params, "monitor_id", 0);
+            match state.sessions.get_mut(&sess_name) {
+                Some(live) => {
+                    let id = live.next_req();
+                    match tethercraft_net::rpc::monitor_select(&mut live.sess, id, monitor_id) {
+                        Ok(active) => {
+                            audit(
+                                &state.store,
+                                &live.peer,
+                                "monitor-select",
+                                &format!("{active}"),
+                            );
+                            ok_result(json!({"monitor_id": active}))
+                        }
+                        Err(e) => json!({"error": e.to_string()}),
+                    }
+                }
+                None => json!({"error": format!("no live session {sess_name}")}),
             }
         }
         "peers" => match state.store.list_peers() {

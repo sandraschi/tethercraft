@@ -481,6 +481,78 @@ pub fn health(
     Ok(resp)
 }
 
+/// Read the remote host's clipboard text (requires `Permission::Clipboard`).
+pub fn clipboard_get(sess: &mut SessionStream, req_id: u64) -> Result<String, TetherError> {
+    let req = proto::ClipboardGetReq { req_id };
+    let env = rpc(sess, MessageKind::ClipboardGet, &json_bytes(&req)?)?;
+    expect_kind(&env, MessageKind::ClipboardResp, "clipboard get")?;
+    let resp: proto::ClipboardResp = parse_json(&env.payload)?;
+    if resp.req_id != req_id {
+        return Err(TetherError::Invalid("mismatched request id".to_string()));
+    }
+    if !resp.ok {
+        return Err(TetherError::Denied(resp.error));
+    }
+    Ok(resp.text)
+}
+
+/// Set the remote host's clipboard text (requires `Permission::Clipboard`).
+pub fn clipboard_set(sess: &mut SessionStream, req_id: u64, text: &str) -> Result<(), TetherError> {
+    if text.len() > proto::MAX_CLIPBOARD_BYTES {
+        return Err(TetherError::Invalid(
+            "clipboard text exceeds 1 MiB cap".to_string(),
+        ));
+    }
+    let req = proto::ClipboardSetReq {
+        req_id,
+        text: text.to_string(),
+    };
+    let env = rpc(sess, MessageKind::ClipboardText, &json_bytes(&req)?)?;
+    expect_kind(&env, MessageKind::ClipboardResp, "clipboard set")?;
+    let resp: proto::ClipboardResp = parse_json(&env.payload)?;
+    if resp.req_id != req_id {
+        return Err(TetherError::Invalid("mismatched request id".to_string()));
+    }
+    if !resp.ok {
+        return Err(TetherError::Denied(resp.error));
+    }
+    Ok(())
+}
+
+/// List monitors attached to the remote host and report the active monitor id.
+pub fn monitor_list(
+    sess: &mut SessionStream,
+    req_id: u64,
+) -> Result<proto::MonitorListResp, TetherError> {
+    let req = proto::MonitorListReq { req_id };
+    let env = rpc(sess, MessageKind::MonitorList, &json_bytes(&req)?)?;
+    expect_kind(&env, MessageKind::MonitorListResp, "monitor list")?;
+    let resp: proto::MonitorListResp = parse_json(&env.payload)?;
+    if resp.req_id != req_id {
+        return Err(TetherError::Invalid("mismatched request id".to_string()));
+    }
+    Ok(resp)
+}
+
+/// Switch the remote host's active capture monitor by 0-based id.
+pub fn monitor_select(
+    sess: &mut SessionStream,
+    req_id: u64,
+    monitor_id: u32,
+) -> Result<u32, TetherError> {
+    let req = proto::MonitorSelectReq { req_id, monitor_id };
+    let env = rpc(sess, MessageKind::MonitorSelect, &json_bytes(&req)?)?;
+    expect_kind(&env, MessageKind::MonitorAck, "monitor select")?;
+    let resp: proto::MonitorAck = parse_json(&env.payload)?;
+    if resp.req_id != req_id {
+        return Err(TetherError::Invalid("mismatched request id".to_string()));
+    }
+    if !resp.ok {
+        return Err(TetherError::Invalid(resp.error));
+    }
+    Ok(resp.monitor_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -96,10 +96,56 @@ pub struct WgcStream {
     last_seq: u64,
 }
 
+/// Enumerate attached Windows monitors (0-based ids matching `start_monitor`).
+pub fn enumerate_monitors() -> Result<Vec<crate::Monitor>, TetherError> {
+    let primary_idx = Monitor::primary().ok().and_then(|m| m.index().ok());
+    let list =
+        Monitor::enumerate().map_err(|e| TetherError::Invalid(format!("wgc enumerate: {e:?}")))?;
+    let mut out = Vec::with_capacity(list.len());
+    for (i, m) in list.into_iter().enumerate() {
+        let width = m.width().unwrap_or(0);
+        let height = m.height().unwrap_or(0);
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let name = m
+            .name()
+            .or_else(|_| m.device_name())
+            .unwrap_or_else(|_| format!("Display-{}", i + 1));
+        let is_primary = match (primary_idx, m.index().ok()) {
+            (Some(p), Some(cur)) => p == cur,
+            _ => i == 0,
+        };
+        out.push(crate::Monitor {
+            id: i as u32,
+            name,
+            primary: is_primary,
+            width,
+            height,
+        });
+    }
+    if out.is_empty() {
+        return Err(TetherError::Invalid("wgc: no monitors found".to_string()));
+    }
+    Ok(out)
+}
+
 impl WgcStream {
     pub fn start() -> Result<Self, TetherError> {
-        let monitor =
-            Monitor::primary().map_err(|e| TetherError::Invalid(format!("wgc: {e:?}")))?;
+        Self::start_monitor(None)
+    }
+
+    pub fn start_monitor(monitor_id: Option<u32>) -> Result<Self, TetherError> {
+        let monitor = match monitor_id {
+            None => Monitor::primary().map_err(|e| TetherError::Invalid(format!("wgc: {e:?}")))?,
+            Some(id) => {
+                let list = Monitor::enumerate()
+                    .map_err(|e| TetherError::Invalid(format!("wgc enumerate: {e:?}")))?;
+                list.into_iter()
+                    .nth(id as usize)
+                    .ok_or_else(|| TetherError::Invalid(format!("wgc: unknown monitor {id}")))?
+            }
+        };
         let width = monitor
             .width()
             .map_err(|e| TetherError::Invalid(format!("wgc: {e:?}")))?;

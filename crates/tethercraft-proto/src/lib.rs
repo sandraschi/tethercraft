@@ -30,6 +30,12 @@ pub enum MessageKind {
     ClipboardText,
     ClipboardImage,
     ClipboardFiles,
+    ClipboardGet,
+    ClipboardResp,
+    MonitorList,
+    MonitorListResp,
+    MonitorSelect,
+    MonitorAck,
     FileList,
     FileGet,
     FilePut,
@@ -300,6 +306,63 @@ pub struct HealthReport {
     pub disks: Vec<DiskHealth>,
     pub apps: Vec<AppHealth>,
     pub warnings: Vec<String>,
+}
+
+/// Cap on clipboard text synced in one message (1 MiB).
+pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardGetReq {
+    pub req_id: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardSetReq {
+    pub req_id: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardResp {
+    pub req_id: u64,
+    pub ok: bool,
+    pub text: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    pub id: u32,
+    pub name: String,
+    pub primary: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorListReq {
+    pub req_id: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorListResp {
+    pub req_id: u64,
+    pub active_id: u32,
+    pub monitors: Vec<MonitorInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorSelectReq {
+    pub req_id: u64,
+    pub monitor_id: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorAck {
+    pub req_id: u64,
+    pub ok: bool,
+    pub monitor_id: u32,
+    pub error: String,
 }
 
 /// Biggest single file block on the wire (60 KiB hex-encoded stays far below

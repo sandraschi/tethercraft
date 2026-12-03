@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod camera;
+pub mod clipboard;
 pub mod files;
 pub mod health;
 pub mod inject;
@@ -26,9 +27,10 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         MessageKind::TouchTap | MessageKind::TouchHold | MessageKind::TouchSwipe => {
             Some(Permission::Touch)
         }
-        MessageKind::ClipboardText | MessageKind::ClipboardImage | MessageKind::ClipboardFiles => {
-            Some(Permission::Clipboard)
-        }
+        MessageKind::ClipboardText
+        | MessageKind::ClipboardImage
+        | MessageKind::ClipboardFiles
+        | MessageKind::ClipboardGet => Some(Permission::Clipboard),
         MessageKind::FileList
         | MessageKind::FileGet
         | MessageKind::FilePut
@@ -69,6 +71,11 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         | MessageKind::PakeA
         | MessageKind::PakeB
         | MessageKind::OtpProof
+        | MessageKind::ClipboardResp
+        | MessageKind::MonitorList
+        | MessageKind::MonitorListResp
+        | MessageKind::MonitorSelect
+        | MessageKind::MonitorAck
         | MessageKind::HealthReq
         | MessageKind::HealthResp
         | MessageKind::Ping

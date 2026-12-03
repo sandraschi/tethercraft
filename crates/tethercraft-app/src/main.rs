@@ -46,6 +46,14 @@ enum Cmd {
         #[arg(long, value_delimiter = ',')]
         watch: Vec<String>,
     },
+    Clipboard {
+        #[command(subcommand)]
+        op: ClipboardOp,
+    },
+    Monitors {
+        #[command(subcommand)]
+        op: MonitorsOp,
+    },
     Id,
     Peers,
     PeerInfo {
@@ -201,6 +209,22 @@ enum ServiceOp {
     Uninstall,
     Start,
     Stop,
+}
+
+#[derive(Subcommand)]
+enum ClipboardOp {
+    /// Read the remote host's clipboard text.
+    Get { peer: String },
+    /// Write UTF-8 text to the remote host's clipboard.
+    Set { peer: String, text: String },
+}
+
+#[derive(Subcommand)]
+enum MonitorsOp {
+    /// List monitors locally (omit peer) or on a remote host.
+    Ls { peer: Option<String> },
+    /// Switch the remote host's active capture monitor by 0-based id.
+    Select { peer: String, monitor_id: u32 },
 }
 
 #[derive(Subcommand)]
@@ -818,6 +842,103 @@ fn run() -> Result<(), TetherError> {
             print_out(cli.json, lines.join("\n"), json!(rep));
             Ok(())
         }
+        Cmd::Clipboard { op } => match op {
+            ClipboardOp::Get { peer } => {
+                let password = load_password(cli.password_file.as_deref())?;
+                let mut live = live_session(&peer, &password, cli.via.as_deref())?;
+                let text = tethercraft_net::rpc::clipboard_get(&mut live.sess, 1)?;
+                let _ = live.sess.send_envelope(&tethercraft_proto::Envelope::new(
+                    tethercraft_proto::MessageKind::SessionEnd,
+                    [0u8; 32],
+                    Vec::new(),
+                ));
+                print_out(cli.json, text.clone(), json!({"peer": peer, "text": text}));
+                Ok(())
+            }
+            ClipboardOp::Set { peer, text } => {
+                let password = load_password(cli.password_file.as_deref())?;
+                let mut live = live_session(&peer, &password, cli.via.as_deref())?;
+                tethercraft_net::rpc::clipboard_set(&mut live.sess, 1, &text)?;
+                let _ = live.sess.send_envelope(&tethercraft_proto::Envelope::new(
+                    tethercraft_proto::MessageKind::SessionEnd,
+                    [0u8; 32],
+                    Vec::new(),
+                ));
+                print_out(
+                    cli.json,
+                    format!("clipboard updated on {peer} ({} bytes)", text.len()),
+                    json!({"peer": peer, "bytes": text.len()}),
+                );
+                Ok(())
+            }
+        },
+        Cmd::Monitors { op } => match op {
+            MonitorsOp::Ls { peer } => match peer {
+                None => {
+                    let mons = tethercraft_capture::list_monitors()?;
+                    let text = mons
+                        .iter()
+                        .map(|m| {
+                            format!(
+                                "[{}] {} {}x{}{}",
+                                m.id,
+                                m.name,
+                                m.width,
+                                m.height,
+                                if m.primary { " (primary)" } else { "" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    print_out(cli.json, text, json!({"monitors": mons}));
+                    Ok(())
+                }
+                Some(p) => {
+                    let password = load_password(cli.password_file.as_deref())?;
+                    let mut live = live_session(&p, &password, cli.via.as_deref())?;
+                    let resp = tethercraft_net::rpc::monitor_list(&mut live.sess, 1)?;
+                    let _ = live.sess.send_envelope(&tethercraft_proto::Envelope::new(
+                        tethercraft_proto::MessageKind::SessionEnd,
+                        [0u8; 32],
+                        Vec::new(),
+                    ));
+                    let text = resp
+                        .monitors
+                        .iter()
+                        .map(|m| {
+                            format!(
+                                "[{}] {} {}x{}{}{}",
+                                m.id,
+                                m.name,
+                                m.width,
+                                m.height,
+                                if m.primary { " (primary)" } else { "" },
+                                if m.id == resp.active_id { " *" } else { "" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    print_out(cli.json, text, json!(resp));
+                    Ok(())
+                }
+            },
+            MonitorsOp::Select { peer, monitor_id } => {
+                let password = load_password(cli.password_file.as_deref())?;
+                let mut live = live_session(&peer, &password, cli.via.as_deref())?;
+                let active = tethercraft_net::rpc::monitor_select(&mut live.sess, 1, monitor_id)?;
+                let _ = live.sess.send_envelope(&tethercraft_proto::Envelope::new(
+                    tethercraft_proto::MessageKind::SessionEnd,
+                    [0u8; 32],
+                    Vec::new(),
+                ));
+                print_out(
+                    cli.json,
+                    format!("switched {peer} to monitor {active}"),
+                    json!({"peer": peer, "monitor_id": active}),
+                );
+                Ok(())
+            }
+        },
         Cmd::Id => {
             let key = generate_device_key()?;
             let pk = public_key_bytes(&key);

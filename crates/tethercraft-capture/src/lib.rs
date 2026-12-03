@@ -95,13 +95,18 @@ pub struct CaptureStream {
 
 impl CaptureStream {
     pub fn start() -> Result<Self, TetherError> {
+        Self::start_monitor(None)
+    }
+
+    pub fn start_monitor(monitor_id: Option<u32>) -> Result<Self, TetherError> {
         #[cfg(windows)]
         {
-            let inner = wgc::WgcStream::start()?;
+            let inner = wgc::WgcStream::start_monitor(monitor_id)?;
             Ok(Self { inner, frame_no: 0 })
         }
         #[cfg(not(windows))]
         {
+            let _ = monitor_id;
             Err(TetherError::NotImplemented(
                 "live capture is Windows-only in Tier 1".to_string(),
             ))
@@ -200,11 +205,18 @@ pub fn fake_monitors() -> Vec<Monitor> {
     ]
 }
 
-/// Enumerate real monitors. Pending OS enumeration on every platform.
+/// Enumerate real monitors (WGC on Windows; NotImplemented elsewhere).
 pub fn list_monitors() -> Result<Vec<Monitor>, TetherError> {
-    Err(TetherError::NotImplemented(
-        "monitor enumeration ships with the Tier 4 capture path".to_string(),
-    ))
+    #[cfg(windows)]
+    {
+        wgc::enumerate_monitors()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(TetherError::NotImplemented(
+            "monitor enumeration is Windows-only today".to_string(),
+        ))
+    }
 }
 
 /// Pick a monitor by id, or the primary when `None`.
@@ -317,7 +329,17 @@ mod tests {
         assert!(matches!(pick_monitor(&mons, Some(1)), Ok(m) if m.width == 1280));
         assert!(pick_monitor(&mons, Some(9)).is_err());
         assert!(pick_monitor(&[], None).is_err());
-        assert!(list_monitors().is_err());
+        #[cfg(windows)]
+        {
+            if let Ok(real) = list_monitors() {
+                assert!(!real.is_empty());
+                assert!(real.iter().any(|m| m.primary));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(list_monitors().is_err());
+        }
         let bad = VirtualDisplayConfig {
             width: 0,
             height: 1080,

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc, Arc,
 };
 use std::time::{Duration, Instant};
@@ -277,12 +277,16 @@ const SENSE_EVERY: Duration = Duration::from_millis(300);
 /// than dropping already-encoded H.264 NALs (which would break SPS/PPS/IDR or
 /// P-frame references). On live Windows capture, a persistent `CaptureStream`
 /// coalesces intermediate raw frames pre-encode.
+/// Sentinel meaning "capture primary monitor".
+const MONITOR_PRIMARY: u32 = u32::MAX;
+
 fn spawn_pump(
     fake: bool,
     fps: u8,
     stop: Arc<AtomicBool>,
     codec: String,
     mask: Arc<AtomicBool>,
+    active_monitor: Arc<AtomicU32>,
 ) -> mpsc::Receiver<PumpPacket> {
     let (tx, rx) = mpsc::sync_channel(2);
     let per_frame =
@@ -291,14 +295,23 @@ fn spawn_pump(
         let mut n = 0u64;
         let mut enc: Option<tethercraft_codec::h264::H264Encoder> = None;
         let mut enc_dims = (0u32, 0u32);
+        let mut cur_mon = active_monitor.load(Ordering::Relaxed);
+        let mon_opt = |m: u32| (m != MONITOR_PRIMARY).then_some(m);
         let mut live_stream: Option<tethercraft_capture::CaptureStream> = if fake {
             None
         } else {
-            tethercraft_capture::CaptureStream::start().ok()
+            tethercraft_capture::CaptureStream::start_monitor(mon_opt(cur_mon)).ok()
         };
         let mut last_live: Option<tethercraft_capture::CapturedFrame> = None;
         let mut next_tick = Instant::now();
         while !stop.load(Ordering::Relaxed) {
+            let want_mon = active_monitor.load(Ordering::Relaxed);
+            if want_mon != cur_mon {
+                cur_mon = want_mon;
+                live_stream = None;
+                last_live = None;
+                enc_dims = (0, 0);
+            }
             let wait_for = next_tick.saturating_duration_since(Instant::now());
             let frame: Option<&tethercraft_capture::CapturedFrame> = if fake {
                 if !wait_for.is_zero() {
@@ -314,7 +327,8 @@ fn spawn_pump(
                 last_live.as_ref()
             } else {
                 if live_stream.is_none() {
-                    live_stream = tethercraft_capture::CaptureStream::start().ok();
+                    live_stream =
+                        tethercraft_capture::CaptureStream::start_monitor(mon_opt(cur_mon)).ok();
                 }
                 let got = match live_stream.as_mut() {
                     Some(stream) => {
@@ -748,12 +762,14 @@ pub fn serve_stream(
     };
 
     let mask = Arc::new(AtomicBool::new(false));
+    let active_monitor = Arc::new(AtomicU32::new(MONITOR_PRIMARY));
     let frames = spawn_pump(
         cfg.fake_frames,
         cfg.fps,
         cfg.stop.clone(),
         cfg.codec.clone(),
         mask.clone(),
+        active_monitor.clone(),
     );
     // Input arrives on its own thread; the main loop only writes frames.
     let input_sess = sess.clone_session()?;
@@ -1000,8 +1016,193 @@ pub fn serve_stream(
                             session::json_bytes(&rep).unwrap_or_default(),
                         ));
                     }
-                    MessageKind::ClipboardText | MessageKind::ClipboardImage => {
-                        audit(store, &auth.peer_id, "clipboard", "pending-host-sync");
+                    MessageKind::ClipboardText => {
+                        let req: tethercraft_proto::ClipboardSetReq = session::parse_json(
+                            &env.payload,
+                        )
+                        .unwrap_or(tethercraft_proto::ClipboardSetReq {
+                            req_id: 0,
+                            text: String::from_utf8_lossy(&env.payload).to_string(),
+                        });
+                        let resp = match host.authorize(&auth.peer_id, env.kind, now) {
+                            Err(e) => {
+                                report.denied_inputs = report.denied_inputs.saturating_add(1);
+                                audit(
+                                    store,
+                                    &auth.peer_id,
+                                    "clipboard-set",
+                                    &format!("denied: {e}"),
+                                );
+                                tethercraft_proto::ClipboardResp {
+                                    req_id: req.req_id,
+                                    ok: false,
+                                    text: String::new(),
+                                    error: e.to_string(),
+                                }
+                            }
+                            Ok(()) => match crate::clipboard::set_text(&req.text) {
+                                Ok(()) => {
+                                    audit(store, &auth.peer_id, "clipboard-set", "ok");
+                                    tethercraft_proto::ClipboardResp {
+                                        req_id: req.req_id,
+                                        ok: true,
+                                        text: String::new(),
+                                        error: String::new(),
+                                    }
+                                }
+                                Err(e) => {
+                                    audit(
+                                        store,
+                                        &auth.peer_id,
+                                        "clipboard-set",
+                                        &format!("err: {e}"),
+                                    );
+                                    tethercraft_proto::ClipboardResp {
+                                        req_id: req.req_id,
+                                        ok: false,
+                                        text: String::new(),
+                                        error: e.to_string(),
+                                    }
+                                }
+                            },
+                        };
+                        let _ = sess.send_envelope(&Envelope::new(
+                            MessageKind::ClipboardResp,
+                            my_pub,
+                            session::json_bytes(&resp).unwrap_or_default(),
+                        ));
+                    }
+                    MessageKind::ClipboardGet => {
+                        let req: tethercraft_proto::ClipboardGetReq =
+                            session::parse_json(&env.payload)
+                                .unwrap_or(tethercraft_proto::ClipboardGetReq { req_id: 0 });
+                        let resp = match host.authorize(&auth.peer_id, env.kind, now) {
+                            Err(e) => {
+                                report.denied_inputs = report.denied_inputs.saturating_add(1);
+                                audit(
+                                    store,
+                                    &auth.peer_id,
+                                    "clipboard-get",
+                                    &format!("denied: {e}"),
+                                );
+                                tethercraft_proto::ClipboardResp {
+                                    req_id: req.req_id,
+                                    ok: false,
+                                    text: String::new(),
+                                    error: e.to_string(),
+                                }
+                            }
+                            Ok(()) => match crate::clipboard::get_text() {
+                                Ok(text) => {
+                                    audit(store, &auth.peer_id, "clipboard-get", "ok");
+                                    tethercraft_proto::ClipboardResp {
+                                        req_id: req.req_id,
+                                        ok: true,
+                                        text,
+                                        error: String::new(),
+                                    }
+                                }
+                                Err(e) => {
+                                    audit(
+                                        store,
+                                        &auth.peer_id,
+                                        "clipboard-get",
+                                        &format!("err: {e}"),
+                                    );
+                                    tethercraft_proto::ClipboardResp {
+                                        req_id: req.req_id,
+                                        ok: false,
+                                        text: String::new(),
+                                        error: e.to_string(),
+                                    }
+                                }
+                            },
+                        };
+                        let _ = sess.send_envelope(&Envelope::new(
+                            MessageKind::ClipboardResp,
+                            my_pub,
+                            session::json_bytes(&resp).unwrap_or_default(),
+                        ));
+                    }
+                    MessageKind::ClipboardImage => {
+                        audit(store, &auth.peer_id, "clipboard", "image-pending");
+                    }
+                    MessageKind::MonitorList => {
+                        let req: tethercraft_proto::MonitorListReq =
+                            session::parse_json(&env.payload)
+                                .unwrap_or(tethercraft_proto::MonitorListReq { req_id: 0 });
+                        let mons = if cfg.fake_frames {
+                            tethercraft_capture::fake_monitors()
+                        } else {
+                            tethercraft_capture::list_monitors().unwrap_or_default()
+                        };
+                        let cur = active_monitor.load(Ordering::Relaxed);
+                        let active_id = if cur == MONITOR_PRIMARY {
+                            mons.iter().find(|m| m.primary).map(|m| m.id).unwrap_or(0)
+                        } else {
+                            cur
+                        };
+                        let resp = tethercraft_proto::MonitorListResp {
+                            req_id: req.req_id,
+                            active_id,
+                            monitors: mons
+                                .into_iter()
+                                .map(|m| tethercraft_proto::MonitorInfo {
+                                    id: m.id,
+                                    name: m.name,
+                                    primary: m.primary,
+                                    width: m.width,
+                                    height: m.height,
+                                })
+                                .collect(),
+                        };
+                        audit(store, &auth.peer_id, "monitors", "list");
+                        let _ = sess.send_envelope(&Envelope::new(
+                            MessageKind::MonitorListResp,
+                            my_pub,
+                            session::json_bytes(&resp).unwrap_or_default(),
+                        ));
+                    }
+                    MessageKind::MonitorSelect => {
+                        let req: tethercraft_proto::MonitorSelectReq = session::parse_json(
+                            &env.payload,
+                        )
+                        .unwrap_or(tethercraft_proto::MonitorSelectReq {
+                            req_id: 0,
+                            monitor_id: 0,
+                        });
+                        let mons = if cfg.fake_frames {
+                            tethercraft_capture::fake_monitors()
+                        } else {
+                            tethercraft_capture::list_monitors().unwrap_or_default()
+                        };
+                        let ack = if mons.iter().any(|m| m.id == req.monitor_id) {
+                            active_monitor.store(req.monitor_id, Ordering::Relaxed);
+                            audit(
+                                store,
+                                &auth.peer_id,
+                                "monitors",
+                                &format!("select {}", req.monitor_id),
+                            );
+                            tethercraft_proto::MonitorAck {
+                                req_id: req.req_id,
+                                ok: true,
+                                monitor_id: req.monitor_id,
+                                error: String::new(),
+                            }
+                        } else {
+                            tethercraft_proto::MonitorAck {
+                                req_id: req.req_id,
+                                ok: false,
+                                monitor_id: req.monitor_id,
+                                error: format!("unknown monitor {}", req.monitor_id),
+                            }
+                        };
+                        let _ = sess.send_envelope(&Envelope::new(
+                            MessageKind::MonitorAck,
+                            my_pub,
+                            session::json_bytes(&ack).unwrap_or_default(),
+                        ));
                     }
                     MessageKind::FileList
                     | MessageKind::FileGet
