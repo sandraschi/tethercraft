@@ -10,7 +10,10 @@ use chrono::{DateTime, Utc};
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
 use std::time::{Duration, Instant};
 use tethercraft_input::InputEvent;
 
@@ -126,6 +129,58 @@ pub struct ControllerUi {
     pub llm_instructions: String,
     pub llm_result: Option<String>,
     pub llm_answer: Option<mpsc::Receiver<String>>,
+    pub remote_monitors: Vec<tethercraft_proto::MonitorInfo>,
+    pub active_monitor: u32,
+    pub session_status: Option<String>,
+    pub peer_modal: Option<PeerModal>,
+    pub on_book: Option<BookCallback>,
+}
+
+/// Address book mutation persisted by the host app (`main.rs`).
+#[derive(Debug, Clone)]
+pub enum BookAction {
+    Upsert {
+        id: String,
+        alias: Option<String>,
+        addr: Option<String>,
+        key_hex: String,
+    },
+    Remove(String),
+    SetTier {
+        id: String,
+        tier: String,
+    },
+}
+
+pub type BookCallback = Box<dyn Fn(BookAction) -> Result<(), String>>;
+
+/// In-window Add / Edit Peer modal state.
+#[derive(Debug, Clone)]
+pub struct PeerModal {
+    pub id: String,
+    pub alias: String,
+    pub addr: String,
+    pub key_hex: String,
+    pub editing: bool,
+    pub error: Option<String>,
+}
+
+/// Control commands sent from the GUI Session toolbar to the live host.
+#[derive(Debug, Clone)]
+pub enum LiveCmd {
+    ListMonitors,
+    SelectMonitor(u32),
+    ClipboardGet,
+    ClipboardSet(String),
+}
+
+/// Asynchronous control replies from the live host back to the GUI.
+#[derive(Debug, Clone)]
+pub enum LiveEvent {
+    Monitors(tethercraft_proto::MonitorListResp),
+    MonitorSelected(u32),
+    Clipboard(String),
+    Notice(String),
 }
 
 /// Where session frames come from. Synthetic keeps headless CI green; Live
@@ -139,6 +194,9 @@ pub struct LiveSource {
     pub frames: mpsc::Receiver<(u32, u32, Vec<u8>)>,
     pub input: mpsc::Sender<InputEvent>,
     pub chat: mpsc::Sender<String>,
+    pub cmd: mpsc::Sender<LiveCmd>,
+    pub events: mpsc::Receiver<LiveEvent>,
+    pub audio_muted: Arc<AtomicBool>,
     pub view_only: bool,
     pub greeting: String,
 }
@@ -184,11 +242,16 @@ pub fn connect_live_pinned(
     sess.set_frame_timeouts()?;
     let mut out_sess = sess.clone_session()?;
     let mut chat_sess = sess.clone_session()?;
+    let mut cmd_sess = sess.clone_session()?;
     let my_pub = tethercraft_net::public_key_bytes(&signing);
 
     let (frame_tx, frame_rx) = mpsc::channel::<(u32, u32, Vec<u8>)>();
     let (input_tx, input_rx) = mpsc::channel::<InputEvent>();
     let (chat_tx, chat_rx) = mpsc::channel::<String>();
+    let (cmd_tx, cmd_rx) = mpsc::channel::<LiveCmd>();
+    let (ev_tx, ev_rx) = mpsc::channel::<LiveEvent>();
+    let audio_muted = Arc::new(AtomicBool::new(false));
+    let audio_muted_rx = audio_muted.clone();
     let words = auth.host_words.join(" ");
 
     std::thread::spawn(move || {
@@ -209,15 +272,58 @@ pub fn connect_live_pinned(
                 }
                 MessageKind::AudioFrame => {
                     #[cfg(windows)]
-                    if let Ok((rate, ch, pcm)) = session::decode_audio_frame(&env.payload) {
-                        let spk = speaker.get_or_insert_with(
-                            tethercraft_capture::audio::AudioPlaybackStream::start,
-                        );
-                        spk.push(tethercraft_capture::audio::AudioChunk {
-                            sample_rate: rate,
-                            channels: ch,
-                            pcm16_le: pcm.to_vec(),
-                        });
+                    if !audio_muted_rx.load(Ordering::Relaxed) {
+                        if let Ok((rate, ch, pcm)) = session::decode_audio_frame(&env.payload) {
+                            let spk = speaker.get_or_insert_with(
+                                tethercraft_capture::audio::AudioPlaybackStream::start,
+                            );
+                            spk.push(tethercraft_capture::audio::AudioChunk {
+                                sample_rate: rate,
+                                channels: ch,
+                                pcm16_le: pcm.to_vec(),
+                            });
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    let _ = &audio_muted_rx;
+                }
+                MessageKind::MonitorListResp => {
+                    if let Ok(resp) =
+                        session::parse_json::<tethercraft_proto::MonitorListResp>(&env.payload)
+                    {
+                        let _ = ev_tx.send(LiveEvent::Monitors(resp));
+                    }
+                }
+                MessageKind::MonitorAck => {
+                    if let Ok(ack) =
+                        session::parse_json::<tethercraft_proto::MonitorAck>(&env.payload)
+                    {
+                        if ack.ok {
+                            let _ = ev_tx.send(LiveEvent::MonitorSelected(ack.monitor_id));
+                        } else {
+                            let _ = ev_tx.send(LiveEvent::Notice(format!(
+                                "monitor switch failed: {}",
+                                ack.error
+                            )));
+                        }
+                    }
+                }
+                MessageKind::ClipboardResp => {
+                    if let Ok(resp) =
+                        session::parse_json::<tethercraft_proto::ClipboardResp>(&env.payload)
+                    {
+                        if resp.ok {
+                            if !resp.text.is_empty() {
+                                let _ = ev_tx.send(LiveEvent::Clipboard(resp.text));
+                            } else {
+                                let _ = ev_tx.send(LiveEvent::Notice(
+                                    "remote clipboard updated".to_string(),
+                                ));
+                            }
+                        } else {
+                            let _ =
+                                ev_tx.send(LiveEvent::Notice(format!("clipboard: {}", resp.error)));
+                        }
                     }
                 }
                 MessageKind::SessionEnd => break,
@@ -263,10 +369,51 @@ pub fn connect_live_pinned(
         }
     });
 
+    // Control RPC writer for session toolbar (monitors, clipboard).
+    std::thread::spawn(move || {
+        let mut req_id = 0u64;
+        while let Ok(cmd) = cmd_rx.recv() {
+            req_id = req_id.wrapping_add(1);
+            let env = match cmd {
+                LiveCmd::ListMonitors => {
+                    session::json_bytes(&tethercraft_proto::MonitorListReq { req_id })
+                        .ok()
+                        .map(|p| Envelope::new(MessageKind::MonitorList, my_pub, p))
+                }
+                LiveCmd::SelectMonitor(monitor_id) => {
+                    session::json_bytes(&tethercraft_proto::MonitorSelectReq { req_id, monitor_id })
+                        .ok()
+                        .map(|p| Envelope::new(MessageKind::MonitorSelect, my_pub, p))
+                }
+                LiveCmd::ClipboardGet => {
+                    session::json_bytes(&tethercraft_proto::ClipboardGetReq { req_id })
+                        .ok()
+                        .map(|p| Envelope::new(MessageKind::ClipboardGet, my_pub, p))
+                }
+                LiveCmd::ClipboardSet(text) => {
+                    session::json_bytes(&tethercraft_proto::ClipboardSetReq { req_id, text })
+                        .ok()
+                        .map(|p| Envelope::new(MessageKind::ClipboardText, my_pub, p))
+                }
+            };
+            if let Some(e) = env {
+                if cmd_sess.send_envelope(&e).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    // Populate the monitor dropdown immediately once connected.
+    let _ = cmd_tx.send(LiveCmd::ListMonitors);
+
     let live = LiveSource {
         frames: frame_rx,
         input: input_tx,
         chat: chat_tx,
+        cmd: cmd_tx,
+        events: ev_rx,
+        audio_muted,
         view_only,
         greeting: format!("connected to {} (E2E, words: {words})", auth.host_id),
     };
@@ -328,6 +475,11 @@ impl ControllerUi {
             llm_instructions,
             llm_result: None,
             llm_answer: None,
+            remote_monitors: Vec::new(),
+            active_monitor: 0,
+            session_status: None,
+            peer_modal: None,
+            on_book: None,
         }
     }
 
@@ -528,6 +680,350 @@ impl ControllerUi {
         }
     }
 
+    /// Drain control replies (monitor list, monitor ack, clipboard pull) from the live session.
+    fn poll_live_events(&mut self, ctx: &egui::Context) {
+        let mut drained = Vec::new();
+        if let FrameSource::Live(live) = &mut self.source {
+            while let Ok(ev) = live.events.try_recv() {
+                drained.push(ev);
+            }
+        }
+        for ev in drained {
+            match ev {
+                LiveEvent::Monitors(resp) => {
+                    self.active_monitor = resp.active_id;
+                    self.remote_monitors = resp.monitors;
+                }
+                LiveEvent::MonitorSelected(id) => {
+                    self.active_monitor = id;
+                    self.session_status = Some(format!("switched to monitor {id}"));
+                    self.push_audit(&format!("monitor switched to {id}"));
+                }
+                LiveEvent::Clipboard(text) => {
+                    ctx.copy_text(text.clone());
+                    let _ = tethercraft_host::clipboard::set_text(&text);
+                    self.session_status =
+                        Some(format!("pulled remote clipboard ({} bytes)", text.len()));
+                    self.push_audit("clipboard pulled from host");
+                }
+                LiveEvent::Notice(msg) => {
+                    self.session_status = Some(msg.clone());
+                    self.push_audit(&msg);
+                }
+            }
+        }
+    }
+
+    /// Toolbar above the live remote canvas: monitor switcher, audio mute,
+    /// clipboard pull/push, screenshot, and zoom presets.
+    fn render_session_toolbar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
+        let mut send_cmd: Option<LiveCmd> = None;
+        let mut do_shot = false;
+        let mut do_fit = false;
+
+        ui.horizontal_wrapped(|ui| {
+            // Monitor switcher dropdown.
+            let current_label = self
+                .remote_monitors
+                .iter()
+                .find(|m| m.id == self.active_monitor)
+                .map(|m| format!("[{}] {} ({}x{})", m.id, m.name, m.width, m.height))
+                .unwrap_or_else(|| format!("Monitor {}", self.active_monitor));
+            egui::ComboBox::from_id_salt("session_monitor")
+                .selected_text(current_label)
+                .show_ui(ui, |ui| {
+                    for m in &self.remote_monitors {
+                        let label = format!(
+                            "[{}] {} ({}x{}){}",
+                            m.id,
+                            m.name,
+                            m.width,
+                            m.height,
+                            if m.primary { " *" } else { "" }
+                        );
+                        if ui
+                            .selectable_label(m.id == self.active_monitor, label)
+                            .clicked()
+                        {
+                            send_cmd = Some(LiveCmd::SelectMonitor(m.id));
+                        }
+                    }
+                });
+            if ui.small_button("Refresh").clicked() {
+                send_cmd = Some(LiveCmd::ListMonitors);
+            }
+            ui.separator();
+
+            // Audio mute toggle.
+            if let FrameSource::Live(live) = &self.source {
+                let muted = live.audio_muted.load(Ordering::Relaxed);
+                let label = if muted { "Audio: Muted" } else { "Audio: On" };
+                if ui.small_button(label).clicked() {
+                    live.audio_muted.store(!muted, Ordering::Relaxed);
+                    self.session_status = Some(if !muted {
+                        "remote audio muted".to_string()
+                    } else {
+                        "remote audio unmuted".to_string()
+                    });
+                }
+            }
+            ui.separator();
+
+            // Bidirectional clipboard buttons.
+            if ui.small_button("Get Clip").clicked() {
+                send_cmd = Some(LiveCmd::ClipboardGet);
+            }
+            if ui.small_button("Send Clip").clicked() {
+                match tethercraft_host::clipboard::get_text() {
+                    Ok(text) if !text.is_empty() => {
+                        send_cmd = Some(LiveCmd::ClipboardSet(text));
+                    }
+                    Ok(_) => {
+                        self.session_status = Some("local clipboard is empty".to_string());
+                    }
+                    Err(e) => {
+                        self.session_status = Some(format!("local clipboard read: {e}"));
+                    }
+                }
+            }
+            ui.separator();
+
+            // Screenshot & zoom controls.
+            if ui.small_button("Screenshot").clicked() {
+                do_shot = true;
+            }
+            if ui.small_button("-").clicked() {
+                self.zoom = clamp_zoom(self.zoom - 0.15);
+            }
+            if ui.small_button("100%").clicked() {
+                self.zoom = 1.0;
+            }
+            if ui.small_button("+").clicked() {
+                self.zoom = clamp_zoom(self.zoom + 0.15);
+            }
+            if ui.small_button("Fit").clicked() {
+                do_fit = true;
+            }
+            if let Some(status) = &self.session_status {
+                ui.separator();
+                ui.small(status);
+            }
+        });
+
+        if let Some(cmd) = send_cmd {
+            if let FrameSource::Live(live) = &self.source {
+                let _ = live.cmd.send(cmd);
+            }
+        }
+        if do_shot {
+            self.screenshot_to_file();
+        }
+        if do_fit {
+            if let Some(tex) = &self.texture {
+                let avail_w = ui.available_width().max(64.0);
+                let tex_w = tex.size_vec2().x.max(1.0);
+                self.zoom = clamp_zoom(avail_w / tex_w);
+            }
+        }
+    }
+
+    pub fn open_add_peer_modal(&mut self) {
+        self.peer_modal = Some(PeerModal {
+            id: String::new(),
+            alias: String::new(),
+            addr: String::new(),
+            key_hex: String::new(),
+            editing: false,
+            error: None,
+        });
+    }
+
+    pub fn open_edit_peer_modal(&mut self, peer_id: &str) {
+        if let Some(card) = self.board.cards.iter().find(|c| c.id == peer_id) {
+            let key_hex = self
+                .pinned_keys
+                .get(&card.id)
+                .map(hex::encode)
+                .unwrap_or_default();
+            self.peer_modal = Some(PeerModal {
+                id: card.id.clone(),
+                alias: card.alias.clone(),
+                addr: card.addr.clone().unwrap_or_default(),
+                key_hex,
+                editing: true,
+                error: None,
+            });
+        }
+    }
+
+    pub fn save_peer_modal(&mut self) -> bool {
+        let Some(modal) = self.peer_modal.clone() else {
+            return false;
+        };
+        let id = modal.id.trim().to_string();
+        if id.is_empty() {
+            if let Some(m) = self.peer_modal.as_mut() {
+                m.error = Some("peer id is required".to_string());
+            }
+            return false;
+        }
+        let key_hex = modal.key_hex.trim().to_string();
+        let parsed_key = if key_hex.is_empty() {
+            None
+        } else {
+            match hex::decode(&key_hex) {
+                Ok(b) if b.len() == 32 => {
+                    let mut arr = [0u8; 32];
+                    arr.copy_from_slice(&b);
+                    Some(arr)
+                }
+                _ => {
+                    if let Some(m) = self.peer_modal.as_mut() {
+                        m.error = Some("host key must be empty or 64 hex chars".to_string());
+                    }
+                    return false;
+                }
+            }
+        };
+        let alias = (!modal.alias.trim().is_empty()).then(|| modal.alias.trim().to_string());
+        let addr = (!modal.addr.trim().is_empty()).then(|| modal.addr.trim().to_string());
+
+        if let Some(cb) = &self.on_book {
+            if let Err(e) = cb(BookAction::Upsert {
+                id: id.clone(),
+                alias: alias.clone(),
+                addr: addr.clone(),
+                key_hex: key_hex.clone(),
+            }) {
+                if let Some(m) = self.peer_modal.as_mut() {
+                    m.error = Some(e);
+                }
+                return false;
+            }
+        }
+
+        if let Some(k) = parsed_key {
+            self.pinned_keys.insert(id.clone(), k);
+        } else {
+            self.pinned_keys.remove(&id);
+        }
+        if let Some(card) = self.board.cards.iter_mut().find(|c| c.id == id) {
+            card.alias = alias.unwrap_or_default();
+            card.addr = addr;
+            card.has_key = parsed_key.is_some();
+        } else {
+            self.board.cards.push(PeerCard {
+                id: id.clone(),
+                alias: alias.unwrap_or_default(),
+                addr,
+                has_key: parsed_key.is_some(),
+                tier: "stranger".to_string(),
+            });
+        }
+        self.selected = Some(id.clone());
+        self.peer_modal = None;
+        self.push_audit(&format!("address book saved peer {id}"));
+        true
+    }
+
+    pub fn remove_peer_card(&mut self, peer_id: &str) {
+        if let Some(cb) = &self.on_book {
+            if let Err(e) = cb(BookAction::Remove(peer_id.to_string())) {
+                self.push_audit(&format!("remove peer failed: {e}"));
+                return;
+            }
+        }
+        self.board.cards.retain(|c| c.id != peer_id);
+        self.pinned_keys.remove(peer_id);
+        if self.selected.as_deref() == Some(peer_id) {
+            self.selected = None;
+        }
+        self.push_audit(&format!("removed peer {peer_id}"));
+    }
+
+    pub fn step_peer_tier(&mut self, peer_id: &str, promote: bool) {
+        let Some(cur) = self
+            .board
+            .cards
+            .iter()
+            .find(|c| c.id == peer_id)
+            .map(|c| c.tier.clone())
+        else {
+            return;
+        };
+        let next = match (cur.as_str(), promote) {
+            ("stranger", true) => "trusted_helper",
+            ("trusted_helper", true) => "managed",
+            ("managed", false) => "trusted_helper",
+            ("trusted_helper", false) => "stranger",
+            _ => return,
+        };
+        if let Some(cb) = &self.on_book {
+            if let Err(e) = cb(BookAction::SetTier {
+                id: peer_id.to_string(),
+                tier: next.to_string(),
+            }) {
+                self.push_audit(&format!("tier update failed: {e}"));
+                return;
+            }
+        }
+        if let Some(card) = self.board.cards.iter_mut().find(|c| c.id == peer_id) {
+            card.tier = next.to_string();
+        }
+        self.push_audit(&format!("peer {peer_id} tier -> {next}"));
+    }
+
+    fn render_peer_modal(&mut self, ctx: &egui::Context) {
+        let mut save_now = false;
+        let mut close_now = false;
+        if let Some(modal) = self.peer_modal.as_mut() {
+            let title = if modal.editing {
+                format!("Edit peer: {}", modal.id)
+            } else {
+                "Add Peer".to_string()
+            };
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Peer ID:");
+                        ui.add_enabled(!modal.editing, egui::TextEdit::singleline(&mut modal.id));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Alias:");
+                        ui.text_edit_singleline(&mut modal.alias);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Address (host:port):");
+                        ui.text_edit_singleline(&mut modal.addr);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Host key (64 hex, optional):");
+                        ui.text_edit_singleline(&mut modal.key_hex);
+                    });
+                    if let Some(err) = &modal.error {
+                        ui.colored_label(egui::Color32::RED, err);
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() {
+                            save_now = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_now = true;
+                        }
+                    });
+                });
+        }
+        if save_now {
+            let _ = self.save_peer_modal();
+        } else if close_now {
+            self.peer_modal = None;
+        }
+    }
+
     /// Controller sessions stay allowed in outgoing-only mode (outgoing-only
     /// blocks hosting/incoming, not the local person reaching out).
     #[cfg(test)]
@@ -552,6 +1048,9 @@ impl ControllerUi {
         self.live_dead = false;
         self.source = FrameSource::Synthetic;
         self.tofu_notice = None;
+        self.remote_monitors.clear();
+        self.active_monitor = 0;
+        self.session_status = None;
         self.section = AppSection::Board;
         self.push_audit("session ended by local person");
     }
@@ -1506,6 +2005,38 @@ impl eframe::App for ControllerUi {
                             self.request_connect(&id);
                         }
                     }
+                    ui.horizontal(|ui| {
+                        if ui.small_button("+ Add").clicked() {
+                            self.open_add_peer_modal();
+                        }
+                        let has_sel = self.selected.is_some();
+                        if ui
+                            .add_enabled(has_sel, egui::Button::new("Edit").small())
+                            .clicked()
+                        {
+                            if let Some(id) = self.selected.clone() {
+                                self.open_edit_peer_modal(&id);
+                            }
+                        }
+                        if ui
+                            .add_enabled(has_sel, egui::Button::new("Remove").small())
+                            .clicked()
+                        {
+                            if let Some(id) = self.selected.clone() {
+                                self.remove_peer_card(&id);
+                            }
+                        }
+                    });
+                    if let Some(id) = self.selected.clone() {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Promote").clicked() {
+                                self.step_peer_tier(&id, true);
+                            }
+                            if ui.small_button("Demote").clicked() {
+                                self.step_peer_tier(&id, false);
+                            }
+                        });
+                    }
                     ui.separator();
                     ui.small(
                         "Click a card to select. Double-click a card (or press Connect) to start.",
@@ -1555,6 +2086,9 @@ impl eframe::App for ControllerUi {
                     self.render_settings(ui);
                 }
                 AppSection::Session if self.session_active => {
+                    self.poll_live_events(ctx);
+                    self.render_session_toolbar(ui, ctx);
+                    ui.separator();
                     self.paint_frame(ctx);
                     if let Some(tex) = &self.texture {
                         let size = tex.size_vec2() * self.zoom;
@@ -1790,6 +2324,7 @@ impl eframe::App for ControllerUi {
         }
         self.render_help_dialogs(ctx);
         self.render_dial_modal(ctx);
+        self.render_peer_modal(ctx);
 
         if self.show_audit {
             egui::TopBottomPanel::bottom("audit").show(ctx, |ui| {
@@ -2031,5 +2566,46 @@ mod tests {
         });
         ui.end_session();
         assert!(ui.tofu_notice.is_none());
+    }
+
+    #[test]
+    fn peer_modal_adds_edits_promotes_and_removes_cards() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.open_add_peer_modal();
+        if let Some(m) = ui.peer_modal.as_mut() {
+            m.id = "goliath".to_string();
+            m.alias = "Goliath".to_string();
+            m.addr = "10.0.0.5:21120".to_string();
+            m.key_hex = "bad-key".to_string();
+        }
+        // Invalid key must fail validation and keep modal open.
+        assert!(!ui.save_peer_modal());
+        assert!(ui.peer_modal.is_some());
+        if let Some(m) = ui.peer_modal.as_mut() {
+            m.key_hex = "ab".repeat(32);
+        }
+        assert!(ui.save_peer_modal());
+        assert!(ui.peer_modal.is_none());
+        assert!(ui.board.cards.len() == 1);
+        assert!(ui.board.cards[0].has_key);
+        assert!(ui.board.cards[0].tier == "stranger");
+
+        ui.step_peer_tier("goliath", true);
+        assert!(ui.board.cards[0].tier == "trusted_helper");
+        ui.step_peer_tier("goliath", true);
+        assert!(ui.board.cards[0].tier == "managed");
+        ui.step_peer_tier("goliath", false);
+        assert!(ui.board.cards[0].tier == "trusted_helper");
+
+        ui.open_edit_peer_modal("goliath");
+        if let Some(m) = ui.peer_modal.as_mut() {
+            m.alias = "Goliath-4090".to_string();
+        }
+        assert!(ui.save_peer_modal());
+        assert!(ui.board.cards[0].alias == "Goliath-4090");
+
+        ui.remove_peer_card("goliath");
+        assert!(ui.board.cards.is_empty());
+        assert!(ui.selected.is_none());
     }
 }

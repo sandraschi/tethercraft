@@ -458,6 +458,27 @@ fn run_gui(
     app.on_tofu = Some(Box::new(|peer, key| {
         let _ = tofu_record(peer, key);
     }));
+    app.on_book = Some(Box::new(|action| {
+        let store = open_store().map_err(|e| e.to_string())?;
+        match action {
+            ui::BookAction::Upsert {
+                id,
+                alias,
+                addr,
+                key_hex,
+            } => store
+                .add_peer(&id, alias.as_deref(), &key_hex, addr.as_deref())
+                .map_err(|e| e.to_string()),
+            ui::BookAction::Remove(id) => store
+                .remove_peer(&id)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            ui::BookAction::SetTier { id, tier } => store
+                .set_tier(&id, &tier)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        }
+    }));
     app.tofu_notice = tofu;
     if let Some(l) = live {
         app.set_live(l);
