@@ -14,7 +14,8 @@ Implemented means proven end to end with a test or a measurement.
 - Session **multi-monitor enumeration and switching** is Partial -> live on Windows (2026-12-03): real WGC `Monitor::enumerate()` + per-monitor `WgcStream::start_monitor`, `monitors ls|select` CLI, `monitor_list`/`monitor_select` MCP, live pump switch without reconnecting.
 - Video **hardware H.264 encoder** is live on Windows (2026-12-03): Windows Media Foundation MFT (`crates/tethercraft-codec/src/mft.rs`, routes to NVENC/AMF/Quick Sync with automatic OpenH264 software fallback, verified roundtrip on Goliath RTX 4090).
 - Data **audio from remote** is live on Windows (2026-12-04): WASAPI shared-mode loopback capture (`crates/tethercraft-capture/src/audio.rs`, float32/PCM16 -> PCM16 LE) -> E2E `MessageKind::AudioFrame` (gated by `Permission::Audio`) -> controller WASAPI speaker playback (`AUTOCONVERTPCM`). Opus compression for low-bandwidth WAN follows next.
-- GUI **Session Toolbar + Address Book CRUD** landed (2026-12-04): live Session toolbar with remote monitor dropdown + refresh, Audio On/Muted toggle, Get Clip / Send Clip buttons, Screenshot, and `- / 100% / + / Fit` zoom; Peers sidebar now supports `+ Add`, `Edit`, `Remove`, `Promote`, and `Demote` persisted directly to SQLite.
+- GUI **Session Toolbar + Address Book CRUD** landed (2026-12-04): live Session toolbar with remote monitor dropdown + refresh, Audio On/Muted toggle, Get Clip / Send Clip buttons, Files button, Screenshot, and `- / 100% / + / Fit` zoom; Peers sidebar now supports `+ Add`, `Edit`, `Remove`, `Promote`, and `Demote` persisted directly to SQLite.
+- GUI **File Manager** landed (2026-12-04): two-pane local/remote file browser (`crates/tethercraft-app/src/files_ui.rs`) opened from the Session toolbar (`Files`), supporting directory browsing, chunked E2E upload (`Upload ->`), download (`<- Get`), `New dir`, and delete (`Del`) over the host-jailed `Permission::File` channel.
 
 ## The matrix
 

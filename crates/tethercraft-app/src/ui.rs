@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tethercraft_input::InputEvent;
 
 pub use super::board::{BoardCol, BoardState, PeerCard};
+use super::files_ui::{FileManagerUi, FileUiAction};
 use super::help::{render_help, HelpTopic};
 use super::skin::{apply_skin, paint_backdrop, Backdrop, CardStyle, UiSettings, SKINS};
 
@@ -134,6 +135,8 @@ pub struct ControllerUi {
     pub session_status: Option<String>,
     pub peer_modal: Option<PeerModal>,
     pub on_book: Option<BookCallback>,
+    pub show_file_transfer: bool,
+    pub file_mgr: FileManagerUi,
 }
 
 /// Address book mutation persisted by the host app (`main.rs`).
@@ -172,6 +175,11 @@ pub enum LiveCmd {
     SelectMonitor(u32),
     ClipboardGet,
     ClipboardSet(String),
+    FileList(String),
+    FileDownload { remote: String, local_dest: PathBuf },
+    FileUpload { local_src: PathBuf, remote: String },
+    FileMkdir(String),
+    FileDelete(String),
 }
 
 /// Asynchronous control replies from the live host back to the GUI.
@@ -180,6 +188,14 @@ pub enum LiveEvent {
     Monitors(tethercraft_proto::MonitorListResp),
     MonitorSelected(u32),
     Clipboard(String),
+    FileListed {
+        dir: String,
+        entries: Vec<tethercraft_proto::DirEntry>,
+    },
+    FileDone {
+        ok: bool,
+        message: String,
+    },
     Notice(String),
 }
 
@@ -250,8 +266,15 @@ pub fn connect_live_pinned(
     let (chat_tx, chat_rx) = mpsc::channel::<String>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<LiveCmd>();
     let (ev_tx, ev_rx) = mpsc::channel::<LiveEvent>();
+    let ev_tx_cmd = ev_tx.clone();
     let audio_muted = Arc::new(AtomicBool::new(false));
     let audio_muted_rx = audio_muted.clone();
+    let pending_lists: Arc<std::sync::Mutex<HashMap<u64, String>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let pending_lists_rx = pending_lists.clone();
+    type PendingGets = Arc<std::sync::Mutex<HashMap<u64, (PathBuf, Vec<u8>)>>>;
+    let pending_gets: PendingGets = Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let pending_gets_rx = pending_gets.clone();
     let words = auth.host_words.join(" ");
 
     std::thread::spawn(move || {
@@ -326,6 +349,72 @@ pub fn connect_live_pinned(
                         }
                     }
                 }
+                MessageKind::FileListResp => {
+                    if let Ok(resp) =
+                        session::parse_json::<tethercraft_proto::FileListResp>(&env.payload)
+                    {
+                        let dir = pending_lists_rx
+                            .lock()
+                            .ok()
+                            .and_then(|mut m| m.remove(&resp.req_id))
+                            .unwrap_or_default();
+                        let _ = ev_tx.send(LiveEvent::FileListed {
+                            dir,
+                            entries: resp.entries,
+                        });
+                    }
+                }
+                MessageKind::FileBlock => {
+                    if let Ok(blk) =
+                        session::parse_json::<tethercraft_proto::FileBlock>(&env.payload)
+                    {
+                        let finished = if let Ok(mut map) = pending_gets_rx.lock() {
+                            if let Some((_, buf)) = map.get_mut(&blk.req_id) {
+                                if let Ok(chunk) = hex::decode(&blk.data_hex) {
+                                    buf.extend_from_slice(&chunk);
+                                }
+                            }
+                            if blk.eof {
+                                map.remove(&blk.req_id)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((dest, bytes)) = finished {
+                            let res = match std::fs::write(&dest, &bytes) {
+                                Ok(()) => LiveEvent::FileDone {
+                                    ok: true,
+                                    message: format!(
+                                        "downloaded {} ({} bytes)",
+                                        dest.display(),
+                                        bytes.len()
+                                    ),
+                                },
+                                Err(e) => LiveEvent::FileDone {
+                                    ok: false,
+                                    message: format!("save failed: {e}"),
+                                },
+                            };
+                            let _ = ev_tx.send(res);
+                        }
+                    }
+                }
+                MessageKind::FileDone => {
+                    if let Ok(ack) =
+                        session::parse_json::<tethercraft_proto::FileDoneAck>(&env.payload)
+                    {
+                        let _ = ev_tx.send(LiveEvent::FileDone {
+                            ok: ack.ok,
+                            message: if ack.ok {
+                                "file operation complete".to_string()
+                            } else {
+                                format!("file op failed: {}", ack.error)
+                            },
+                        });
+                    }
+                }
                 MessageKind::SessionEnd => break,
                 _ => {}
             }
@@ -369,36 +458,186 @@ pub fn connect_live_pinned(
         }
     });
 
-    // Control RPC writer for session toolbar (monitors, clipboard).
+    // Control RPC writer for session toolbar (monitors, clipboard, files).
     std::thread::spawn(move || {
         let mut req_id = 0u64;
         while let Ok(cmd) = cmd_rx.recv() {
             req_id = req_id.wrapping_add(1);
-            let env = match cmd {
+            match cmd {
                 LiveCmd::ListMonitors => {
-                    session::json_bytes(&tethercraft_proto::MonitorListReq { req_id })
-                        .ok()
-                        .map(|p| Envelope::new(MessageKind::MonitorList, my_pub, p))
+                    if let Ok(p) =
+                        session::json_bytes(&tethercraft_proto::MonitorListReq { req_id })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::MonitorList, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
                 LiveCmd::SelectMonitor(monitor_id) => {
-                    session::json_bytes(&tethercraft_proto::MonitorSelectReq { req_id, monitor_id })
-                        .ok()
-                        .map(|p| Envelope::new(MessageKind::MonitorSelect, my_pub, p))
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::MonitorSelectReq {
+                        req_id,
+                        monitor_id,
+                    }) {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::MonitorSelect, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
                 LiveCmd::ClipboardGet => {
-                    session::json_bytes(&tethercraft_proto::ClipboardGetReq { req_id })
-                        .ok()
-                        .map(|p| Envelope::new(MessageKind::ClipboardGet, my_pub, p))
+                    if let Ok(p) =
+                        session::json_bytes(&tethercraft_proto::ClipboardGetReq { req_id })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::ClipboardGet, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
                 LiveCmd::ClipboardSet(text) => {
-                    session::json_bytes(&tethercraft_proto::ClipboardSetReq { req_id, text })
-                        .ok()
-                        .map(|p| Envelope::new(MessageKind::ClipboardText, my_pub, p))
+                    if let Ok(p) =
+                        session::json_bytes(&tethercraft_proto::ClipboardSetReq { req_id, text })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::ClipboardText, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
-            };
-            if let Some(e) = env {
-                if cmd_sess.send_envelope(&e).is_err() {
-                    break;
+                LiveCmd::FileList(dir) => {
+                    if let Ok(mut map) = pending_lists.lock() {
+                        map.insert(req_id, dir.clone());
+                    }
+                    let path = if dir.is_empty() { ".".to_string() } else { dir };
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::FileList, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::FileDownload { remote, local_dest } => {
+                    if let Ok(mut map) = pending_gets.lock() {
+                        map.insert(req_id, (local_dest, Vec::new()));
+                    }
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
+                        req_id,
+                        path: remote,
+                    }) {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::FileGet, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::FileUpload { local_src, remote } => match std::fs::read(&local_src) {
+                    Ok(bytes) if bytes.len() as u64 <= tethercraft_proto::MAX_TRANSFER_BYTES => {
+                        let start = tethercraft_proto::FilePutReq {
+                            req_id,
+                            path: remote,
+                            total: bytes.len() as u64,
+                        };
+                        if let Ok(p) = session::json_bytes(&start) {
+                            if cmd_sess
+                                .send_envelope(&Envelope::new(MessageKind::FilePut, my_pub, p))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        let mut offset = 0usize;
+                        let step = tethercraft_proto::FILE_BLOCK_BYTES;
+                        let mut failed = false;
+                        while offset < bytes.len() {
+                            let end = (offset + step).min(bytes.len());
+                            let blk = tethercraft_proto::FileBlock {
+                                req_id,
+                                offset: offset as u64,
+                                data_hex: hex::encode(&bytes[offset..end]),
+                                eof: end == bytes.len(),
+                            };
+                            if let Ok(p) = session::json_bytes(&blk) {
+                                if cmd_sess
+                                    .send_envelope(&Envelope::new(
+                                        MessageKind::FileChunk,
+                                        my_pub,
+                                        p,
+                                    ))
+                                    .is_err()
+                                {
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                            offset = end;
+                        }
+                        if bytes.is_empty() {
+                            let blk = tethercraft_proto::FileBlock {
+                                req_id,
+                                offset: 0,
+                                data_hex: String::new(),
+                                eof: true,
+                            };
+                            if let Ok(p) = session::json_bytes(&blk) {
+                                let _ = cmd_sess.send_envelope(&Envelope::new(
+                                    MessageKind::FileChunk,
+                                    my_pub,
+                                    p,
+                                ));
+                            }
+                        }
+                        if failed {
+                            break;
+                        }
+                    }
+                    Ok(_) => {
+                        let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                            ok: false,
+                            message: "file exceeds 8 MiB single-transfer cap".to_string(),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                            ok: false,
+                            message: format!("read local file: {e}"),
+                        });
+                    }
+                },
+                LiveCmd::FileMkdir(path) => {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::FileMkdir, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::FileDelete(path) => {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::FileRm, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -480,6 +719,8 @@ impl ControllerUi {
             session_status: None,
             peer_modal: None,
             on_book: None,
+            show_file_transfer: false,
+            file_mgr: FileManagerUi::new(),
         }
     }
 
@@ -706,6 +947,22 @@ impl ControllerUi {
                         Some(format!("pulled remote clipboard ({} bytes)", text.len()));
                     self.push_audit("clipboard pulled from host");
                 }
+                LiveEvent::FileListed { dir, entries } => {
+                    self.file_mgr.set_remote_listing(dir, entries);
+                }
+                LiveEvent::FileDone { ok, message } => {
+                    self.file_mgr.status = Some(message.clone());
+                    self.session_status = Some(message.clone());
+                    self.push_audit(&message);
+                    if ok {
+                        self.file_mgr.refresh_local();
+                        if let FrameSource::Live(live) = &self.source {
+                            let _ = live
+                                .cmd
+                                .send(LiveCmd::FileList(self.file_mgr.remote_dir.clone()));
+                        }
+                    }
+                }
                 LiveEvent::Notice(msg) => {
                     self.session_status = Some(msg.clone());
                     self.push_audit(&msg);
@@ -788,7 +1045,14 @@ impl ControllerUi {
             }
             ui.separator();
 
-            // Screenshot & zoom controls.
+            // Screenshot, Files & zoom controls.
+            if ui.small_button("Files").clicked() {
+                self.show_file_transfer = !self.show_file_transfer;
+                if self.show_file_transfer {
+                    self.file_mgr.refresh_local();
+                    send_cmd = Some(LiveCmd::FileList(self.file_mgr.remote_dir.clone()));
+                }
+            }
             if ui.small_button("Screenshot").clicked() {
                 do_shot = true;
             }
@@ -2325,6 +2589,27 @@ impl eframe::App for ControllerUi {
         self.render_help_dialogs(ctx);
         self.render_dial_modal(ctx);
         self.render_peer_modal(ctx);
+        if self.show_file_transfer && self.session_active {
+            let mut open = self.show_file_transfer;
+            let actions = self.file_mgr.render(ctx, &mut open);
+            self.show_file_transfer = open;
+            if let FrameSource::Live(live) = &self.source {
+                for act in actions {
+                    let cmd = match act {
+                        FileUiAction::ListRemote(d) => LiveCmd::FileList(d),
+                        FileUiAction::Download { remote, local_dest } => {
+                            LiveCmd::FileDownload { remote, local_dest }
+                        }
+                        FileUiAction::Upload { local_src, remote } => {
+                            LiveCmd::FileUpload { local_src, remote }
+                        }
+                        FileUiAction::Mkdir(p) => LiveCmd::FileMkdir(p),
+                        FileUiAction::Delete(p) => LiveCmd::FileDelete(p),
+                    };
+                    let _ = live.cmd.send(cmd);
+                }
+            }
+        }
 
         if self.show_audit {
             egui::TopBottomPanel::bottom("audit").show(ctx, |ui| {

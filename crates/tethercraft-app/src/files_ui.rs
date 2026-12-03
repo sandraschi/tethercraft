@@ -1,0 +1,282 @@
+//! Two-pane GUI File Manager (Local <-> Remote share root over E2E session).
+//!
+//! All remote I/O is asynchronous via `FileUiAction`: the UI never blocks on
+//! network calls. Paths sent to the host are share-root-relative (`""` = root)
+//! and validated on the host against path traversal (`Permission::File`).
+
+use eframe::egui;
+use std::path::{Path, PathBuf};
+use tethercraft_proto::DirEntry;
+
+/// Actions emitted by the File Manager window for `ControllerUi` to dispatch.
+#[derive(Debug, Clone)]
+pub enum FileUiAction {
+    ListRemote(String),
+    Download { remote: String, local_dest: PathBuf },
+    Upload { local_src: PathBuf, remote: String },
+    Mkdir(String),
+    Delete(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// State for the two-pane local/remote file browser window.
+pub struct FileManagerUi {
+    pub local_dir: PathBuf,
+    pub local_entries: Vec<LocalEntry>,
+    pub remote_dir: String,
+    pub remote_entries: Vec<DirEntry>,
+    pub new_folder: String,
+    pub status: Option<String>,
+}
+
+impl FileManagerUi {
+    pub fn new() -> Self {
+        let start = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."));
+        let mut s = Self {
+            local_dir: start,
+            local_entries: Vec::new(),
+            remote_dir: String::new(),
+            remote_entries: Vec::new(),
+            new_folder: String::new(),
+            status: None,
+        };
+        s.refresh_local();
+        s
+    }
+
+    pub fn refresh_local(&mut self) {
+        self.local_entries = read_local_dir(&self.local_dir);
+    }
+
+    pub fn set_remote_listing(&mut self, dir: String, mut entries: Vec<DirEntry>) {
+        entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+        self.remote_dir = dir;
+        self.remote_entries = entries;
+    }
+
+    /// Render the two-pane File Manager inside an `egui::Window`.
+    /// Returns any remote actions triggered this frame plus whether to keep open.
+    pub fn render(&mut self, ctx: &egui::Context, open: &mut bool) -> Vec<FileUiAction> {
+        let mut actions = Vec::new();
+        egui::Window::new("File Transfer (Local <-> Remote)")
+            .open(open)
+            .default_size(egui::vec2(760.0, 440.0))
+            .resizable(true)
+            .show(ctx, |ui| {
+                if let Some(msg) = &self.status {
+                    ui.small(msg);
+                    ui.separator();
+                }
+                ui.columns(2, |cols| {
+                    // Left pane: Local machine.
+                    cols[0].group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Local");
+                            if ui.small_button("Up").clicked() {
+                                if let Some(parent) = self.local_dir.parent() {
+                                    self.local_dir = parent.to_path_buf();
+                                    self.refresh_local();
+                                }
+                            }
+                            if ui.small_button("Refresh").clicked() {
+                                self.refresh_local();
+                            }
+                        });
+                        ui.small(self.local_dir.display().to_string());
+                        ui.separator();
+                        let mut enter_dir: Option<PathBuf> = None;
+                        egui::ScrollArea::vertical()
+                            .id_salt("local_files_scroll")
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for entry in &self.local_entries {
+                                    ui.horizontal(|ui| {
+                                        if entry.is_dir {
+                                            if ui
+                                                .small_button(format!("[DIR] {}", entry.name))
+                                                .clicked()
+                                            {
+                                                enter_dir = Some(self.local_dir.join(&entry.name));
+                                            }
+                                        } else {
+                                            ui.label(format!(
+                                                "{} ({})",
+                                                entry.name,
+                                                fmt_bytes(entry.size)
+                                            ));
+                                            if ui.small_button("Upload ->").clicked() {
+                                                let remote =
+                                                    join_remote(&self.remote_dir, &entry.name);
+                                                actions.push(FileUiAction::Upload {
+                                                    local_src: self.local_dir.join(&entry.name),
+                                                    remote,
+                                                });
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                        if let Some(next) = enter_dir {
+                            self.local_dir = next;
+                            self.refresh_local();
+                        }
+                    });
+
+                    // Right pane: Remote host share root.
+                    cols[1].group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Remote");
+                            if ui.small_button("Up").clicked() {
+                                let parent = parent_remote(&self.remote_dir);
+                                actions.push(FileUiAction::ListRemote(parent));
+                            }
+                            if ui.small_button("Refresh").clicked() {
+                                actions.push(FileUiAction::ListRemote(self.remote_dir.clone()));
+                            }
+                        });
+                        let shown_remote = if self.remote_dir.is_empty() {
+                            "/ (share root)".to_string()
+                        } else {
+                            format!("/{}", self.remote_dir)
+                        };
+                        ui.small(shown_remote);
+                        ui.horizontal(|ui| {
+                            ui.label("New dir:");
+                            ui.text_edit_singleline(&mut self.new_folder);
+                            if ui.small_button("+").clicked() {
+                                let name = self.new_folder.trim().to_string();
+                                if !name.is_empty() {
+                                    let target = join_remote(&self.remote_dir, &name);
+                                    actions.push(FileUiAction::Mkdir(target));
+                                    self.new_folder.clear();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .id_salt("remote_files_scroll")
+                            .max_height(290.0)
+                            .show(ui, |ui| {
+                                if self.remote_entries.is_empty() {
+                                    ui.small("(empty or no --share / File permission on host)");
+                                }
+                                for entry in &self.remote_entries {
+                                    let full_remote = join_remote(&self.remote_dir, &entry.name);
+                                    ui.horizontal(|ui| {
+                                        if entry.is_dir {
+                                            if ui
+                                                .small_button(format!("[DIR] {}", entry.name))
+                                                .clicked()
+                                            {
+                                                actions.push(FileUiAction::ListRemote(full_remote));
+                                            }
+                                        } else {
+                                            if ui.small_button("<- Get").clicked() {
+                                                actions.push(FileUiAction::Download {
+                                                    remote: full_remote.clone(),
+                                                    local_dest: self.local_dir.join(&entry.name),
+                                                });
+                                            }
+                                            ui.label(format!(
+                                                "{} ({})",
+                                                entry.name,
+                                                fmt_bytes(entry.size)
+                                            ));
+                                            if ui.small_button("Del").clicked() {
+                                                actions.push(FileUiAction::Delete(full_remote));
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                    });
+                });
+            });
+        actions
+    }
+}
+
+impl Default for FileManagerUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn read_local_dir(dir: &Path) -> Vec<LocalEntry> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for item in rd.flatten() {
+            let name = item.file_name().to_string_lossy().to_string();
+            if let Ok(meta) = item.metadata() {
+                out.push(LocalEntry {
+                    name,
+                    is_dir: meta.is_dir(),
+                    size: if meta.is_dir() { 0 } else { meta.len() },
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+pub fn join_remote(dir: &str, name: &str) -> String {
+    let d = dir.trim_matches('/');
+    let n = name.trim_matches('/');
+    if d.is_empty() {
+        n.to_string()
+    } else if n.is_empty() {
+        d.to_string()
+    } else {
+        format!("{d}/{n}")
+    }
+}
+
+pub fn parent_remote(dir: &str) -> String {
+    let d = dir.trim_matches('/');
+    match d.rsplit_once('/') {
+        Some((p, _)) => p.to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn fmt_bytes(b: u64) -> String {
+    if b >= 1024 * 1024 {
+        format!("{:.1} MB", b as f64 / (1024.0 * 1024.0))
+    } else if b >= 1024 {
+        format!("{:.1} KB", b as f64 / 1024.0)
+    } else {
+        format!("{b} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_path_helpers_stay_clean() {
+        assert!(join_remote("", "hello.txt") == "hello.txt");
+        assert!(join_remote("docs", "a.md") == "docs/a.md");
+        assert!(join_remote("/docs/", "/a.md/") == "docs/a.md");
+        assert!(parent_remote("docs/sub/a.md") == "docs/sub");
+        assert!(parent_remote("docs").is_empty());
+        assert!(parent_remote("").is_empty());
+    }
+
+    #[test]
+    fn formats_byte_sizes() {
+        assert!(fmt_bytes(512) == "512 B");
+        assert!(fmt_bytes(2048) == "2.0 KB");
+        assert!(fmt_bytes(2 * 1024 * 1024) == "2.0 MB");
+    }
+}
