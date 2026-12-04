@@ -268,7 +268,7 @@ impl HostPanel {
     }
 
     fn live_ui(&mut self, ui: &mut egui::Ui, now: Instant) {
-        let Some(live) = &self.live else {
+        let Some(live) = self.live.as_mut() else {
             return;
         };
         let mins = now.duration_since(live.since).as_secs() / 60;
