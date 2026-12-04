@@ -283,15 +283,14 @@ const MONITOR_PRIMARY: u32 = u32::MAX;
 
 fn spawn_pump(
     fake: bool,
-    fps: u8,
+    target_fps: Arc<AtomicU32>,
+    target_bitrate_kbps: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
     codec: String,
     mask: Arc<AtomicBool>,
     active_monitor: Arc<AtomicU32>,
 ) -> mpsc::Receiver<PumpPacket> {
     let (tx, rx) = mpsc::sync_channel(2);
-    let per_frame =
-        Duration::from_micros(1_000_000 / u64::from(fps.max(1))).max(Duration::from_millis(8));
     std::thread::spawn(move || {
         let mut n = 0u64;
         let mut enc: Option<tethercraft_codec::h264::H264Encoder> = None;
@@ -304,7 +303,13 @@ fn spawn_pump(
         #[cfg(windows)]
         let mut gpu_pump: Option<crate::gpu_pump::ZeroCopyPump> =
             if !fake && codec == "h264" && tethercraft_codec::hardware_available() {
-                crate::gpu_pump::ZeroCopyPump::start(mon_opt(cur_mon), fps, mask.clone()).ok()
+                crate::gpu_pump::ZeroCopyPump::start(
+                    mon_opt(cur_mon),
+                    target_fps.clone(),
+                    target_bitrate_kbps.clone(),
+                    mask.clone(),
+                )
+                .ok()
             } else {
                 None
             };
@@ -326,6 +331,9 @@ fn spawn_pump(
         let mut last_live: Option<tethercraft_capture::CapturedFrame> = None;
         let mut next_tick = Instant::now();
         while !stop.load(Ordering::Relaxed) {
+            let fps_now = target_fps.load(Ordering::Relaxed).clamp(1, 120);
+            let per_frame =
+                Duration::from_micros(1_000_000 / u64::from(fps_now)).max(Duration::from_millis(8));
             let want_mon = active_monitor.load(Ordering::Relaxed);
             if want_mon != cur_mon {
                 cur_mon = want_mon;
@@ -339,8 +347,13 @@ fn spawn_pump(
                         && codec == "h264"
                         && tethercraft_codec::hardware_available()
                     {
-                        crate::gpu_pump::ZeroCopyPump::start(mon_opt(cur_mon), fps, mask.clone())
-                            .ok()
+                        crate::gpu_pump::ZeroCopyPump::start(
+                            mon_opt(cur_mon),
+                            target_fps.clone(),
+                            target_bitrate_kbps.clone(),
+                            mask.clone(),
+                        )
+                        .ok()
                     } else {
                         None
                     };
@@ -450,9 +463,16 @@ fn spawn_pump(
                 let h = captured.meta.height;
                 let packet = if codec == "h264" {
                     if enc_dims != (w, h) {
-                        enc =
-                            tethercraft_codec::h264::H264Encoder::with_config(w, h, fps, 4_000_000)
-                                .ok();
+                        enc = tethercraft_codec::h264::H264Encoder::with_config(
+                            w,
+                            h,
+                            fps_now as u8,
+                            target_bitrate_kbps
+                                .load(Ordering::Relaxed)
+                                .clamp(500, 50_000)
+                                .saturating_mul(1000),
+                        )
+                        .ok();
                         enc_dims = (w, h);
                     }
                     match enc.as_mut() {
@@ -830,9 +850,12 @@ pub fn serve_session(
     audit(store, &auth.peer_id, "session-start", "ok");
     let mut chat = ChatLog::new();
     let mut uploads: ops::Uploads = HashMap::new();
-    // Async exec results and tunnel traffic arrive here; the main loop sends them.
+    // Async exec results, ConPTY output, and tunnel traffic arrive here; the main loop sends them.
     let (exec_tx, exec_rx) = mpsc::channel::<tethercraft_proto::ExecDone>();
     let mut exec_running = false;
+    let (term_tx, term_rx) = mpsc::channel::<Vec<u8>>();
+    #[cfg(windows)]
+    let mut pty: Option<crate::conpty::ConPtyShell> = None;
     let (tun_tx, tun_rx) = mpsc::channel::<TunnelOut>();
     let mut tunnels: HashMap<u32, mpsc::Sender<Vec<u8>>> = HashMap::new();
     let fm = match &cfg.share_root {
@@ -848,9 +871,12 @@ pub fn serve_session(
 
     let mask = Arc::new(AtomicBool::new(false));
     let active_monitor = Arc::new(AtomicU32::new(MONITOR_PRIMARY));
+    let target_fps = Arc::new(AtomicU32::new(u32::from(cfg.fps.max(1))));
+    let target_bitrate_kbps = Arc::new(AtomicU32::new(6_000));
     let frames = spawn_pump(
         cfg.fake_frames,
-        cfg.fps,
+        target_fps.clone(),
+        target_bitrate_kbps.clone(),
         cfg.stop.clone(),
         cfg.codec.clone(),
         mask.clone(),
@@ -1074,6 +1100,22 @@ pub fn serve_session(
             if send_failed {
                 break;
             }
+        }
+        for _ in 0..8 {
+            let Ok(data) = term_rx.try_recv() else {
+                break;
+            };
+            if let Ok(payload) = session::json_bytes(&tethercraft_proto::TermDataMsg { data }) {
+                let env = Envelope::new(MessageKind::TermData, my_pub, payload);
+                if sess.send_envelope(&env).is_err() {
+                    report.ended = "term-send-failed".to_string();
+                    send_failed = true;
+                    break;
+                }
+            }
+        }
+        if send_failed {
+            break;
         }
         match incoming.recv_timeout(poll_slice) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -1341,6 +1383,78 @@ pub fn serve_session(
                             my_pub,
                             session::json_bytes(&ack).unwrap_or_default(),
                         ));
+                    }
+                    MessageKind::QualitySet => {
+                        if let Ok(q) =
+                            session::parse_json::<tethercraft_proto::QualitySetReq>(&env.payload)
+                        {
+                            let fps_clamped = u32::from(q.fps.clamp(1, 120));
+                            let kbps_clamped = q.bitrate_kbps.clamp(500, 50_000);
+                            target_fps.store(fps_clamped, Ordering::Relaxed);
+                            target_bitrate_kbps.store(kbps_clamped, Ordering::Relaxed);
+                            audit(
+                                store,
+                                &auth.peer_id,
+                                "quality",
+                                &format!("{fps_clamped}fps {kbps_clamped}kbps"),
+                            );
+                        }
+                    }
+                    MessageKind::TermOpen => {
+                        let req =
+                            session::parse_json::<tethercraft_proto::TermOpenReq>(&env.payload)
+                                .unwrap_or(tethercraft_proto::TermOpenReq {
+                                    cols: 100,
+                                    rows: 28,
+                                });
+                        #[cfg(windows)]
+                        {
+                            match crate::conpty::ConPtyShell::spawn(
+                                req.cols,
+                                req.rows,
+                                term_tx.clone(),
+                            ) {
+                                Ok(shell) => {
+                                    pty = Some(shell);
+                                    audit(store, &auth.peer_id, "terminal", "conpty-opened");
+                                }
+                                Err(e) => {
+                                    audit(
+                                        store,
+                                        &auth.peer_id,
+                                        "terminal",
+                                        &format!("conpty-failed: {e}"),
+                                    );
+                                    let _ = term_tx
+                                        .send(format!("ConPTY unavailable: {e}\r\n").into_bytes());
+                                }
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = req;
+                            let _ = term_tx
+                                .send(b"interactive PTY is Windows-only right now\r\n".to_vec());
+                        }
+                    }
+                    MessageKind::TermData => {
+                        if let Ok(msg) =
+                            session::parse_json::<tethercraft_proto::TermDataMsg>(&env.payload)
+                        {
+                            #[cfg(windows)]
+                            if let Some(shell) = pty.as_mut() {
+                                let _ = shell.write(&msg.data);
+                            }
+                            #[cfg(not(windows))]
+                            let _ = msg;
+                        }
+                    }
+                    MessageKind::TermClose => {
+                        #[cfg(windows)]
+                        {
+                            pty = None;
+                        }
+                        audit(store, &auth.peer_id, "terminal", "conpty-closed");
                     }
                     MessageKind::FileList
                     | MessageKind::FileGet

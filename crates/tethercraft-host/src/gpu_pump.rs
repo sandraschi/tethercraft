@@ -6,7 +6,7 @@
 //! zero-copy initialization or encoding.
 #![allow(unsafe_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -24,17 +24,16 @@ pub struct ZeroCopyPump {
 impl ZeroCopyPump {
     pub fn start(
         monitor_id: Option<u32>,
-        fps: u8,
+        target_fps: Arc<AtomicU32>,
+        target_bitrate_kbps: Arc<AtomicU32>,
         mask: Arc<AtomicBool>,
     ) -> Result<Self, TetherError> {
         let (tx, rx) = mpsc::sync_channel::<(u32, u32, Vec<u8>)>(2);
         let failed = Arc::new(AtomicBool::new(false));
         let failed_cb = failed.clone();
-        let per_frame =
-            Duration::from_micros(1_000_000 / u64::from(fps.max(1))).max(Duration::from_millis(8));
         let mut enc: Option<MftD3d11Encoder> = None;
-        let mut enc_dims = (0u32, 0u32);
-        let mut last_sent = Instant::now() - per_frame;
+        let mut enc_cfg = (0u32, 0u32, 0u32, 0u32); // (w, h, fps, bitrate_kbps)
+        let mut last_sent = Instant::now() - Duration::from_secs(1);
 
         let stream = WgcGpuStream::start_monitor(
             monitor_id,
@@ -42,18 +41,31 @@ impl ZeroCopyPump {
                 if failed_cb.load(Ordering::Relaxed) || mask.load(Ordering::Relaxed) {
                     return;
                 }
+                let fps_u32 = target_fps.load(Ordering::Relaxed).clamp(1, 120);
+                let bitrate_kbps = target_bitrate_kbps
+                    .load(Ordering::Relaxed)
+                    .clamp(500, 50_000);
+                let per_frame = Duration::from_micros(1_000_000 / u64::from(fps_u32))
+                    .max(Duration::from_millis(8));
                 if last_sent.elapsed() < per_frame {
                     return;
                 }
-                if enc.is_none() || enc_dims != (w, h) {
+                let want_cfg = (w, h, fps_u32, bitrate_kbps);
+                if enc.is_none() || enc_cfg != want_cfg {
                     // SAFETY: `tex_ptr` is a live COM `ID3D11Texture2D*` provided
                     // synchronously by `WgcGpuStream::on_frame_arrived`.
                     match unsafe {
-                        MftD3d11Encoder::from_raw_texture_device(tex_ptr, w, h, fps, 6_000_000)
+                        MftD3d11Encoder::from_raw_texture_device(
+                            tex_ptr,
+                            w,
+                            h,
+                            fps_u32 as u8,
+                            bitrate_kbps.saturating_mul(1000),
+                        )
                     } {
                         Ok(e) => {
                             enc = Some(e);
-                            enc_dims = (w, h);
+                            enc_cfg = want_cfg;
                         }
                         Err(_) => {
                             failed_cb.store(true, Ordering::Relaxed);

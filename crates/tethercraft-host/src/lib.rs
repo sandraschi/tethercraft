@@ -3,6 +3,8 @@
 pub mod agent;
 pub mod camera;
 pub mod clipboard;
+#[cfg(windows)]
+pub mod conpty;
 pub mod files;
 #[cfg(windows)]
 pub mod gpu_pump;
@@ -81,7 +83,8 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         | MessageKind::HealthReq
         | MessageKind::HealthResp
         | MessageKind::Ping
-        | MessageKind::Pong => None,
+        | MessageKind::Pong
+        | MessageKind::QualitySet => None,
     }
 }
 

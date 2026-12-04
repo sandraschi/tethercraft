@@ -72,6 +72,7 @@ pub enum MessageKind {
     HealthResp,
     Ping,
     Pong,
+    QualitySet,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -369,9 +370,30 @@ pub struct MonitorAck {
 /// the 8 MiB envelope cap).
 pub const FILE_BLOCK_BYTES: usize = 60 * 1024;
 /// Biggest single file transfer accepted in memory (8 MiB).
-pub const MAX_TRANSFER_BYTES: u64 = 8 * 1024 * 1024;
+/// Maximum single-file transfer size (256 MiB, streamed in `FILE_BLOCK_BYTES` chunks).
+pub const MAX_TRANSFER_BYTES: u64 = 256 * 1024 * 1024;
 /// Biggest exec output tail returned (64 KiB).
 pub const MAX_EXEC_OUTPUT: usize = 64 * 1024;
+
+/// Live video quality tuning request (`MessageKind::QualitySet`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QualitySetReq {
+    pub fps: u8,
+    pub bitrate_kbps: u32,
+}
+
+/// Interactive PTY terminal open request (`MessageKind::TermOpen`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TermOpenReq {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// Interactive PTY terminal data payload (`MessageKind::TermData`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TermDataMsg {
+    pub data: Vec<u8>,
+}
 
 #[cfg(test)]
 mod tests {
