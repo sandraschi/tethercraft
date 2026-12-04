@@ -4,6 +4,8 @@
 pub mod h264;
 #[cfg(windows)]
 pub mod mft;
+#[cfg(windows)]
+pub mod mft_d3d11;
 pub mod rec;
 
 use serde::{Deserialize, Serialize};

@@ -4,6 +4,8 @@ pub mod agent;
 pub mod camera;
 pub mod clipboard;
 pub mod files;
+#[cfg(windows)]
+pub mod gpu_pump;
 pub mod health;
 pub mod inject;
 pub mod ops;

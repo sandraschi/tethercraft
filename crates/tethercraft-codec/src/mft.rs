@@ -34,7 +34,7 @@ const MAX_EVENTS_PER_FRAME: usize = 64;
 
 static MF_INIT: OnceLock<bool> = OnceLock::new();
 
-fn ensure_mf_started() -> bool {
+pub(crate) fn ensure_mf_started() -> bool {
     *MF_INIT.get_or_init(|| {
         // SAFETY: Initializing multithreaded COM and Media Foundation once
         // per process is safe; RPC_E_CHANGED_MODE is acceptable if COM was

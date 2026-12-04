@@ -1,9 +1,11 @@
 //! Windows Graphics Capture (WGC, primary monitor): both persistent streaming
-//! capture (`WgcStream`) and one-frame grabs (`grab_primary`).
+//! capture (`WgcStream`), zero-copy GPU texture streaming (`WgcGpuStream`),
+//! and one-frame grabs (`grab_primary`).
 //!
 //! `WgcStream` keeps a single WGC session alive and overwrites a single
 //! latest-frame BGRA slot so intermediate raw frames are dropped pre-encode
 //! without paying the ~400 ms per-frame session setup/teardown cost.
+#![allow(unsafe_code)]
 
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -223,6 +225,100 @@ impl WgcStream {
 }
 
 impl Drop for WgcStream {
+    fn drop(&mut self) {
+        if let Some(ctrl) = self.control.take() {
+            let _ = ctrl.stop();
+        }
+    }
+}
+
+/// Callback invoked on the WGC capture thread with `(width, height, raw_id3d11_texture2d_ptr)`.
+/// The pointer is valid only for the duration of the callback; zero CPU staging copies occur.
+pub type GpuFrameCallback = Box<dyn FnMut(u32, u32, *mut std::ffi::c_void) + Send + 'static>;
+
+struct GpuStreamHandler {
+    on_frame: GpuFrameCallback,
+}
+
+impl GraphicsCaptureApiHandler for GpuStreamHandler {
+    type Flags = GpuFrameCallback;
+    type Error = CaptureErr;
+
+    fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        Ok(Self {
+            on_frame: ctx.flags,
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut Frame,
+        _control: InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        let w = frame.width();
+        let h = frame.height();
+        // SAFETY: `ID3D11Texture2D` is a `#[repr(transparent)]` COM interface
+        // pointer wrapper (`NonNull<c_void>`). We verify pointer size and pass
+        // the raw pointer synchronously while `frame` is live.
+        let tex_ptr = unsafe {
+            let tex = frame.as_raw_texture();
+            if std::mem::size_of_val(tex) == std::mem::size_of::<*mut std::ffi::c_void>() {
+                *(tex as *const _ as *const *mut std::ffi::c_void)
+            } else {
+                std::ptr::null_mut()
+            }
+        };
+        if !tex_ptr.is_null() {
+            (self.on_frame)(w, h, tex_ptr);
+        }
+        Ok(())
+    }
+
+    fn on_closed(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Zero-copy WGC capture session delivering raw GPU `ID3D11Texture2D*` frames
+/// directly to an encoder callback (no CPU staging texture or DMA readback).
+pub struct WgcGpuStream {
+    control: Option<CaptureControl<GpuStreamHandler, CaptureErr>>,
+}
+
+impl WgcGpuStream {
+    pub fn start_monitor(
+        monitor_id: Option<u32>,
+        on_frame: GpuFrameCallback,
+    ) -> Result<Self, TetherError> {
+        let monitor = match monitor_id {
+            Some(id) => {
+                let list = Monitor::enumerate()
+                    .map_err(|e| TetherError::Invalid(format!("wgc enumerate: {e:?}")))?;
+                list.into_iter()
+                    .nth(id as usize)
+                    .ok_or_else(|| TetherError::Invalid(format!("monitor {id} not found")))?
+            }
+            None => Monitor::primary().map_err(|e| TetherError::Invalid(format!("wgc: {e:?}")))?,
+        };
+        let settings = Settings::new(
+            monitor,
+            CursorCaptureSettings::Default,
+            DrawBorderSettings::Default,
+            SecondaryWindowSettings::Default,
+            MinimumUpdateIntervalSettings::Default,
+            DirtyRegionSettings::Default,
+            ColorFormat::Bgra8,
+            on_frame,
+        );
+        let control = GpuStreamHandler::start_free_threaded(settings)
+            .map_err(|e| TetherError::Invalid(format!("wgc gpu start: {e:?}")))?;
+        Ok(Self {
+            control: Some(control),
+        })
+    }
+}
+
+impl Drop for WgcGpuStream {
     fn drop(&mut self) {
         if let Some(ctrl) = self.control.take() {
             let _ = ctrl.stop();

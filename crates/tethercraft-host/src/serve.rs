@@ -298,10 +298,30 @@ fn spawn_pump(
         let mut enc_dims = (0u32, 0u32);
         let mut cur_mon = active_monitor.load(Ordering::Relaxed);
         let mon_opt = |m: u32| (m != MONITOR_PRIMARY).then_some(m);
+        // On Windows with live H.264 + hardware MFT (NVENC/AMF/QSV), prefer the
+        // zero-copy D3D11 GPU capture -> VideoProcessor -> MFT fast path; fall
+        // back to CPU WGC + H264Encoder if unavailable or when R4/R5 mask fires.
+        #[cfg(windows)]
+        let mut gpu_pump: Option<crate::gpu_pump::ZeroCopyPump> =
+            if !fake && codec == "h264" && tethercraft_codec::hardware_available() {
+                crate::gpu_pump::ZeroCopyPump::start(mon_opt(cur_mon), fps, mask.clone()).ok()
+            } else {
+                None
+            };
+        #[cfg(windows)]
+        let mut gpu_disabled = false;
         let mut live_stream: Option<tethercraft_capture::CaptureStream> = if fake {
             None
         } else {
-            tethercraft_capture::CaptureStream::start_monitor(mon_opt(cur_mon)).ok()
+            #[cfg(windows)]
+            let skip_cpu = gpu_pump.is_some();
+            #[cfg(not(windows))]
+            let skip_cpu = false;
+            if skip_cpu {
+                None
+            } else {
+                tethercraft_capture::CaptureStream::start_monitor(mon_opt(cur_mon)).ok()
+            }
         };
         let mut last_live: Option<tethercraft_capture::CapturedFrame> = None;
         let mut next_tick = Instant::now();
@@ -312,6 +332,46 @@ fn spawn_pump(
                 live_stream = None;
                 last_live = None;
                 enc_dims = (0, 0);
+                #[cfg(windows)]
+                {
+                    gpu_pump = if !fake
+                        && !gpu_disabled
+                        && codec == "h264"
+                        && tethercraft_codec::hardware_available()
+                    {
+                        crate::gpu_pump::ZeroCopyPump::start(mon_opt(cur_mon), fps, mask.clone())
+                            .ok()
+                    } else {
+                        None
+                    };
+                }
+            }
+            #[cfg(windows)]
+            if let Some(gp) = gpu_pump.as_ref() {
+                if gp.has_failed() || mask.load(Ordering::Relaxed) {
+                    if gp.has_failed() {
+                        gpu_disabled = true;
+                    }
+                    gpu_pump = None;
+                } else {
+                    match gp.recv_timeout(per_frame) {
+                        Ok(Some((w, h, nal))) => {
+                            let pkt = match session::encode_frame_h264(w, h, &nal) {
+                                Ok(p) => PumpPacket::packet(MessageKind::FrameH264, p, false),
+                                Err(_) => PumpPacket::dropped("h264 gpu packet too large"),
+                            };
+                            if tx.send(pkt).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(None) => continue,
+                        Err(_) => {
+                            gpu_disabled = true;
+                            gpu_pump = None;
+                        }
+                    }
+                }
             }
             let wait_for = next_tick.saturating_duration_since(Instant::now());
             let frame: Option<&tethercraft_capture::CapturedFrame> = if fake {
@@ -988,15 +1048,27 @@ pub fn serve_session(
                 let Some(chunk) = aud.try_recv() else {
                     break;
                 };
-                if let Ok(payload) =
-                    session::encode_audio_frame(chunk.sample_rate, chunk.channels, &chunk.pcm16_le)
-                {
-                    let env = Envelope::new(MessageKind::AudioFrame, my_pub, payload);
-                    if sess.send_envelope(&env).is_err() {
-                        report.ended = "audio-send-failed".to_string();
-                        send_failed = true;
-                        break;
+                // Slice into <= 20 ms sub-chunks so 4:1 IMA-ADPCM packets fit
+                // inside a single 1,200-byte QUIC UDP datagram.
+                let frame_bytes = (chunk.channels as usize).max(1) * 2;
+                let max_chunk_bytes =
+                    ((chunk.sample_rate as usize / 50).max(1) * frame_bytes).max(frame_bytes);
+                for slice in chunk.pcm16_le.chunks(max_chunk_bytes) {
+                    if let Ok(payload) = session::encode_audio_frame_compressed(
+                        chunk.sample_rate,
+                        chunk.channels,
+                        slice,
+                    ) {
+                        let env = Envelope::new(MessageKind::AudioFrame, my_pub, payload);
+                        if sess.send_envelope(&env).is_err() {
+                            report.ended = "audio-send-failed".to_string();
+                            send_failed = true;
+                            break;
+                        }
                     }
+                }
+                if send_failed {
+                    break;
                 }
             }
             if send_failed {
