@@ -1,5 +1,6 @@
 //! Device keys (Ed25519), fingerprint words, SPAKE2 PAKE, pinned-key transport config.
 
+pub mod audio_codec;
 #[cfg(feature = "quic")]
 pub mod quic;
 pub mod rpc;

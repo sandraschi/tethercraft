@@ -175,6 +175,11 @@ impl QuicStream {
         self.conn.remote_address()
     }
 
+    /// Smoothed round-trip time measured by QUIC.
+    pub fn rtt(&self) -> Duration {
+        self.conn.rtt()
+    }
+
     /// Send a length-prefixed packet on the reliable bidirectional control stream.
     pub fn send_control(&self, wire: &[u8]) -> Result<(), TetherError> {
         if wire.len() > MAX_QUIC_MESSAGE_BYTES {

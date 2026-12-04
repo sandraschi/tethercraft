@@ -82,6 +82,7 @@ pub struct DialPrompt {
     pub expected_key: Option<[u8; 32]>,
     pub password: String,
     pub view_only: bool,
+    pub use_quic: bool,
     pub via: String,
     pub in_flight: Option<mpsc::Receiver<DialResult>>,
     pub error: Option<String>,
@@ -213,6 +214,8 @@ pub struct LiveSource {
     pub cmd: mpsc::Sender<LiveCmd>,
     pub events: mpsc::Receiver<LiveEvent>,
     pub audio_muted: Arc<AtomicBool>,
+    pub is_quic: bool,
+    pub rtt_us: Arc<std::sync::atomic::AtomicU32>,
     pub view_only: bool,
     pub greeting: String,
 }
@@ -272,6 +275,13 @@ pub fn connect_live_pinned(
     let ev_tx_cmd = ev_tx.clone();
     let audio_muted = Arc::new(AtomicBool::new(false));
     let audio_muted_rx = audio_muted.clone();
+    let is_quic = sess.is_quic();
+    let rtt_us = Arc::new(std::sync::atomic::AtomicU32::new(
+        sess.rtt()
+            .map(|d| d.as_micros().min(u32::MAX as u128) as u32)
+            .unwrap_or(0),
+    ));
+    let rtt_us_rx = rtt_us.clone();
     let pending_lists: Arc<std::sync::Mutex<HashMap<u64, String>>> =
         Arc::new(std::sync::Mutex::new(HashMap::new()));
     let pending_lists_rx = pending_lists.clone();
@@ -288,6 +298,12 @@ pub fn connect_live_pinned(
         #[cfg(windows)]
         let mut speaker: Option<tethercraft_capture::audio::AudioPlaybackStream> = None;
         while let Ok(env) = sess.recv_envelope() {
+            if let Some(d) = sess.rtt() {
+                rtt_us_rx.store(
+                    d.as_micros().min(u32::MAX as u128) as u32,
+                    Ordering::Relaxed,
+                );
+            }
             match env.kind {
                 MessageKind::Frame | MessageKind::FrameH264 => {
                     if let Ok(Some((w, h, rgba))) = decoder.decode(env.kind, &env.payload) {
@@ -299,14 +315,14 @@ pub fn connect_live_pinned(
                 MessageKind::AudioFrame => {
                     #[cfg(windows)]
                     if !audio_muted_rx.load(Ordering::Relaxed) {
-                        if let Ok((rate, ch, pcm)) = session::decode_audio_frame(&env.payload) {
+                        if let Ok((rate, ch, pcm)) = session::decode_audio_frame_pcm(&env.payload) {
                             let spk = speaker.get_or_insert_with(
                                 tethercraft_capture::audio::AudioPlaybackStream::start,
                             );
                             spk.push(tethercraft_capture::audio::AudioChunk {
                                 sample_rate: rate,
                                 channels: ch,
-                                pcm16_le: pcm.to_vec(),
+                                pcm16_le: pcm,
                             });
                         }
                     }
@@ -656,8 +672,14 @@ pub fn connect_live_pinned(
         cmd: cmd_tx,
         events: ev_rx,
         audio_muted,
+        is_quic,
+        rtt_us,
         view_only,
-        greeting: format!("connected to {} (E2E, words: {words})", auth.host_id),
+        greeting: format!(
+            "connected to {} ({}, E2E, words: {words})",
+            auth.host_id,
+            if is_quic { "QUIC" } else { "TCP" }
+        ),
     };
     let key = auth.host_key;
     Ok((live, key, words))
@@ -750,6 +772,7 @@ impl ControllerUi {
                         expected_key,
                         password: String::new(),
                         view_only: false,
+                        use_quic: addr.starts_with("quic://"),
                         via: String::new(),
                         in_flight: None,
                         error: None,
@@ -852,13 +875,21 @@ impl ControllerUi {
                             egui::TextEdit::singleline(&mut prompt.password).password(true),
                         );
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let via = (!prompt.via.trim().is_empty())
+                                .then(|| prompt.via.trim().to_string());
+                            let raw_addr =
+                                prompt.addr.strip_prefix("quic://").unwrap_or(&prompt.addr);
+                            let dial_addr = if prompt.use_quic && via.is_none() {
+                                format!("quic://{raw_addr}")
+                            } else {
+                                raw_addr.to_string()
+                            };
                             launch = Some(DialLaunch {
-                                addr: prompt.addr.clone(),
+                                addr: dial_addr,
                                 password: std::mem::take(&mut prompt.password),
                                 view_only: prompt.view_only,
                                 expected: prompt.expected_key,
-                                via: (!prompt.via.trim().is_empty())
-                                    .then(|| prompt.via.trim().to_string()),
+                                via,
                             });
                         }
                     });
@@ -866,10 +897,16 @@ impl ControllerUi {
                         ui.label("Relay (--via, optional):");
                         ui.add_enabled(!busy, egui::TextEdit::singleline(&mut prompt.via));
                     });
-                    ui.add_enabled(
-                        !busy,
-                        egui::Checkbox::new(&mut prompt.view_only, "View-only"),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.add_enabled(
+                            !busy,
+                            egui::Checkbox::new(&mut prompt.view_only, "View-only"),
+                        );
+                        ui.add_enabled(
+                            !busy && prompt.via.trim().is_empty(),
+                            egui::Checkbox::new(&mut prompt.use_quic, "QUIC/UDP (low latency)"),
+                        );
+                    });
                     if let Some(err) = &prompt.error {
                         ui.colored_label(egui::Color32::RED, err);
                     }
@@ -882,13 +919,21 @@ impl ControllerUi {
                             .add_enabled(!busy, egui::Button::new("Connect"))
                             .clicked()
                         {
+                            let via = (!prompt.via.trim().is_empty())
+                                .then(|| prompt.via.trim().to_string());
+                            let raw_addr =
+                                prompt.addr.strip_prefix("quic://").unwrap_or(&prompt.addr);
+                            let dial_addr = if prompt.use_quic && via.is_none() {
+                                format!("quic://{raw_addr}")
+                            } else {
+                                raw_addr.to_string()
+                            };
                             launch = Some(DialLaunch {
-                                addr: prompt.addr.clone(),
+                                addr: dial_addr,
                                 password: std::mem::take(&mut prompt.password),
                                 view_only: prompt.view_only,
                                 expected: prompt.expected_key,
-                                via: (!prompt.via.trim().is_empty())
-                                    .then(|| prompt.via.trim().to_string()),
+                                via,
                             });
                         }
                         if ui.button("Cancel").clicked() {
@@ -982,6 +1027,23 @@ impl ControllerUi {
         let mut do_fit = false;
 
         ui.horizontal_wrapped(|ui| {
+            // Live transport & RTT badge.
+            if let FrameSource::Live(live) = &self.source {
+                if live.is_quic {
+                    let us = live.rtt_us.load(Ordering::Relaxed);
+                    let rtt_text = if us == 0 {
+                        "QUIC".to_string()
+                    } else if us < 1000 {
+                        "QUIC <1 ms".to_string()
+                    } else {
+                        format!("QUIC {:.1} ms", us as f64 / 1000.0)
+                    };
+                    ui.colored_label(egui::Color32::from_rgb(0, 150, 70), rtt_text);
+                } else {
+                    ui.label("TCP");
+                }
+                ui.separator();
+            }
             // Monitor switcher dropdown.
             let current_label = self
                 .remote_monitors

@@ -309,6 +309,21 @@ impl SessionStream {
         }
     }
 
+    /// Smoothed round-trip time if running over QUIC; `None` over TCP.
+    pub fn rtt(&self) -> Option<Duration> {
+        #[cfg(feature = "quic")]
+        {
+            match &self.transport {
+                Transport::Quic(q) => Some(q.rtt()),
+                Transport::Tcp(_) => None,
+            }
+        }
+        #[cfg(not(feature = "quic"))]
+        {
+            None
+        }
+    }
+
     pub fn enable_e2e(&mut self, send_key: [u8; 32], recv_key: [u8; 32]) {
         self.send_cipher = Some(Arc::new(Mutex::new(DirCipher::new(send_key))));
         self.recv_cipher = Some(Arc::new(Mutex::new(DirCipher::new(recv_key))));
@@ -865,7 +880,7 @@ pub fn host_handshake(
 }
 
 /// Compact binary wire format for `MessageKind::AudioFrame`:
-/// `rate: u32 LE`, `channels: u8`, `encoding: u8 (0 = PCM16 LE)`, then payload.
+/// `rate: u32 LE`, `channels: u8`, `encoding: u8 (0 = PCM16 LE, 2 = IMA-ADPCM 4:1)`, then payload.
 pub fn encode_audio_frame(
     sample_rate: u32,
     channels: u8,
@@ -885,6 +900,28 @@ pub fn encode_audio_frame(
     Ok(out)
 }
 
+/// Encode 16-bit LE PCM using 4:1 IMA-ADPCM (`encoding = 2`) so each 20 ms
+/// 48 kHz stereo packet fits inside a single QUIC UDP datagram (~973 bytes).
+pub fn encode_audio_frame_compressed(
+    sample_rate: u32,
+    channels: u8,
+    pcm16_le: &[u8],
+) -> Result<Vec<u8>, TetherError> {
+    if sample_rate == 0 || channels == 0 || channels > 2 {
+        return Err(TetherError::Invalid("bad audio format".to_string()));
+    }
+    if pcm16_le.is_empty() || pcm16_le.len() > 192_000 {
+        return Err(TetherError::Invalid("bad audio payload size".to_string()));
+    }
+    let adpcm = crate::audio_codec::encode_ima_adpcm(channels, pcm16_le)?;
+    let mut out = Vec::with_capacity(6 + adpcm.len());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.push(channels);
+    out.push(2u8); // encoding 2 = IMA-ADPCM 4:1
+    out.extend_from_slice(&adpcm);
+    Ok(out)
+}
+
 pub fn decode_audio_frame(bytes: &[u8]) -> Result<(u32, u8, &[u8]), TetherError> {
     if bytes.len() < 7 {
         return Err(TetherError::Invalid("audio frame too short".to_string()));
@@ -898,6 +935,32 @@ pub fn decode_audio_frame(bytes: &[u8]) -> Result<(u32, u8, &[u8]), TetherError>
         ));
     }
     Ok((rate, channels, &bytes[6..]))
+}
+
+/// Decode any supported `AudioFrame` (`encoding = 0` raw PCM16 LE or
+/// `encoding = 2` IMA-ADPCM) back into interleaved 16-bit signed LE PCM.
+pub fn decode_audio_frame_pcm(bytes: &[u8]) -> Result<(u32, u8, Vec<u8>), TetherError> {
+    if bytes.len() < 7 {
+        return Err(TetherError::Invalid("audio frame too short".to_string()));
+    }
+    let rate = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let channels = bytes[4];
+    let encoding = bytes[5];
+    if rate == 0 || channels == 0 || channels > 2 {
+        return Err(TetherError::Invalid(
+            "unsupported audio frame header".to_string(),
+        ));
+    }
+    match encoding {
+        0 => Ok((rate, channels, bytes[6..].to_vec())),
+        2 => {
+            let pcm = crate::audio_codec::decode_ima_adpcm(channels, &bytes[6..])?;
+            Ok((rate, channels, pcm))
+        }
+        _ => Err(TetherError::Invalid(format!(
+            "unsupported audio encoding {encoding}"
+        ))),
+    }
 }
 
 /// Raw RGBA frame wire format: width u32 LE, height u32 LE, then bytes.
