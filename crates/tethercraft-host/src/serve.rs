@@ -66,6 +66,8 @@ pub struct SessionControl {
     pub block: AtomicBool,
     /// R5: the local user read the warning and chose to continue.
     pub risk_continue: AtomicBool,
+    /// Host-to-controller chat replies queued by the local host panel.
+    pub chat_out: std::sync::Mutex<Vec<String>>,
 }
 
 /// Probe for what is in front on this machine (R4/R5). `None` disables it.
@@ -102,6 +104,11 @@ pub enum HostEvent {
     /// R6: caller blocked; where the evidence bundle went.
     Blocked {
         evidence: Option<String>,
+    },
+    /// Incoming chat message from the remote controller.
+    ChatMsg {
+        from: String,
+        text: String,
     },
 }
 
@@ -1117,6 +1124,25 @@ pub fn serve_session(
         if send_failed {
             break;
         }
+        // Drain host-to-controller chat replies from the local host panel.
+        let replies: Vec<String> = control
+            .chat_out
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        for reply in replies {
+            if !reply.is_empty() && reply.len() <= 4096 {
+                let env = Envelope::new(MessageKind::ChatMsg, my_pub, reply.into_bytes());
+                if sess.send_envelope(&env).is_err() {
+                    report.ended = "chat-send-failed".to_string();
+                    send_failed = true;
+                    break;
+                }
+            }
+        }
+        if send_failed {
+            break;
+        }
         match incoming.recv_timeout(poll_slice) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1180,6 +1206,32 @@ pub fn serve_session(
                         let text = String::from_utf8_lossy(&env.payload).to_string();
                         if chat.post(&auth.peer_id, &text, now).is_ok() {
                             audit(store, &auth.peer_id, "chat", "ok");
+                            if let Some(tx) = &cfg.events {
+                                let _ = tx.send(HostEvent::ChatMsg {
+                                    from: auth.peer_id.clone(),
+                                    text,
+                                });
+                            }
+                        }
+                    }
+                    MessageKind::ClipboardImage => {
+                        match crate::clipboard::set_image_png(&env.payload) {
+                            Ok(()) => {
+                                audit(
+                                    store,
+                                    &auth.peer_id,
+                                    "clipboard-image",
+                                    &format!("set {} bytes", env.payload.len()),
+                                );
+                            }
+                            Err(e) => {
+                                audit(
+                                    store,
+                                    &auth.peer_id,
+                                    "clipboard-image",
+                                    &format!("error: {e}"),
+                                );
+                            }
                         }
                     }
                     MessageKind::HealthReq => {
@@ -1303,9 +1355,6 @@ pub fn serve_session(
                             my_pub,
                             session::json_bytes(&resp).unwrap_or_default(),
                         ));
-                    }
-                    MessageKind::ClipboardImage => {
-                        audit(store, &auth.peer_id, "clipboard", "image-pending");
                     }
                     MessageKind::MonitorList => {
                         let req: tethercraft_proto::MonitorListReq =

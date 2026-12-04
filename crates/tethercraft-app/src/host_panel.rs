@@ -62,6 +62,8 @@ struct LiveSession {
     shield: Option<String>,
     /// R5: open risk warning (score, signal names).
     risk: Option<(u8, Vec<String>)>,
+    chat_log: Vec<String>,
+    chat_reply: String,
 }
 
 pub struct HostPanel {
@@ -138,6 +140,8 @@ impl HostPanel {
                     recording,
                     shield: None,
                     risk: None,
+                    chat_log: Vec::new(),
+                    chat_reply: String::new(),
                 });
             }
             HostEvent::Shield { on, window } => {
@@ -163,6 +167,14 @@ impl HostPanel {
             HostEvent::SessionEnded { peer_id, ended } => {
                 self.live = None;
                 self.last_ended = Some(format!("last session: {peer_id} ({ended})"));
+            }
+            HostEvent::ChatMsg { from, text } => {
+                if let Some(live) = self.live.as_mut() {
+                    live.chat_log.push(format!("{from}: {text}"));
+                    if live.chat_log.len() > 50 {
+                        live.chat_log.remove(0);
+                    }
+                }
             }
         }
     }
@@ -312,6 +324,32 @@ impl HostPanel {
                             format!("Hidden from the caller: {w}"),
                         );
                     }
+                    ui.add_space(6.0);
+                    if !live.chat_log.is_empty() {
+                        ui.separator();
+                        ui.label("Chat:");
+                        for line in live.chat_log.iter().rev().take(4).rev() {
+                            ui.small(line);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut live.chat_reply)
+                                .hint_text("Reply to controller..."),
+                        );
+                        let send_clicked = ui.small_button("Send").clicked();
+                        if (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            || send_clicked
+                        {
+                            let msg = std::mem::take(&mut live.chat_reply).trim().to_string();
+                            if !msg.is_empty() {
+                                live.chat_log.push(format!("you: {msg}"));
+                                if let Ok(mut q) = live.control.chat_out.lock() {
+                                    q.push(msg);
+                                }
+                            }
+                        }
+                    });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let b = egui::Button::new(egui::RichText::new("End session").size(22.0))

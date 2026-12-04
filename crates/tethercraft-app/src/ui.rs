@@ -151,6 +151,9 @@ pub struct ControllerUi {
     pub term_input: String,
     pub active_session_label: String,
     pub parked_sessions: Vec<ParkedSession>,
+    pub lan_peers: Vec<tethercraft_net::lan::LanPeer>,
+    lan_scan_rx: Option<mpsc::Receiver<Vec<tethercraft_net::lan::LanPeer>>>,
+    pub wol_mac: String,
 }
 
 /// A live remote session parked in a background tab so multiple hosts stay
@@ -284,6 +287,7 @@ pub enum LiveCmd {
     SetQuality { fps: u8, bitrate_kbps: u32 },
     ClipboardGet,
     ClipboardSet(String),
+    ClipboardSendImage(Vec<u8>),
     FileList(String),
     FileDownload { remote: String, local_dest: PathBuf },
     FileUpload { local_src: PathBuf, remote: String },
@@ -314,6 +318,7 @@ pub enum LiveEvent {
         message: String,
     },
     TermOutput(String),
+    Chat(String),
     Notice(String),
 }
 
@@ -551,6 +556,12 @@ pub fn connect_live_pinned(
                         });
                     }
                 }
+                MessageKind::ChatMsg => {
+                    let text = String::from_utf8_lossy(&env.payload).to_string();
+                    if !text.is_empty() {
+                        let _ = ev_tx.send(LiveEvent::Chat(text));
+                    }
+                }
                 MessageKind::TermData => {
                     if let Ok(msg) =
                         session::parse_json::<tethercraft_proto::TermDataMsg>(&env.payload)
@@ -658,6 +669,14 @@ pub fn connect_live_pinned(
                         {
                             break;
                         }
+                    }
+                }
+                LiveCmd::ClipboardSendImage(png) => {
+                    if cmd_sess
+                        .send_envelope(&Envelope::new(MessageKind::ClipboardImage, my_pub, png))
+                        .is_err()
+                    {
+                        break;
                     }
                 }
                 LiveCmd::SetQuality { fps, bitrate_kbps } => {
@@ -954,6 +973,9 @@ impl ControllerUi {
             term_input: String::new(),
             active_session_label: "Session".to_string(),
             parked_sessions: Vec::new(),
+            lan_peers: Vec::new(),
+            lan_scan_rx: None,
+            wol_mac: String::new(),
         }
     }
 
@@ -1233,6 +1255,13 @@ impl ControllerUi {
                         self.term_buf.drain(..trim_at);
                     }
                 }
+                LiveEvent::Chat(text) => {
+                    self.chat_log.push(format!("remote: {text}"));
+                    if self.chat_log.len() > 200 {
+                        self.chat_log.remove(0);
+                    }
+                    self.push_audit("chat received from host");
+                }
                 LiveEvent::Notice(msg) => {
                     self.session_status = Some(msg.clone());
                     self.push_audit(&msg);
@@ -1343,6 +1372,22 @@ impl ControllerUi {
                     }
                     Err(e) => {
                         self.session_status = Some(format!("local clipboard read: {e}"));
+                    }
+                }
+            }
+            if ui
+                .small_button("Send Img")
+                .on_hover_text("Push local clipboard PNG image to host")
+                .clicked()
+            {
+                match tethercraft_host::clipboard::get_image_png() {
+                    Ok(png) => {
+                        let kb = png.len().div_ceil(1024);
+                        send_cmd = Some(LiveCmd::ClipboardSendImage(png));
+                        self.session_status = Some(format!("sent clipboard image ({kb} KB PNG)"));
+                    }
+                    Err(e) => {
+                        self.session_status = Some(format!("clipboard image: {e}"));
                     }
                 }
             }
@@ -2830,6 +2875,89 @@ impl eframe::App for ControllerUi {
                             }
                         });
                     }
+                    ui.separator();
+                    // LAN discovery (UDP port 21121) + Wake-on-LAN.
+                    if let Some(rx) = &self.lan_scan_rx {
+                        if let Ok(found) = rx.try_recv() {
+                            self.lan_peers = found;
+                            self.lan_scan_rx = None;
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        let scanning = self.lan_scan_rx.is_some();
+                        if ui
+                            .add_enabled(
+                                !scanning,
+                                egui::Button::new(if scanning {
+                                    "Scanning..."
+                                } else {
+                                    "Scan LAN"
+                                })
+                                .small(),
+                            )
+                            .clicked()
+                        {
+                            let (tx, rx) = mpsc::channel();
+                            self.lan_scan_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let peers =
+                                    tethercraft_net::lan::discover_lan(Duration::from_millis(1200))
+                                        .unwrap_or_default();
+                                let _ = tx.send(peers);
+                            });
+                            ctx.request_repaint();
+                        }
+                        if !self.lan_peers.is_empty() {
+                            ui.small(format!("{} found", self.lan_peers.len()));
+                        }
+                    });
+                    let mut add_lan: Option<tethercraft_net::lan::LanPeer> = None;
+                    for lp in &self.lan_peers {
+                        ui.horizontal(|ui| {
+                            ui.small(format!("{} ({})", lp.name, lp.addr));
+                            if ui
+                                .small_button("+")
+                                .on_hover_text("Add discovered peer")
+                                .clicked()
+                            {
+                                add_lan = Some(lp.clone());
+                            }
+                        });
+                    }
+                    if let Some(lp) = add_lan {
+                        let addr = if lp.quic {
+                            format!("quic://{}", lp.addr)
+                        } else {
+                            lp.addr
+                        };
+                        self.peer_modal = Some(PeerModal {
+                            id: lp.name.to_lowercase(),
+                            alias: lp.name,
+                            addr,
+                            key_hex: lp.id,
+                            editing: false,
+                            error: None,
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.wol_mac)
+                                .desired_width(115.0)
+                                .hint_text("MAC AA:BB:CC:..."),
+                        );
+                        if ui
+                            .small_button("Wake")
+                            .on_hover_text("Send Wake-on-LAN packet")
+                            .clicked()
+                        {
+                            match tethercraft_net::lan::parse_mac(&self.wol_mac).and_then(|mac| {
+                                tethercraft_net::lan::send_wol(mac, "255.255.255.255:9")
+                            }) {
+                                Ok(()) => self.push_audit(&format!("sent WoL to {}", self.wol_mac)),
+                                Err(e) => self.push_audit(&format!("WoL failed: {e}")),
+                            }
+                        }
+                    });
                     ui.separator();
                     ui.small(
                         "Click a card to select. Double-click a card (or press Connect) to start.",
