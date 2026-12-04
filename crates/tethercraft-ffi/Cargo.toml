@@ -1,0 +1,20 @@
+[package]
+name = "tethercraft-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# Deliberately omits OpenH264, egui, capture, and SQLite: iOS/iPadOS decodes
+# H.264 Annex-B NALs directly in hardware via Apple VideoToolbox and stores
+# pinned host keys in the iOS Keychain.
+[dependencies]
+tethercraft-core = { path = "../tethercraft-core" }
+tethercraft-input = { path = "../tethercraft-input" }
+tethercraft-net = { path = "../tethercraft-net", default-features = false, features = ["quic"] }
+tethercraft-proto = { path = "../tethercraft-proto" }
+
+[lints]
+workspace = true

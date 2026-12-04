@@ -3836,6 +3836,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tethercraft-ffi"
+version = "0.13.0"
+dependencies = [
+ "tethercraft-core",
+ "tethercraft-input",
+ "tethercraft-net",
+ "tethercraft-proto",
+]
+
+[[package]]
 name = "tethercraft-host"
 version = "0.13.0"
 dependencies = [
