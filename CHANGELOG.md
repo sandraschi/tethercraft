@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.1 - 2026-12-04
+
+- **Switchable Pointer Mode (`Input: Mouse | Touch | Trackpad`)** in the
+  Session toolbar (`crates/tethercraft-app/src/osk.rs`):
+  - **Mouse**: direct absolute desktop pointer.
+  - **Touch**: direct touch-screen gestures (`TouchTap` on tap, `TouchHold`
+    right-click on 450 ms hold, `TouchSwipe` on drag).
+  - **Trackpad**: relative finger drag moves a painted high-contrast virtual
+    cursor overlay across the remote screen without covering the target;
+    short tap = left-click, long-press = right-click.
+- **Touch-friendly On-Screen Keyboard (`Keyboard` toggle)** for keyboardless
+  tablets and future iPad use: full QWERTY + number/symbol rows with live
+  shifted labels, sticky `Shift`/`Ctrl`/`Alt`/`Win` modifiers that auto-release
+  after the next key press, toggleable `Fn` (`F1`-`F12`) row, one-tap combos
+  (`Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Alt+Tab`, `Win+D`), navigation/arrow cluster,
+  and Trackpad click/scroll buttons (`L-Click`, `R-Click`, `Scr Up`, `Scr Dn`).
+- Updated in-app Help (`QUIC, GPU & Audio`) and `docs/FEATURES.md`.
+
 ## 0.12.0 - 2026-12-04
 
 - **QUIC/UDP multi-lane transport** (`crates/tethercraft-net/src/quic.rs`):
