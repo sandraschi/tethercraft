@@ -81,7 +81,15 @@ enum Cmd {
         peer: Option<String>,
     },
     Wake {
+        /// Target MAC address (AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF).
         peer: String,
+        #[arg(long, default_value = "255.255.255.255:9")]
+        broadcast: String,
+    },
+    /// Discover TetherCraft hosts on the local LAN via UDP broadcast (port 21121).
+    Discover {
+        #[arg(long, default_value_t = 1200)]
+        timeout_ms: u64,
     },
     Files {
         #[command(subcommand)]
@@ -1148,14 +1156,31 @@ fn run() -> Result<(), TetherError> {
             );
             Ok(())
         }
-        Cmd::Wake { peer } => {
-            // WOL packet send is Tier 1 live work; validate input honestly.
-            if peer.is_empty() {
-                return Err(TetherError::Invalid("empty peer".to_string()));
+        Cmd::Wake { peer, broadcast } => {
+            let mac = tethercraft_net::lan::parse_mac(&peer)?;
+            tethercraft_net::lan::send_wol(mac, &broadcast)?;
+            print_out(
+                cli.json,
+                format!("sent Wake-on-LAN magic packet to {peer} via {broadcast}"),
+                json!({"ok": true, "mac": peer, "broadcast": broadcast}),
+            );
+            Ok(())
+        }
+        Cmd::Discover { timeout_ms } => {
+            let found = tethercraft_net::lan::discover_lan(std::time::Duration::from_millis(
+                timeout_ms.clamp(200, 10_000),
+            ))?;
+            if cli.json {
+                println!("{}", json!({"peers": found}));
+            } else if found.is_empty() {
+                println!("no TetherCraft hosts discovered on LAN");
+            } else {
+                for p in &found {
+                    let tr = if p.quic { "TCP+QUIC" } else { "TCP" };
+                    println!("{}  {}  {}  [{}]", p.name, p.addr, p.id, tr);
+                }
             }
-            Err(TetherError::NotImplemented(format!(
-                "wake {peer}: WOL send needs the LAN run"
-            )))
+            Ok(())
         }
         Cmd::Files { op } => match op {
             FilesOp::Ls { peer, path } => {
@@ -1901,6 +1926,17 @@ fn run() -> Result<(), TetherError> {
             let json_out = cli.json;
             let via = cli.via.clone();
             let stop = cfg.stop.clone();
+            let host_name = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "tethercraft-host".to_string());
+            let _ = tethercraft_net::lan::spawn_lan_beacon(
+                tethercraft_net::lan::DISCOVERY_PORT,
+                id.clone(),
+                host_name,
+                port,
+                quic_active,
+                stop.clone(),
+            );
             let serve_all = move || {
                 if let Some(server) = via.as_deref() {
                     eprintln!("awaiting controller via relay {server} as {id}");

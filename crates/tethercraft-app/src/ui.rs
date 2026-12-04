@@ -142,6 +142,88 @@ pub struct ControllerUi {
     pointer_state: crate::osk::PointerState,
     pub show_osk: bool,
     pub osk: crate::osk::OnScreenKeyboard,
+    pub quality_preset: QualityPreset,
+    pub auto_clip: bool,
+    last_clip_hash: u64,
+    last_clip_poll: Instant,
+    pub show_terminal: bool,
+    pub term_buf: String,
+    pub term_input: String,
+}
+
+/// Live video quality presets sent to the host via `MessageKind::QualitySet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QualityPreset {
+    Best,
+    #[default]
+    Balanced,
+    Low,
+}
+
+impl QualityPreset {
+    pub const ALL: [QualityPreset; 3] = [
+        QualityPreset::Best,
+        QualityPreset::Balanced,
+        QualityPreset::Low,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            QualityPreset::Best => "Best",
+            QualityPreset::Balanced => "Balanced",
+            QualityPreset::Low => "Low",
+        }
+    }
+
+    pub fn params(self) -> (u8, u32) {
+        match self {
+            QualityPreset::Best => (60, 12_000),
+            QualityPreset::Balanced => (30, 6_000),
+            QualityPreset::Low => (15, 1_500),
+        }
+    }
+}
+
+fn hash_text(s: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+/// Strip VT/ANSI CSI and OSC escape sequences so ConPTY output renders cleanly in egui.
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    for ch in chars.by_ref() {
+                        if ('@'..='~').contains(&ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(ch) = chars.next() {
+                        if ch == '\x07' || (ch == '\x1b' && chars.peek() == Some(&'\\')) {
+                            if ch == '\x1b' {
+                                let _ = chars.next();
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if c != '\r' {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Address book mutation persisted by the host app (`main.rs`).
@@ -178,6 +260,7 @@ pub struct PeerModal {
 pub enum LiveCmd {
     ListMonitors,
     SelectMonitor(u32),
+    SetQuality { fps: u8, bitrate_kbps: u32 },
     ClipboardGet,
     ClipboardSet(String),
     FileList(String),
@@ -185,6 +268,9 @@ pub enum LiveCmd {
     FileUpload { local_src: PathBuf, remote: String },
     FileMkdir(String),
     FileDelete(String),
+    TermOpen { cols: u16, rows: u16 },
+    TermSend(Vec<u8>),
+    TermClose,
 }
 
 /// Asynchronous control replies from the live host back to the GUI.
@@ -197,10 +283,16 @@ pub enum LiveEvent {
         dir: String,
         entries: Vec<tethercraft_proto::DirEntry>,
     },
+    FileProgress {
+        label: String,
+        done: u64,
+        total: u64,
+    },
     FileDone {
         ok: bool,
         message: String,
     },
+    TermOutput(String),
     Notice(String),
 }
 
@@ -438,6 +530,17 @@ pub fn connect_live_pinned(
                         });
                     }
                 }
+                MessageKind::TermData => {
+                    if let Ok(msg) =
+                        session::parse_json::<tethercraft_proto::TermDataMsg>(&env.payload)
+                    {
+                        let raw = String::from_utf8_lossy(&msg.data);
+                        let clean = strip_ansi(&raw);
+                        if !clean.is_empty() {
+                            let _ = ev_tx.send(LiveEvent::TermOutput(clean));
+                        }
+                    }
+                }
                 MessageKind::SessionEnd => break,
                 _ => {}
             }
@@ -536,6 +639,48 @@ pub fn connect_live_pinned(
                         }
                     }
                 }
+                LiveCmd::SetQuality { fps, bitrate_kbps } => {
+                    if let Ok(p) =
+                        session::json_bytes(&tethercraft_proto::QualitySetReq { fps, bitrate_kbps })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::QualitySet, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::TermOpen { cols, rows } => {
+                    if let Ok(p) =
+                        session::json_bytes(&tethercraft_proto::TermOpenReq { cols, rows })
+                    {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::TermOpen, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::TermSend(data) => {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::TermDataMsg { data }) {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::TermData, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::TermClose => {
+                    if cmd_sess
+                        .send_envelope(&Envelope::new(MessageKind::TermClose, my_pub, Vec::new()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 LiveCmd::FileList(dir) => {
                     if let Ok(mut map) = pending_lists.lock() {
                         map.insert(req_id, dir.clone());
@@ -567,79 +712,104 @@ pub fn connect_live_pinned(
                         }
                     }
                 }
-                LiveCmd::FileUpload { local_src, remote } => match std::fs::read(&local_src) {
-                    Ok(bytes) if bytes.len() as u64 <= tethercraft_proto::MAX_TRANSFER_BYTES => {
-                        let start = tethercraft_proto::FilePutReq {
-                            req_id,
-                            path: remote,
-                            total: bytes.len() as u64,
-                        };
-                        if let Ok(p) = session::json_bytes(&start) {
-                            if cmd_sess
-                                .send_envelope(&Envelope::new(MessageKind::FilePut, my_pub, p))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        let mut offset = 0usize;
-                        let step = tethercraft_proto::FILE_BLOCK_BYTES;
-                        let mut failed = false;
-                        while offset < bytes.len() {
-                            let end = (offset + step).min(bytes.len());
-                            let blk = tethercraft_proto::FileBlock {
+                LiveCmd::FileUpload { local_src, remote } => {
+                    use std::io::Read as _;
+                    match std::fs::File::open(&local_src)
+                        .and_then(|f| f.metadata().map(|m| (f, m.len())))
+                    {
+                        Ok((mut file, total)) if total <= tethercraft_proto::MAX_TRANSFER_BYTES => {
+                            let label = format!("Upload {remote}");
+                            let start = tethercraft_proto::FilePutReq {
                                 req_id,
-                                offset: offset as u64,
-                                data_hex: hex::encode(&bytes[offset..end]),
-                                eof: end == bytes.len(),
+                                path: remote,
+                                total,
                             };
-                            if let Ok(p) = session::json_bytes(&blk) {
+                            if let Ok(p) = session::json_bytes(&start) {
                                 if cmd_sess
-                                    .send_envelope(&Envelope::new(
-                                        MessageKind::FileChunk,
-                                        my_pub,
-                                        p,
-                                    ))
+                                    .send_envelope(&Envelope::new(MessageKind::FilePut, my_pub, p))
                                     .is_err()
                                 {
-                                    failed = true;
                                     break;
                                 }
                             }
-                            offset = end;
-                        }
-                        if bytes.is_empty() {
-                            let blk = tethercraft_proto::FileBlock {
-                                req_id,
-                                offset: 0,
-                                data_hex: String::new(),
-                                eof: true,
-                            };
-                            if let Ok(p) = session::json_bytes(&blk) {
-                                let _ = cmd_sess.send_envelope(&Envelope::new(
-                                    MessageKind::FileChunk,
-                                    my_pub,
-                                    p,
-                                ));
+                            let mut offset = 0u64;
+                            let mut chunk_buf = vec![0u8; tethercraft_proto::FILE_BLOCK_BYTES];
+                            let mut failed = false;
+                            if total == 0 {
+                                let blk = tethercraft_proto::FileBlock {
+                                    req_id,
+                                    offset: 0,
+                                    data_hex: String::new(),
+                                    eof: true,
+                                };
+                                if let Ok(p) = session::json_bytes(&blk) {
+                                    let _ = cmd_sess.send_envelope(&Envelope::new(
+                                        MessageKind::FileChunk,
+                                        my_pub,
+                                        p,
+                                    ));
+                                }
+                            } else {
+                                while offset < total {
+                                    match file.read(&mut chunk_buf) {
+                                        Ok(0) => break,
+                                        Ok(n) => {
+                                            let next_off = offset + n as u64;
+                                            let blk = tethercraft_proto::FileBlock {
+                                                req_id,
+                                                offset,
+                                                data_hex: hex::encode(&chunk_buf[..n]),
+                                                eof: next_off >= total,
+                                            };
+                                            if let Ok(p) = session::json_bytes(&blk) {
+                                                if cmd_sess
+                                                    .send_envelope(&Envelope::new(
+                                                        MessageKind::FileChunk,
+                                                        my_pub,
+                                                        p,
+                                                    ))
+                                                    .is_err()
+                                                {
+                                                    failed = true;
+                                                    break;
+                                                }
+                                            }
+                                            offset = next_off;
+                                            let _ = ev_tx_cmd.send(LiveEvent::FileProgress {
+                                                label: label.clone(),
+                                                done: offset,
+                                                total,
+                                            });
+                                        }
+                                        Err(e) => {
+                                            let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                                                ok: false,
+                                                message: format!("read local file: {e}"),
+                                            });
+                                            failed = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if failed {
+                                break;
                             }
                         }
-                        if failed {
-                            break;
+                        Ok(_) => {
+                            let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                                ok: false,
+                                message: "file exceeds 256 MiB single-transfer cap".to_string(),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                                ok: false,
+                                message: format!("read local file: {e}"),
+                            });
                         }
                     }
-                    Ok(_) => {
-                        let _ = ev_tx_cmd.send(LiveEvent::FileDone {
-                            ok: false,
-                            message: "file exceeds 8 MiB single-transfer cap".to_string(),
-                        });
-                    }
-                    Err(e) => {
-                        let _ = ev_tx_cmd.send(LiveEvent::FileDone {
-                            ok: false,
-                            message: format!("read local file: {e}"),
-                        });
-                    }
-                },
+                }
                 LiveCmd::FileMkdir(path) => {
                     if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
                     {
@@ -754,6 +924,13 @@ impl ControllerUi {
             pointer_state: crate::osk::PointerState::default(),
             show_osk: false,
             osk: crate::osk::OnScreenKeyboard::default(),
+            quality_preset: QualityPreset::Balanced,
+            auto_clip: false,
+            last_clip_hash: 0,
+            last_clip_poll: Instant::now(),
+            show_terminal: false,
+            term_buf: String::new(),
+            term_input: String::new(),
         }
     }
 
@@ -997,6 +1174,7 @@ impl ControllerUi {
                     self.push_audit(&format!("monitor switched to {id}"));
                 }
                 LiveEvent::Clipboard(text) => {
+                    self.last_clip_hash = hash_text(&text);
                     ctx.copy_text(text.clone());
                     let _ = tethercraft_host::clipboard::set_text(&text);
                     self.session_status =
@@ -1006,7 +1184,11 @@ impl ControllerUi {
                 LiveEvent::FileListed { dir, entries } => {
                     self.file_mgr.set_remote_listing(dir, entries);
                 }
+                LiveEvent::FileProgress { label, done, total } => {
+                    self.file_mgr.transfer_progress = Some((label, done, total));
+                }
                 LiveEvent::FileDone { ok, message } => {
+                    self.file_mgr.transfer_progress = None;
                     self.file_mgr.status = Some(message.clone());
                     self.session_status = Some(message.clone());
                     self.push_audit(&message);
@@ -1019,9 +1201,33 @@ impl ControllerUi {
                         }
                     }
                 }
+                LiveEvent::TermOutput(chunk) => {
+                    self.term_buf.push_str(&chunk);
+                    const MAX_TERM_BYTES: usize = 64 * 1024;
+                    if self.term_buf.len() > MAX_TERM_BYTES {
+                        let cut = self.term_buf.len() - MAX_TERM_BYTES;
+                        let trim_at = self.term_buf.ceil_char_boundary(cut);
+                        self.term_buf.drain(..trim_at);
+                    }
+                }
                 LiveEvent::Notice(msg) => {
                     self.session_status = Some(msg.clone());
                     self.push_audit(&msg);
+                }
+            }
+        }
+        // Auto-clipboard sync: poll local clipboard every 600 ms when enabled.
+        if self.auto_clip && self.last_clip_poll.elapsed() >= Duration::from_millis(600) {
+            self.last_clip_poll = Instant::now();
+            if let Ok(text) = tethercraft_host::clipboard::get_text() {
+                if !text.is_empty() {
+                    let h = hash_text(&text);
+                    if h != self.last_clip_hash {
+                        self.last_clip_hash = h;
+                        if let FrameSource::Live(live) = &self.source {
+                            let _ = live.cmd.send(LiveCmd::ClipboardSet(text));
+                        }
+                    }
                 }
             }
         }
@@ -1099,13 +1305,14 @@ impl ControllerUi {
             }
             ui.separator();
 
-            // Bidirectional clipboard buttons.
+            // Bidirectional clipboard buttons + Auto Clip sync.
             if ui.small_button("Get Clip").clicked() {
                 send_cmd = Some(LiveCmd::ClipboardGet);
             }
             if ui.small_button("Send Clip").clicked() {
                 match tethercraft_host::clipboard::get_text() {
                     Ok(text) if !text.is_empty() => {
+                        self.last_clip_hash = hash_text(&text);
                         send_cmd = Some(LiveCmd::ClipboardSet(text));
                     }
                     Ok(_) => {
@@ -1114,6 +1321,37 @@ impl ControllerUi {
                     Err(e) => {
                         self.session_status = Some(format!("local clipboard read: {e}"));
                     }
+                }
+            }
+            if ui
+                .selectable_label(self.auto_clip, "Auto Clip")
+                .on_hover_text("Automatically sync local clipboard changes to host")
+                .clicked()
+            {
+                self.auto_clip = !self.auto_clip;
+                if self.auto_clip {
+                    if let Ok(text) = tethercraft_host::clipboard::get_text() {
+                        self.last_clip_hash = hash_text(&text);
+                    }
+                }
+            }
+            ui.separator();
+
+            // Live video quality preset selector.
+            ui.label("Quality:");
+            for preset in QualityPreset::ALL {
+                if ui
+                    .selectable_label(self.quality_preset == preset, preset.label())
+                    .clicked()
+                {
+                    self.quality_preset = preset;
+                    let (fps, bitrate_kbps) = preset.params();
+                    send_cmd = Some(LiveCmd::SetQuality { fps, bitrate_kbps });
+                    self.session_status = Some(format!(
+                        "quality: {} ({fps} fps, {} Mbps)",
+                        preset.label(),
+                        bitrate_kbps / 1000
+                    ));
                 }
             }
             ui.separator();
@@ -1138,12 +1376,29 @@ impl ControllerUi {
             }
             ui.separator();
 
-            // Screenshot, Files & zoom controls.
+            // Screenshot, Files, Terminal & zoom controls.
             if ui.small_button("Files").clicked() {
                 self.show_file_transfer = !self.show_file_transfer;
                 if self.show_file_transfer {
                     self.file_mgr.refresh_local();
                     send_cmd = Some(LiveCmd::FileList(self.file_mgr.remote_dir.clone()));
+                }
+            }
+            if ui
+                .selectable_label(self.show_terminal, "Terminal")
+                .on_hover_text(
+                    "Toggle interactive remote ConPTY shell (requires Permission::Terminal)",
+                )
+                .clicked()
+            {
+                self.show_terminal = !self.show_terminal;
+                if self.show_terminal {
+                    send_cmd = Some(LiveCmd::TermOpen {
+                        cols: 100,
+                        rows: 28,
+                    });
+                } else {
+                    send_cmd = Some(LiveCmd::TermClose);
                 }
             }
             if ui.small_button("Screenshot").clicked() {
@@ -2480,6 +2735,56 @@ impl eframe::App for ControllerUi {
                                         let _ = live.input.send(ev);
                                     }
                                 }
+                            }
+                        }
+                    }
+                    if self.show_terminal {
+                        ui.separator();
+                        let mut term_send: Option<Vec<u8>> = None;
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong("Remote Terminal (ConPTY)");
+                                if ui.small_button("Ctrl+C").clicked() {
+                                    term_send = Some(vec![0x03]);
+                                }
+                                if ui.small_button("Clear").clicked() {
+                                    self.term_buf.clear();
+                                }
+                            });
+                            egui::ScrollArea::vertical()
+                                .id_salt("remote_conpty_scroll")
+                                .max_height(180.0)
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&self.term_buf).monospace(),
+                                        )
+                                        .selectable(true),
+                                    );
+                                });
+                            ui.horizontal(|ui| {
+                                let resp = ui.add_sized(
+                                    [ui.available_width() - 60.0, 22.0],
+                                    egui::TextEdit::singleline(&mut self.term_input)
+                                        .font(egui::TextStyle::Monospace)
+                                        .hint_text("Type command and press Enter..."),
+                                );
+                                let send_clicked = ui.small_button("Send").clicked();
+                                if (resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                    || send_clicked
+                                {
+                                    let mut line = std::mem::take(&mut self.term_input);
+                                    line.push_str("\r\n");
+                                    term_send = Some(line.into_bytes());
+                                    resp.request_focus();
+                                }
+                            });
+                        });
+                        if let Some(bytes) = term_send {
+                            if let FrameSource::Live(live) = &self.source {
+                                let _ = live.cmd.send(LiveCmd::TermSend(bytes));
                             }
                         }
                     }

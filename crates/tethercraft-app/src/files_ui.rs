@@ -33,6 +33,7 @@ pub struct FileManagerUi {
     pub remote_entries: Vec<DirEntry>,
     pub new_folder: String,
     pub status: Option<String>,
+    pub transfer_progress: Option<(String, u64, u64)>,
 }
 
 impl FileManagerUi {
@@ -48,6 +49,7 @@ impl FileManagerUi {
             remote_entries: Vec::new(),
             new_folder: String::new(),
             status: None,
+            transfer_progress: None,
         };
         s.refresh_local();
         s
@@ -200,6 +202,19 @@ impl FileManagerUi {
                             });
                     });
                 });
+                if let Some((label, done, total)) = &self.transfer_progress {
+                    let frac = if *total > 0 {
+                        (*done as f32 / *total as f32).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    ui.separator();
+                    ui.add(egui::ProgressBar::new(frac).text(format!(
+                        "{label}: {} / {}",
+                        fmt_bytes(*done),
+                        fmt_bytes(*total)
+                    )));
+                }
             });
         actions
     }
