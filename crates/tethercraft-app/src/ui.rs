@@ -149,6 +149,27 @@ pub struct ControllerUi {
     pub show_terminal: bool,
     pub term_buf: String,
     pub term_input: String,
+    pub active_session_label: String,
+    pub parked_sessions: Vec<ParkedSession>,
+}
+
+/// A live remote session parked in a background tab so multiple hosts stay
+/// connected simultaneously and switch in one click without reconnecting.
+pub struct ParkedSession {
+    pub label: String,
+    pub source: FrameSource,
+    pub last_frame: Option<(u32, u32, Vec<u8>)>,
+    pub last_remote: Option<(u32, u32)>,
+    pub live_dead: bool,
+    pub remote_monitors: Vec<tethercraft_proto::MonitorInfo>,
+    pub active_monitor: u32,
+    pub quality_preset: QualityPreset,
+    pub auto_clip: bool,
+    pub term_buf: String,
+    pub show_terminal: bool,
+    pub file_mgr: FileManagerUi,
+    pub show_file_transfer: bool,
+    pub session_status: Option<String>,
 }
 
 /// Live video quality presets sent to the host via `MessageKind::QualitySet`.
@@ -931,6 +952,8 @@ impl ControllerUi {
             show_terminal: false,
             term_buf: String::new(),
             term_input: String::new(),
+            active_session_label: "Session".to_string(),
+            parked_sessions: Vec::new(),
         }
     }
 
@@ -1015,7 +1038,7 @@ impl ControllerUi {
                                 prompt.peer_id, words
                             ));
                         }
-                        self.set_live(live);
+                        self.open_live_tab(prompt.display_name.clone(), live);
                     }
                 }
                 Err(msg) => {
@@ -1649,6 +1672,145 @@ impl ControllerUi {
         self.push_audit("session started (local recording on)");
     }
 
+    /// Park the current foreground session into a background tab and open a
+    /// new live session in the foreground.
+    pub fn open_live_tab(&mut self, label: String, live: LiveSource) {
+        if self.session_active {
+            self.park_active_session();
+        }
+        self.active_session_label = label;
+        self.set_live(live);
+    }
+
+    pub fn park_active_session(&mut self) {
+        if !self.session_active {
+            return;
+        }
+        let parked = ParkedSession {
+            label: std::mem::replace(&mut self.active_session_label, "Session".to_string()),
+            source: std::mem::replace(&mut self.source, FrameSource::Synthetic),
+            last_frame: self.last_frame.take(),
+            last_remote: self.last_remote.take(),
+            live_dead: std::mem::take(&mut self.live_dead),
+            remote_monitors: std::mem::take(&mut self.remote_monitors),
+            active_monitor: std::mem::take(&mut self.active_monitor),
+            quality_preset: std::mem::take(&mut self.quality_preset),
+            auto_clip: std::mem::take(&mut self.auto_clip),
+            term_buf: std::mem::take(&mut self.term_buf),
+            show_terminal: std::mem::take(&mut self.show_terminal),
+            file_mgr: std::mem::take(&mut self.file_mgr),
+            show_file_transfer: std::mem::take(&mut self.show_file_transfer),
+            session_status: self.session_status.take(),
+        };
+        self.texture = None;
+        self.last_rect = None;
+        self.last_sent_pos = None;
+        self.parked_sessions.push(parked);
+    }
+
+    /// Swap the foreground session with background tab `idx` in O(1).
+    pub fn switch_to_parked(&mut self, idx: usize) {
+        if idx >= self.parked_sessions.len() {
+            return;
+        }
+        let target = self.parked_sessions.remove(idx);
+        if self.session_active {
+            self.park_active_session();
+        }
+        self.active_session_label = target.label;
+        self.source = target.source;
+        self.last_frame = target.last_frame;
+        self.last_remote = target.last_remote;
+        self.live_dead = target.live_dead;
+        self.remote_monitors = target.remote_monitors;
+        self.active_monitor = target.active_monitor;
+        self.quality_preset = target.quality_preset;
+        self.auto_clip = target.auto_clip;
+        self.term_buf = target.term_buf;
+        self.show_terminal = target.show_terminal;
+        self.file_mgr = target.file_mgr;
+        self.show_file_transfer = target.show_file_transfer;
+        self.session_status = target.session_status;
+        self.texture = None;
+        self.last_rect = None;
+        self.last_sent_pos = None;
+        self.session_active = true;
+        self.section = AppSection::Session;
+    }
+
+    pub fn close_parked(&mut self, idx: usize) {
+        if idx < self.parked_sessions.len() {
+            let dropped = self.parked_sessions.remove(idx);
+            self.push_audit(&format!("closed background session {}", dropped.label));
+        }
+    }
+
+    /// Drain incoming frames/events on background tabs so parked hosts never back up.
+    fn drain_parked_tabs(&mut self) {
+        for parked in &mut self.parked_sessions {
+            if let FrameSource::Live(live) = &mut parked.source {
+                while let Ok(frame) = live.frames.try_recv() {
+                    parked.last_remote = Some((frame.0, frame.1));
+                    parked.last_frame = Some(frame);
+                }
+                while live.events.try_recv().is_ok() {}
+            }
+        }
+    }
+
+    /// Multi-session tab bar above the Session toolbar.
+    fn render_session_tabs(&mut self, ui: &mut egui::Ui) {
+        let mut switch_idx: Option<usize> = None;
+        let mut close_idx: Option<usize> = None;
+        let mut close_active = false;
+        let mut add_new = false;
+
+        ui.horizontal_wrapped(|ui| {
+            // Active tab (highlighted).
+            let active_lbl = format!("* {}", self.active_session_label);
+            let _ = ui.selectable_label(true, active_lbl);
+            if ui
+                .small_button("x")
+                .on_hover_text("End this session")
+                .clicked()
+            {
+                close_active = true;
+            }
+            // Background tabs.
+            for (i, parked) in self.parked_sessions.iter().enumerate() {
+                ui.separator();
+                if ui.selectable_label(false, &parked.label).clicked() {
+                    switch_idx = Some(i);
+                }
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Close background session")
+                    .clicked()
+                {
+                    close_idx = Some(i);
+                }
+            }
+            ui.separator();
+            if ui
+                .small_button("+ New Session")
+                .on_hover_text("Open another peer in a new tab (keeps current session live)")
+                .clicked()
+            {
+                add_new = true;
+            }
+        });
+
+        if close_active {
+            self.end_session();
+        } else if let Some(i) = close_idx {
+            self.close_parked(i);
+        } else if let Some(i) = switch_idx {
+            self.switch_to_parked(i);
+        } else if add_new {
+            self.section = AppSection::Board;
+        }
+    }
+
     pub fn end_session(&mut self) {
         self.session_active = false;
         self.recording = false;
@@ -1663,8 +1825,15 @@ impl ControllerUi {
         self.remote_monitors.clear();
         self.active_monitor = 0;
         self.session_status = None;
-        self.section = AppSection::Board;
+        self.term_buf.clear();
+        self.show_terminal = false;
+        self.show_file_transfer = false;
         self.push_audit("session ended by local person");
+        if !self.parked_sessions.is_empty() {
+            self.switch_to_parked(0);
+        } else {
+            self.section = AppSection::Board;
+        }
     }
 
     pub fn push_audit(&mut self, line: &str) {
@@ -2710,7 +2879,10 @@ impl eframe::App for ControllerUi {
                     self.render_settings(ui);
                 }
                 AppSection::Session if self.session_active => {
+                    self.drain_parked_tabs();
                     self.poll_live_events(ctx);
+                    self.render_session_tabs(ui);
+                    ui.separator();
                     self.render_session_toolbar(ui, ctx);
                     ui.separator();
                     self.paint_frame(ctx);
@@ -3321,5 +3493,46 @@ mod tests {
         ui.remove_peer_card("goliath");
         assert!(ui.board.cards.is_empty());
         assert!(ui.selected.is_none());
+    }
+
+    #[test]
+    fn strip_ansi_removes_vt_codes() {
+        let raw = "\x1b[1t\x1b[32mhello\x1b[0m\r\n\x1b]0;cmd.exe\x07world";
+        assert_eq!(strip_ansi(raw), "hello\nworld");
+    }
+
+    #[test]
+    fn multi_session_tabs_park_switch_and_close() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.session_active = true;
+        ui.active_session_label = "Goliath".to_string();
+        ui.term_buf = "goliath-term".to_string();
+        ui.quality_preset = QualityPreset::Best;
+
+        ui.park_active_session();
+        assert_eq!(ui.parked_sessions.len(), 1);
+        assert_eq!(ui.parked_sessions[0].label, "Goliath");
+
+        ui.active_session_label = "Laptop".to_string();
+        ui.term_buf = "laptop-term".to_string();
+        ui.quality_preset = QualityPreset::Low;
+
+        ui.switch_to_parked(0);
+        assert_eq!(ui.active_session_label, "Goliath");
+        assert_eq!(ui.term_buf, "goliath-term");
+        assert_eq!(ui.quality_preset, QualityPreset::Best);
+        assert_eq!(ui.parked_sessions.len(), 1);
+        assert_eq!(ui.parked_sessions[0].label, "Laptop");
+
+        // Ending active tab promotes Laptop instead of kicking back to Board.
+        ui.end_session();
+        assert!(ui.session_active);
+        assert_eq!(ui.active_session_label, "Laptop");
+        assert!(ui.parked_sessions.is_empty());
+
+        // Ending the last tab returns to Board.
+        ui.end_session();
+        assert!(!ui.session_active);
+        assert!(ui.section == AppSection::Board);
     }
 }
