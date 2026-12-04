@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.12.0 - 2026-12-04
+
+- **QUIC/UDP multi-lane transport** (`crates/tethercraft-net/src/quic.rs`):
+  `quinn` 0.11 + `rustls` 0.23 (`ring` provider, zero CMake/NASM build deps)
+  with pure-Rust self-signed Ed25519 X.509 cert pinning. `tethercraft host`
+  now listens dual-stack on both TCP and QUIC/UDP on port 21120; dial with
+  `quic://host:21120` in CLI or the new `QUIC/UDP (low latency)` toggle in the
+  GUI Connect modal. Splits traffic across a reliable bidirectional control
+  stream, independent unidirectional `FrameH264` video streams, and unreliable
+  QUIC datagrams (RFC 9221) for audio, with domain-separated `b"MEDI"` explicit
+  nonces for E2E ChaCha20-Poly1305 encryption.
+- **Zero-copy GPU capture & hardware H.264 encode (Windows)**:
+  `WgcGpuStream` (`crates/tethercraft-capture/src/wgc.rs`) passes live WGC
+  `ID3D11Texture2D` frames straight into `MftD3d11Encoder`
+  (`crates/tethercraft-codec/src/mft_d3d11.rs`) -> D3D11 `VideoProcessorBlt`
+  (BGRA8 to NV12 in VRAM) -> `MFCreateDXGISurfaceBuffer` -> Windows Media
+  Foundation hardware H.264 MFT (NVENC, AMF, or Quick Sync) via `ZeroCopyPump`
+  (`crates/tethercraft-host/src/gpu_pump.rs`), with automatic fallback to CPU
+  WGC + OpenH264 on unsupported drivers or R4/R5 privacy masking.
+- **Live remote system audio + 4:1 IMA-ADPCM compression**:
+  Windows WASAPI loopback capture -> pure-Rust 4:1 IMA-ADPCM
+  (`crates/tethercraft-net/src/audio_codec.rs`, `encoding = 2`, seeded
+  `step_index` per 20 ms packet = 967 B stereo 48 kHz, fitting inside one QUIC
+  datagram with zero drift on loss) -> controller WASAPI `AUTOCONVERTPCM`
+  speaker playback, gated by `Permission::Audio`.
+- **GUI Session Toolbar, Address Book CRUD & Two-Pane File Manager**:
+  Live Session toolbar with `QUIC <N.N> ms` / `TCP` RTT badge, remote monitor
+  dropdown + refresh, `Audio: On/Muted`, `Get Clip` / `Send Clip`, `Files`
+  two-pane E2E file browser (`crates/tethercraft-app/src/files_ui.rs`),
+  `Screenshot`, and zoom presets. Sidebar Address Book CRUD (`+ Add`, `Edit`,
+  `Remove`, `Promote`, `Demote`) persisted to SQLite.
+- **Multi-monitor switching, bidirectional clipboard & health check**:
+  Real WGC monitor enumeration and live switching (`monitors ls|select` + MCP),
+  bidirectional clipboard sync (`clipboard get|set` + MCP), and structured
+  `tethercraft health [--json]` probe.
+- **Docs & Operator Guide**: Updated crate sub-READMEs, `ARCHITECTURE.md`,
+  `GAME_STREAMING.md`, `FEATURES.md`, and in-app 9-topic `Help` (added
+  `QUIC, GPU & Audio` tab).
+- Gates green: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  and full workspace test suite including live RTX 4090 D3D11 zero-copy NVENC
+  and QUIC E2E roundtrip tests.
+
 ## 0.11.0 - 2026-11-30
 
 - One-command install: `scripts/install-from-release.ps1` downloads the
