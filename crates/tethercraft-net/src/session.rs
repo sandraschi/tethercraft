@@ -147,6 +147,8 @@ fn relay_claim(server_addr: &str, token: &str, role: &str) -> Result<TcpStream, 
 struct DirCipher {
     cipher: ChaCha20Poly1305,
     nonce: u64,
+    #[cfg(feature = "quic")]
+    media_nonce: u64,
 }
 
 impl DirCipher {
@@ -154,6 +156,8 @@ impl DirCipher {
         Self {
             cipher: ChaCha20Poly1305::new((&key).into()),
             nonce: 0,
+            #[cfg(feature = "quic")]
+            media_nonce: 0,
         }
     }
 
@@ -168,6 +172,16 @@ impl DirCipher {
         Ok(out)
     }
 
+    #[cfg(feature = "quic")]
+    fn next_media_seq(&mut self) -> Result<u64, TetherError> {
+        if self.media_nonce == u64::MAX {
+            return Err(TetherError::Denied("media nonce exhausted".to_string()));
+        }
+        let n = self.media_nonce;
+        self.media_nonce = self.media_nonce.wrapping_add(1);
+        Ok(n)
+    }
+
     fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, TetherError> {
         let n = self.next_nonce()?;
         self.cipher
@@ -180,6 +194,43 @@ impl DirCipher {
         self.cipher
             .decrypt(Nonce::from_slice(&n), ciphertext)
             .map_err(|_| TetherError::Denied("e2e decrypt failed: possible tampering".to_string()))
+    }
+
+    /// Encrypt for unordered/independent QUIC media lanes (datagrams and uni-streams).
+    /// Uses a domain-separated `"MEDI"` nonce prefix + explicit 8-byte sequence header
+    /// so nonces never collide with the ordered control stream (`[0,0,0,0] || seq`).
+    #[cfg(feature = "quic")]
+    fn encrypt_explicit(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, TetherError> {
+        let seq = self.next_media_seq()?;
+        let mut nonce = [0u8; 12];
+        nonce[0..4].copy_from_slice(b"MEDI");
+        nonce[4..12].copy_from_slice(&seq.to_be_bytes());
+        let ct = self
+            .cipher
+            .encrypt(Nonce::from_slice(&nonce), plaintext)
+            .map_err(|_| TetherError::Denied("e2e media encrypt failed".to_string()))?;
+        let mut out = Vec::with_capacity(8 + ct.len());
+        out.extend_from_slice(&seq.to_be_bytes());
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+
+    /// Decrypt an unordered QUIC media packet prefixed with its 8-byte sequence.
+    #[cfg(feature = "quic")]
+    fn decrypt_explicit(&self, packet: &[u8]) -> Result<Vec<u8>, TetherError> {
+        if packet.len() < 8 {
+            return Err(TetherError::Denied(
+                "e2e media packet too short".to_string(),
+            ));
+        }
+        let mut nonce = [0u8; 12];
+        nonce[0..4].copy_from_slice(b"MEDI");
+        nonce[4..12].copy_from_slice(&packet[0..8]);
+        self.cipher
+            .decrypt(Nonce::from_slice(&nonce), &packet[8..])
+            .map_err(|_| {
+                TetherError::Denied("e2e media decrypt failed: possible tampering".to_string())
+            })
     }
 }
 
@@ -209,8 +260,14 @@ fn derive_session_keys(
     (k_c2h, k_h2c)
 }
 
+enum Transport {
+    Tcp(TcpStream),
+    #[cfg(feature = "quic")]
+    Quic(crate::quic::QuicStream),
+}
+
 pub struct SessionStream {
-    stream: TcpStream,
+    transport: Transport,
     pub peer_key: Option<[u8; 32]>,
     send_cipher: Option<Arc<Mutex<DirCipher>>>,
     recv_cipher: Option<Arc<Mutex<DirCipher>>>,
@@ -222,11 +279,34 @@ impl SessionStream {
             .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
             .map_err(|e| TetherError::Invalid(format!("timeouts: {e}")))?;
         Ok(Self {
-            stream,
+            transport: Transport::Tcp(stream),
             peer_key: None,
             send_cipher: None,
             recv_cipher: None,
         })
+    }
+
+    /// Wrap a live QUIC session (reliable control bi-stream + media uni-streams/datagrams).
+    #[cfg(feature = "quic")]
+    pub fn from_quic(stream: crate::quic::QuicStream) -> Result<Self, TetherError> {
+        stream.set_read_timeout(HANDSHAKE_TIMEOUT)?;
+        Ok(Self {
+            transport: Transport::Quic(stream),
+            peer_key: None,
+            send_cipher: None,
+            recv_cipher: None,
+        })
+    }
+
+    pub fn is_quic(&self) -> bool {
+        #[cfg(feature = "quic")]
+        {
+            matches!(self.transport, Transport::Quic(_))
+        }
+        #[cfg(not(feature = "quic"))]
+        {
+            false
+        }
     }
 
     pub fn enable_e2e(&mut self, send_key: [u8; 32], recv_key: [u8; 32]) {
@@ -239,29 +319,45 @@ impl SessionStream {
     }
 
     pub fn set_frame_timeouts(&mut self) -> Result<(), TetherError> {
-        self.stream
-            .set_read_timeout(Some(FRAME_TIMEOUT))
-            .map_err(|e| TetherError::Invalid(format!("timeouts: {e}")))?;
+        match &mut self.transport {
+            Transport::Tcp(stream) => stream
+                .set_read_timeout(Some(FRAME_TIMEOUT))
+                .map_err(|e| TetherError::Invalid(format!("timeouts: {e}")))?,
+            #[cfg(feature = "quic")]
+            Transport::Quic(q) => q.set_read_timeout(FRAME_TIMEOUT)?,
+        }
         Ok(())
     }
 
-    /// A second handle to the same socket (one half reads, the other writes).
-    /// Prefer `clone_session` after the handshake so E2E encryption state is shared.
+    /// A second handle to the same TCP socket (one half reads, the other writes).
+    /// Prefer `clone_session` after the handshake so E2E encryption state and
+    /// QUIC handles are shared cleanly.
     pub fn clone_stream(&self) -> Result<TcpStream, TetherError> {
-        self.stream
-            .try_clone()
-            .map_err(|e| TetherError::Invalid(format!("clone: {e}")))
+        match &self.transport {
+            Transport::Tcp(stream) => stream
+                .try_clone()
+                .map_err(|e| TetherError::Invalid(format!("clone: {e}"))),
+            #[cfg(feature = "quic")]
+            Transport::Quic(_) => Err(TetherError::Invalid(
+                "clone_stream is TCP-only; use clone_session".to_string(),
+            )),
+        }
     }
 
     /// Clone the session for full-duplex reader/writer threads while sharing
     /// the directional ChaCha20-Poly1305 AEAD state and monotonic nonces.
     pub fn clone_session(&self) -> Result<Self, TetherError> {
-        let stream = self
-            .stream
-            .try_clone()
-            .map_err(|e| TetherError::Invalid(format!("clone: {e}")))?;
+        let transport = match &self.transport {
+            Transport::Tcp(stream) => Transport::Tcp(
+                stream
+                    .try_clone()
+                    .map_err(|e| TetherError::Invalid(format!("clone: {e}")))?,
+            ),
+            #[cfg(feature = "quic")]
+            Transport::Quic(q) => Transport::Quic(q.clone_handle()),
+        };
         Ok(Self {
-            stream,
+            transport,
             peer_key: self.peer_key,
             send_cipher: self.send_cipher.clone(),
             recv_cipher: self.recv_cipher.clone(),
@@ -270,54 +366,123 @@ impl SessionStream {
 
     pub fn send_envelope(&mut self, env: &Envelope) -> Result<(), TetherError> {
         let plain = env.encode()?;
-        let wire = match &self.send_cipher {
-            Some(c) => {
-                let mut guard = c
-                    .lock()
-                    .map_err(|_| TetherError::Invalid("e2e send lock poisoned".to_string()))?;
-                guard.encrypt(&plain)?
+        match &mut self.transport {
+            Transport::Tcp(stream) => {
+                let wire = match &self.send_cipher {
+                    Some(c) => {
+                        let mut guard = c.lock().map_err(|_| {
+                            TetherError::Invalid("e2e send lock poisoned".to_string())
+                        })?;
+                        guard.encrypt(&plain)?
+                    }
+                    None => plain,
+                };
+                if wire.len() > MAX_MESSAGE_BYTES {
+                    return Err(TetherError::Invalid("message too large".to_string()));
+                }
+                let len = wire.len() as u32;
+                stream
+                    .write_all(&len.to_be_bytes())
+                    .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
+                stream
+                    .write_all(&wire)
+                    .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
+                stream
+                    .flush()
+                    .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
+                Ok(())
             }
-            None => plain,
-        };
-        if wire.len() > MAX_MESSAGE_BYTES {
-            return Err(TetherError::Invalid("message too large".to_string()));
+            #[cfg(feature = "quic")]
+            Transport::Quic(q) => {
+                let is_media = matches!(env.kind, MessageKind::AudioFrame | MessageKind::FrameH264);
+                if is_media {
+                    let wire = match &self.send_cipher {
+                        Some(c) => {
+                            let mut guard = c.lock().map_err(|_| {
+                                TetherError::Invalid("e2e send lock poisoned".to_string())
+                            })?;
+                            guard.encrypt_explicit(&plain)?
+                        }
+                        None => plain,
+                    };
+                    let prefer_datagram = env.kind == MessageKind::AudioFrame;
+                    q.send_media(&wire, prefer_datagram)
+                } else {
+                    let wire = match &self.send_cipher {
+                        Some(c) => {
+                            let mut guard = c.lock().map_err(|_| {
+                                TetherError::Invalid("e2e send lock poisoned".to_string())
+                            })?;
+                            guard.encrypt(&plain)?
+                        }
+                        None => plain,
+                    };
+                    q.send_control(&wire)
+                }
+            }
         }
-        let len = wire.len() as u32;
-        self.stream
-            .write_all(&len.to_be_bytes())
-            .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
-        self.stream
-            .write_all(&wire)
-            .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
-        self.stream
-            .flush()
-            .map_err(|e| TetherError::Invalid(format!("send: {e}")))?;
-        Ok(())
     }
 
     pub fn recv_envelope(&mut self) -> Result<Envelope, TetherError> {
-        let mut prefix = [0u8; 4];
-        self.stream
-            .read_exact(&mut prefix)
-            .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
-        let len = u32::from_be_bytes(prefix) as usize;
-        if len == 0 || len > MAX_MESSAGE_BYTES {
-            return Err(TetherError::Invalid(format!(
-                "bad frame length {len} (prefix {prefix:?})"
-            )));
-        }
-        let mut buf = vec![0u8; len];
-        self.stream
-            .read_exact(&mut buf)
-            .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
-        let plain = match &self.recv_cipher {
-            Some(c) => {
-                let mut guard = c
-                    .lock()
-                    .map_err(|_| TetherError::Invalid("e2e recv lock poisoned".to_string()))?;
-                guard.decrypt(&buf)?
+        match &mut self.transport {
+            Transport::Tcp(stream) => {
+                let mut prefix = [0u8; 4];
+                stream
+                    .read_exact(&mut prefix)
+                    .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
+                let len = u32::from_be_bytes(prefix) as usize;
+                if len == 0 || len > MAX_MESSAGE_BYTES {
+                    return Err(TetherError::Invalid(format!(
+                        "bad frame length {len} (prefix {prefix:?})"
+                    )));
+                }
+                let mut buf = vec![0u8; len];
+                stream
+                    .read_exact(&mut buf)
+                    .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
+                let plain = match &self.recv_cipher {
+                    Some(c) => {
+                        let mut guard = c.lock().map_err(|_| {
+                            TetherError::Invalid("e2e recv lock poisoned".to_string())
+                        })?;
+                        guard.decrypt(&buf)?
+                    }
+                    None => buf,
+                };
+                Envelope::decode(&plain)
             }
-            None => buf,
+            #[cfg(feature = "quic")]
+            Transport::Quic(q) => {
+                let pkt = q.recv_packet()?;
+                self.decode_quic_packet(pkt)
+            }
+        }
+    }
+
+    #[cfg(feature = "quic")]
+    fn decode_quic_packet(
+        &self,
+        pkt: crate::quic::IncomingPacket,
+    ) -> Result<Envelope, TetherError> {
+        let plain = match pkt {
+            crate::quic::IncomingPacket::Control(buf) => match &self.recv_cipher {
+                Some(c) => {
+                    let mut guard = c
+                        .lock()
+                        .map_err(|_| TetherError::Invalid("e2e recv lock poisoned".to_string()))?;
+                    guard.decrypt(&buf)?
+                }
+                None => buf,
+            },
+            crate::quic::IncomingPacket::Media(buf) => match &self.recv_cipher {
+                Some(c) => {
+                    let guard = c
+                        .lock()
+                        .map_err(|_| TetherError::Invalid("e2e recv lock poisoned".to_string()))?;
+                    guard.decrypt_explicit(&buf)?
+                }
+                None => buf,
+            },
         };
         Envelope::decode(&plain)
     }
@@ -325,44 +490,54 @@ impl SessionStream {
     /// Receive with a bounded wait. `Ok(None)` means the wait expired with no
     /// complete message.
     ///
-    /// WARNING: does not fix up a partially read length prefix, so a timeout
-    /// mid-message desyncs the stream. Do not use this on a session socket;
-    /// read on a dedicated thread instead (see `serve_one`).
+    /// WARNING (TCP): does not fix up a partially read length prefix, so a timeout
+    /// mid-message desyncs the stream. Do not use this on a TCP session socket;
+    /// read on a dedicated thread instead (see `serve_one`). Over QUIC, timeouts
+    /// are message-atomic and safe.
     pub fn recv_envelope_wait(&mut self, wait: Duration) -> Result<Option<Envelope>, TetherError> {
-        self.stream
-            .set_read_timeout(Some(wait))
-            .map_err(|e| TetherError::Invalid(format!("timeouts: {e}")))?;
-        let mut prefix = [0u8; 4];
-        match self.stream.read_exact(&mut prefix) {
-            Ok(()) => {}
-            Err(e)
-                if e.kind() == std::io::ErrorKind::TimedOut
-                    || e.kind() == std::io::ErrorKind::WouldBlock =>
-            {
-                return Ok(None)
+        match &mut self.transport {
+            Transport::Tcp(stream) => {
+                stream
+                    .set_read_timeout(Some(wait))
+                    .map_err(|e| TetherError::Invalid(format!("timeouts: {e}")))?;
+                let mut prefix = [0u8; 4];
+                match stream.read_exact(&mut prefix) {
+                    Ok(()) => {}
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::TimedOut
+                            || e.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(TetherError::Invalid(format!("recv: {e}"))),
+                }
+                let len = u32::from_be_bytes(prefix) as usize;
+                if len == 0 || len > MAX_MESSAGE_BYTES {
+                    return Err(TetherError::Invalid(format!(
+                        "bad frame length {len} (prefix {prefix:?})"
+                    )));
+                }
+                let mut buf = vec![0u8; len];
+                stream
+                    .read_exact(&mut buf)
+                    .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
+                let plain = match &self.recv_cipher {
+                    Some(c) => {
+                        let mut guard = c.lock().map_err(|_| {
+                            TetherError::Invalid("e2e recv lock poisoned".to_string())
+                        })?;
+                        guard.decrypt(&buf)?
+                    }
+                    None => buf,
+                };
+                Ok(Some(Envelope::decode(&plain)?))
             }
-            Err(e) => return Err(TetherError::Invalid(format!("recv: {e}"))),
+            #[cfg(feature = "quic")]
+            Transport::Quic(q) => match q.recv_packet_wait(wait)? {
+                Some(pkt) => Ok(Some(self.decode_quic_packet(pkt)?)),
+                None => Ok(None),
+            },
         }
-        let len = u32::from_be_bytes(prefix) as usize;
-        if len == 0 || len > MAX_MESSAGE_BYTES {
-            return Err(TetherError::Invalid(format!(
-                "bad frame length {len} (prefix {prefix:?})"
-            )));
-        }
-        let mut buf = vec![0u8; len];
-        self.stream
-            .read_exact(&mut buf)
-            .map_err(|e| TetherError::Invalid(format!("recv: {e}")))?;
-        let plain = match &self.recv_cipher {
-            Some(c) => {
-                let mut guard = c
-                    .lock()
-                    .map_err(|_| TetherError::Invalid("e2e recv lock poisoned".to_string()))?;
-                guard.decrypt(&buf)?
-            }
-            None => buf,
-        };
-        Ok(Some(Envelope::decode(&plain)?))
     }
 }
 
@@ -828,6 +1003,32 @@ pub fn run_headless_controller_pinned(
     Ok(key)
 }
 
+/// Dial a `SessionStream` directly: `quic://host:port` uses QUIC over UDP
+/// (reliable control bi-stream + video uni-streams + audio datagrams), while
+/// bare `host:port` uses TCP.
+pub fn dial_session(
+    addr: &str,
+    expected_host_key: Option<[u8; 32]>,
+    timeout: Duration,
+) -> Result<SessionStream, TetherError> {
+    if let Some(target) = addr.strip_prefix("quic://") {
+        #[cfg(feature = "quic")]
+        {
+            let qs = crate::quic::quic_dial(target, expected_host_key, timeout)?;
+            return SessionStream::from_quic(qs);
+        }
+        #[cfg(not(feature = "quic"))]
+        {
+            let _ = (target, expected_host_key, timeout);
+            return Err(TetherError::NotImplemented(
+                "QUIC transport disabled in this build".to_string(),
+            ));
+        }
+    }
+    let _ = expected_host_key;
+    SessionStream::new(dial(addr, timeout)?)
+}
+
 pub fn run_headless_controller_count(
     addr: &str,
     password: &[u8],
@@ -838,11 +1039,12 @@ pub fn run_headless_controller_count(
     via: Option<(&str, &str)>,
 ) -> Result<(u32, [u8; 32]), TetherError> {
     let signing = tethercraft_net_device_key()?;
-    let stream = match via {
-        Some((server, target_id)) => relay_connect(server, "tethercraft-cli", target_id)?,
-        None => dial(addr, Duration::from_secs(10))?,
+    let mut sess = match via {
+        Some((server, target_id)) => {
+            SessionStream::new(relay_connect(server, "tethercraft-cli", target_id)?)?
+        }
+        None => dial_session(addr, expected_host_key, Duration::from_secs(10))?,
     };
-    let mut sess = SessionStream::new(stream)?;
     let auth = controller_handshake(
         &mut sess,
         "headless-controller",
@@ -1223,5 +1425,98 @@ mod tests {
         // Flip one byte in transit (simulating a malicious relay operator).
         ct[0] ^= 0x01;
         assert!(matches!(dec.decrypt(&ct), Err(TetherError::Denied(_))));
+    }
+
+    #[cfg(feature = "quic")]
+    #[test]
+    fn quic_full_e2e_handshake_and_media_roundtrip() -> Result<(), TetherError> {
+        let hk = test_key(31);
+        let ck = test_key(32);
+        let host_pub = public_key_bytes(&hk);
+
+        let listener = crate::quic::QuicListener::bind("127.0.0.1:0", &hk)?;
+        let addr = listener.local_addr().to_string();
+
+        let srv = std::thread::spawn(move || -> Result<(), TetherError> {
+            let qs = listener.accept()?;
+            let mut h = SessionStream::from_quic(qs)?;
+            assert!(h.is_quic());
+            let mut limiter = LoginRateLimiter::new(5, 60);
+            let _auth = host_handshake(
+                &mut h,
+                &hk,
+                HostHandshake {
+                    my_id: "host-quic",
+                    password: b"quic-secret",
+                    peer_label: "quic-peer",
+                    fps: 30,
+                    grants: Vec::new(),
+                    approve: None,
+                },
+                &mut limiter,
+            )?;
+            assert!(h.is_encrypted());
+            // Send video (uni-stream), audio (datagram), and control (bi-stream).
+            let h264 = encode_frame_h264(1920, 1080, &vec![0x65u8; 4096])?;
+            h.send_envelope(&Envelope::new(MessageKind::FrameH264, [0u8; 32], h264))?;
+            let pcm = encode_audio_frame(48_000, 2, &[0x11u8; 256])?;
+            h.send_envelope(&Envelope::new(MessageKind::AudioFrame, [0u8; 32], pcm))?;
+            h.send_envelope(&Envelope::new(
+                MessageKind::ChatMsg,
+                [0u8; 32],
+                b"hello-over-quic".to_vec(),
+            ))?;
+            // Wait for controller's control reply.
+            let reply = h.recv_envelope()?;
+            assert!(reply.kind == MessageKind::ChatMsg);
+            assert!(reply.payload == b"ack-quic");
+            Ok(())
+        });
+
+        let qs = crate::quic::quic_dial(&addr, Some(host_pub), Duration::from_secs(5))?;
+        let mut c = SessionStream::from_quic(qs)?;
+        assert!(c.is_quic());
+        let _ca = controller_handshake(&mut c, "ctrl-quic", &ck, b"quic-secret", Some(host_pub))?;
+        assert!(c.is_encrypted());
+
+        let mut got_h264 = false;
+        let mut got_audio = false;
+        let mut got_chat = false;
+        for _ in 0..3 {
+            let env = c.recv_envelope()?;
+            match env.kind {
+                MessageKind::FrameH264 => {
+                    let (w, h, nal) = decode_frame_h264(&env.payload)?;
+                    assert!(w == 1920 && h == 1080 && nal.len() == 4096);
+                    got_h264 = true;
+                }
+                MessageKind::AudioFrame => {
+                    let (rate, ch, body) = decode_audio_frame(&env.payload)?;
+                    assert!(rate == 48_000 && ch == 2 && body.len() == 256);
+                    got_audio = true;
+                }
+                MessageKind::ChatMsg => {
+                    assert!(env.payload == b"hello-over-quic");
+                    got_chat = true;
+                }
+                other => {
+                    return Err(TetherError::Invalid(format!(
+                        "unexpected envelope kind: {other:?}"
+                    )));
+                }
+            }
+        }
+        assert!(got_h264 && got_audio && got_chat);
+        c.send_envelope(&Envelope::new(
+            MessageKind::ChatMsg,
+            [0u8; 32],
+            b"ack-quic".to_vec(),
+        ))?;
+
+        let srv_res = srv
+            .join()
+            .map_err(|_| TetherError::Invalid("quic server thread panicked".to_string()))?;
+        srv_res?;
+        Ok(())
     }
 }

@@ -105,6 +105,7 @@ pub enum HostEvent {
     },
 }
 
+#[derive(Clone)]
 pub struct ServeConfig {
     pub port: u16,
     pub password: Vec<u8>,
@@ -555,7 +556,20 @@ fn write_evidence(
     std::fs::write(&path, bundle.to_json()).ok()?;
     Some(path.display().to_string())
 }
-/// Run one full session over an already-connected socket (direct accept or
+/// Accept and serve one incoming QUIC session over UDP.
+pub fn serve_one_quic(
+    listener: &tethercraft_net::quic::QuicListener,
+    cfg: &ServeConfig,
+    signing: &SigningKey,
+    store: &tethercraft_store::Store,
+) -> Result<SessionReport, TetherError> {
+    let qstream = listener.accept()?;
+    let peer_label = qstream.remote_addr().to_string();
+    let sess = SessionStream::from_quic(qstream)?;
+    serve_session(sess, &peer_label, cfg, signing, store)
+}
+
+/// Run one full session over an already-connected TCP socket (direct accept or
 /// relay-claimed). Shared by the LAN path and the relay path.
 pub fn serve_stream(
     stream: TcpStream,
@@ -564,9 +578,20 @@ pub fn serve_stream(
     signing: &SigningKey,
     store: &tethercraft_store::Store,
 ) -> Result<SessionReport, TetherError> {
+    let sess = SessionStream::new(stream)?;
+    serve_session(sess, peer_label, cfg, signing, store)
+}
+
+/// Run one full session over an already-connected `SessionStream` (TCP or QUIC).
+pub fn serve_session(
+    mut sess: SessionStream,
+    peer_label: &str,
+    cfg: &ServeConfig,
+    signing: &SigningKey,
+    store: &tethercraft_store::Store,
+) -> Result<SessionReport, TetherError> {
     let my_pub = public_key_bytes(signing);
     let my_id = hex::encode(my_pub);
-    let mut sess = SessionStream::new(stream)?;
     let started = Instant::now();
 
     if cfg.outgoing_only || cfg.outgoing_gate.is_some_and(|gate| gate()) {

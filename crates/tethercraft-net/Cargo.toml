@@ -19,10 +19,15 @@ tethercraft-core = { path = "../tethercraft-core" }
 tethercraft-proto = { path = "../tethercraft-proto" }
 tethercraft-input = { path = "../tethercraft-input" }
 tethercraft-codec = { path = "../tethercraft-codec", default-features = false }
+quinn = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 
 [features]
-default = ["h264"]
+default = ["h264", "quic"]
 h264 = ["tethercraft-codec/h264"]
+quic = ["dep:quinn", "dep:rustls", "dep:tokio", "dep:bytes"]
 
 [lints]
 workspace = true

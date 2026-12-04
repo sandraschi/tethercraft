@@ -747,21 +747,24 @@ fn live_session(
     let (addr, expected) = peer_addr_key(peer)?;
     let had_pin = expected.is_some();
     let signing = tethercraft_net::generate_device_key()?;
-    let stream = match via {
+    let mut sess = match via {
         Some(server) => {
             let expected =
                 expected.ok_or_else(|| TetherError::Invalid(format!(
                     "relay needs a known host key for {peer}: connect directly first (or pin the key)"
                 )))?;
-            tethercraft_net::session::relay_connect(
+            tethercraft_net::session::SessionStream::new(tethercraft_net::session::relay_connect(
                 server,
                 "tethercraft-cli",
                 &hex::encode(expected),
-            )?
+            )?)?
         }
-        None => tethercraft_net::session::dial(&addr, std::time::Duration::from_secs(10))?,
+        None => tethercraft_net::session::dial_session(
+            &addr,
+            expected,
+            std::time::Duration::from_secs(10),
+        )?,
     };
-    let mut sess = tethercraft_net::session::SessionStream::new(stream)?;
     let auth = tethercraft_net::session::controller_handshake(
         &mut sess,
         "tethercraft-cli",
@@ -1838,6 +1841,10 @@ fn run() -> Result<(), TetherError> {
             }
             let store = open_store()?;
             let listener = tethercraft_net::session::listen(&format!("0.0.0.0:{port}"))?;
+            let quic_listener =
+                tethercraft_net::quic::QuicListener::bind(&format!("0.0.0.0:{port}"), &signing)
+                    .ok();
+            let quic_active = quic_listener.is_some();
             let (prompt_tx, prompt_rx) = std::sync::mpsc::channel();
             let (event_tx, event_rx) = std::sync::mpsc::channel();
             // R2/R7: with the panel every session needs a local click; without it
@@ -1875,12 +1882,14 @@ fn run() -> Result<(), TetherError> {
             print_out(
                 cli.json,
                 format!(
-                    "hosting on 0.0.0.0:{port}\nid {id}\nwords: {words}\ngrants: {g:?}\nframes: {f}\ncodec: {codec}",
+                    "hosting on 0.0.0.0:{port} ({tr})\nid {id}\nwords: {words}\ngrants: {g:?}\nframes: {f}\ncodec: {codec}",
+                    tr = if quic_active { "TCP + QUIC/UDP" } else { "TCP" },
                     g = grant_names(&grant_list),
                     f = if fake_frames { "synthetic" } else { "live (WGC)" }
                 ),
                 json!({
                     "port": port,
+                    "quic": quic_active,
                     "id": id,
                     "words": words,
                     "grants": grant_names(&grant_list),
@@ -1934,6 +1943,69 @@ fn run() -> Result<(), TetherError> {
                             }
                         }
                     }
+                }
+                if let Some(ql) = quic_listener {
+                    let q_cfg = cfg.clone();
+                    let q_signing = signing.clone();
+                    let q_stop = q_cfg.stop.clone();
+                    std::thread::spawn(move || {
+                        let Ok(q_store) = open_store() else {
+                            eprintln!("quic host store open failed");
+                            return;
+                        };
+                        while !q_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            match ql.accept_timeout(std::time::Duration::from_millis(500)) {
+                                Ok(Some(qstream)) => {
+                                    let peer_label = format!("quic:{}", qstream.remote_addr());
+                                    match tethercraft_net::session::SessionStream::from_quic(
+                                        qstream,
+                                    )
+                                    .and_then(|sess| {
+                                        tethercraft_host::serve::serve_session(
+                                            sess,
+                                            &peer_label,
+                                            &q_cfg,
+                                            &q_signing,
+                                            &q_store,
+                                        )
+                                    }) {
+                                        Ok(report) => {
+                                            print_out(
+                                                json_out,
+                                                format!(
+                                                    "quic session with {p}: frames {f} ({b} bytes), inputs {i}, denied {d}, fallbacks {fb}, ended {e}",
+                                                    p = report.peer_id,
+                                                    f = report.frames_sent,
+                                                    b = report.bytes_sent,
+                                                    i = report.inputs_applied,
+                                                    d = report.denied_inputs,
+                                                    fb = report.codec_fallbacks,
+                                                    e = report.ended
+                                                ),
+                                                json!({
+                                                    "transport": "quic",
+                                                    "peer": report.peer_id,
+                                                    "frames": report.frames_sent,
+                                                    "bytes": report.bytes_sent,
+                                                    "inputs": report.inputs_applied,
+                                                    "denied": report.denied_inputs,
+                                                    "fallbacks": report.codec_fallbacks,
+                                                    "codec": report.codec,
+                                                    "ended": report.ended,
+                                                }),
+                                            );
+                                        }
+                                        Err(e) => eprintln!("quic session error: {e}"),
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    eprintln!("quic accept error: {e}");
+                                    break;
+                                }
+                            }
+                        }
+                    });
                 }
                 loop {
                     match tethercraft_host::serve::serve_one(&listener, &cfg, &signing, &store) {

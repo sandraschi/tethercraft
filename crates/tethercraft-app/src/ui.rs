@@ -235,7 +235,7 @@ pub fn connect_live_pinned(
     use tethercraft_proto::{Envelope, MessageKind};
 
     let signing = tethercraft_net::generate_device_key()?;
-    let stream = match via {
+    let mut sess = match via {
         Some(server) => {
             let expected = expected_host_key.ok_or_else(|| {
                 tethercraft_core::TetherError::Invalid(
@@ -243,11 +243,14 @@ pub fn connect_live_pinned(
                         .to_string(),
                 )
             })?;
-            session::relay_connect(server, "tethercraft-ctrl", &hex::encode(expected))?
+            SessionStream::new(session::relay_connect(
+                server,
+                "tethercraft-ctrl",
+                &hex::encode(expected),
+            )?)?
         }
-        None => session::dial(addr, std::time::Duration::from_secs(10))?,
+        None => session::dial_session(addr, expected_host_key, std::time::Duration::from_secs(10))?,
     };
-    let mut sess = SessionStream::new(stream)?;
     let auth = session::controller_handshake(
         &mut sess,
         "controller",

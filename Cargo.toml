@@ -34,8 +34,10 @@ getrandom = "0.2"
 spake2 = "0.4"
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
-quinn = "0.11"
-rustls = "0.23"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
+bytes = "1"
 clap = { version = "4.5", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
 rusqlite = { version = "0.31", features = ["bundled"] }
