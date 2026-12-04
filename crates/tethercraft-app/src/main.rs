@@ -14,6 +14,7 @@ mod help;
 mod host_panel;
 mod host_win;
 mod llm;
+mod osk;
 mod service;
 mod session_helper;
 mod siren;

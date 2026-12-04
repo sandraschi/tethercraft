@@ -138,6 +138,10 @@ pub struct ControllerUi {
     pub on_book: Option<BookCallback>,
     pub show_file_transfer: bool,
     pub file_mgr: FileManagerUi,
+    pub pointer_mode: crate::osk::PointerMode,
+    pointer_state: crate::osk::PointerState,
+    pub show_osk: bool,
+    pub osk: crate::osk::OnScreenKeyboard,
 }
 
 /// Address book mutation persisted by the host app (`main.rs`).
@@ -746,6 +750,10 @@ impl ControllerUi {
             on_book: None,
             show_file_transfer: false,
             file_mgr: FileManagerUi::new(),
+            pointer_mode: crate::osk::PointerMode::Mouse,
+            pointer_state: crate::osk::PointerState::default(),
+            show_osk: false,
+            osk: crate::osk::OnScreenKeyboard::default(),
         }
     }
 
@@ -1107,6 +1115,26 @@ impl ControllerUi {
                         self.session_status = Some(format!("local clipboard read: {e}"));
                     }
                 }
+            }
+            ui.separator();
+
+            // Pointer mode switcher (Mouse / Touch / Trackpad) for desktop & tablet/iPad.
+            ui.label("Input:");
+            for mode in crate::osk::PointerMode::ALL {
+                let btn = ui
+                    .selectable_label(self.pointer_mode == mode, mode.label())
+                    .on_hover_text(mode.hint());
+                if btn.clicked() {
+                    self.pointer_mode = mode;
+                    self.session_status = Some(format!("input mode: {}", mode.hint()));
+                }
+            }
+            if ui
+                .selectable_label(self.show_osk, "Keyboard")
+                .on_hover_text("Toggle On-Screen Keyboard for tablets")
+                .clicked()
+            {
+                self.show_osk = !self.show_osk;
             }
             ui.separator();
 
@@ -2144,28 +2172,40 @@ impl ControllerUi {
             (Some(r), Some(d)) => (r, d),
             _ => return,
         };
-        if let Some(pos) = ctx.pointer_hover_pos() {
-            if rect.contains(pos) && rect.size().x > 0.0 && rect.size().y > 0.0 {
-                let fx = (pos.x - rect.min.x) / rect.size().x;
-                let fy = (pos.y - rect.min.y) / rect.size().y;
-                let rx = (fx * remote.0 as f32).round() as i32;
-                let ry = (fy * remote.1 as f32).round() as i32;
-                if self.last_sent_pos != Some((rx, ry)) {
-                    self.last_sent_pos = Some((rx, ry));
-                    let _ = tx.send(InputEvent::MouseMove { x: rx, y: ry });
+        match self.pointer_mode {
+            crate::osk::PointerMode::Mouse => {
+                if let Some(pos) = ctx.pointer_hover_pos() {
+                    if rect.contains(pos) && rect.size().x > 0.0 && rect.size().y > 0.0 {
+                        let fx = (pos.x - rect.min.x) / rect.size().x;
+                        let fy = (pos.y - rect.min.y) / rect.size().y;
+                        let rx = (fx * remote.0 as f32).round() as i32;
+                        let ry = (fy * remote.1 as f32).round() as i32;
+                        if self.last_sent_pos != Some((rx, ry)) {
+                            self.last_sent_pos = Some((rx, ry));
+                            let _ = tx.send(InputEvent::MouseMove { x: rx, y: ry });
+                        }
+                        if ctx.input(|i| i.pointer.primary_clicked()) {
+                            let _ = tx.send(InputEvent::MouseClick { button: 0 });
+                        }
+                        if ctx.input(|i| i.pointer.secondary_clicked()) {
+                            let _ = tx.send(InputEvent::MouseClick { button: 1 });
+                        }
+                        let scroll: egui::Vec2 = ctx.input(|i| i.raw_scroll_delta);
+                        if scroll.length() > 0.5 {
+                            let _ = tx.send(InputEvent::MouseScroll {
+                                dx: scroll.x.round() as i32,
+                                dy: scroll.y.round() as i32,
+                            });
+                        }
+                    }
                 }
-                if ctx.input(|i| i.pointer.primary_clicked()) {
-                    let _ = tx.send(InputEvent::MouseClick { button: 0 });
-                }
-                if ctx.input(|i| i.pointer.secondary_clicked()) {
-                    let _ = tx.send(InputEvent::MouseClick { button: 1 });
-                }
-                let scroll: egui::Vec2 = ctx.input(|i| i.raw_scroll_delta);
-                if scroll.length() > 0.5 {
-                    let _ = tx.send(InputEvent::MouseScroll {
-                        dx: scroll.x.round() as i32,
-                        dy: scroll.y.round() as i32,
-                    });
+            }
+            crate::osk::PointerMode::Touch | crate::osk::PointerMode::Trackpad => {
+                let evs = self
+                    .pointer_state
+                    .poll_canvas(ctx, self.pointer_mode, rect, remote);
+                for ev in evs {
+                    let _ = tx.send(ev);
                 }
             }
         }
@@ -2423,6 +2463,25 @@ impl eframe::App for ControllerUi {
                         let size = tex.size_vec2() * self.zoom;
                         let resp = ui.image((tex.id(), size));
                         self.last_rect = Some(resp.rect);
+                        if self.pointer_mode == crate::osk::PointerMode::Trackpad {
+                            if let Some(remote) = self.last_remote {
+                                self.pointer_state
+                                    .paint_virtual_cursor(ui, resp.rect, remote);
+                            }
+                        }
+                    }
+                    if self.show_osk {
+                        ui.separator();
+                        let osk_evs = self.osk.render(ui, self.pointer_mode);
+                        if !osk_evs.is_empty() {
+                            if let FrameSource::Live(live) = &self.source {
+                                if !live.view_only {
+                                    for ev in osk_evs {
+                                        let _ = live.input.send(ev);
+                                    }
+                                }
+                            }
+                        }
                     }
                     if self.decode_errors > 0 {
                         ui.label(format!("decode errors: {}", self.decode_errors));

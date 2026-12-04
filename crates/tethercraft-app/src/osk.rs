@@ -1,0 +1,963 @@
+//! Switchable pointer modes (Mouse / Touch / Trackpad) and a touch-friendly
+//! On-Screen Keyboard (OSK) for keyboardless tablets and future iPad use.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use tethercraft_input::InputEvent;
+
+/// Windows Virtual-Key constants used by the On-Screen Keyboard.
+pub const VK_BACK: u16 = 0x08;
+pub const VK_TAB: u16 = 0x09;
+pub const VK_RETURN: u16 = 0x0D;
+pub const VK_SHIFT: u16 = 0x10;
+pub const VK_CONTROL: u16 = 0x11;
+pub const VK_MENU: u16 = 0x12; // Alt
+pub const VK_ESCAPE: u16 = 0x1B;
+pub const VK_SPACE: u16 = 0x20;
+pub const VK_PRIOR: u16 = 0x21; // Page Up
+pub const VK_NEXT: u16 = 0x22; // Page Down
+pub const VK_END: u16 = 0x23;
+pub const VK_HOME: u16 = 0x24;
+pub const VK_LEFT: u16 = 0x25;
+pub const VK_UP: u16 = 0x26;
+pub const VK_RIGHT: u16 = 0x27;
+pub const VK_DOWN: u16 = 0x28;
+pub const VK_DELETE: u16 = 0x2E;
+pub const VK_LWIN: u16 = 0x5B;
+
+const LONG_PRESS_DURATION: Duration = Duration::from_millis(450);
+const DRAG_THRESHOLD_PX: f32 = 12.0;
+const TRACKPAD_SENSITIVITY: f32 = 1.6;
+
+/// How pointer/finger gestures on the remote Session canvas are translated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PointerMode {
+    /// Direct absolute mouse cursor (desktop default).
+    #[default]
+    Mouse,
+    /// Direct touch-screen gestures: tap = TouchTap, long press = TouchHold (right-click),
+    /// drag = TouchSwipe.
+    Touch,
+    /// Relative virtual trackpad for tablets/iPad: drag anywhere moves a visible
+    /// remote cursor without covering the target; tap = left click; hold = right click.
+    Trackpad,
+}
+
+impl PointerMode {
+    pub const ALL: [PointerMode; 3] = [
+        PointerMode::Mouse,
+        PointerMode::Touch,
+        PointerMode::Trackpad,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PointerMode::Mouse => "Mouse",
+            PointerMode::Touch => "Touch",
+            PointerMode::Trackpad => "Trackpad",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            PointerMode::Mouse => "Direct absolute mouse pointer",
+            PointerMode::Touch => "Direct touch: tap=click, hold=right-click, drag=swipe",
+            PointerMode::Trackpad => {
+                "Relative trackpad: drag moves cursor, tap=click, hold=right-click"
+            }
+        }
+    }
+}
+
+/// Stateful gesture recognizer for Touch and Trackpad pointer modes.
+#[derive(Debug, Default)]
+pub struct PointerState {
+    press_pos: Option<egui::Pos2>,
+    press_remote: Option<(i32, i32)>,
+    press_time: Option<Instant>,
+    hold_fired: bool,
+    dragged: bool,
+    last_trackpad_pos: Option<egui::Pos2>,
+    /// Virtual cursor position in remote framebuffer coordinates (Trackpad mode).
+    pub cursor_x: f32,
+    pub cursor_y: f32,
+    cursor_inited: bool,
+}
+
+impl PointerState {
+    /// Ensure virtual cursor starts centered on the remote desktop.
+    pub fn ensure_cursor(&mut self, remote: (u32, u32)) {
+        if !self.cursor_inited && remote.0 > 0 && remote.1 > 0 {
+            self.cursor_x = (remote.0 as f32) * 0.5;
+            self.cursor_y = (remote.1 as f32) * 0.5;
+            self.cursor_inited = true;
+        }
+    }
+
+    /// Apply a relative trackpad drag delta and return the clamped `MouseMove`.
+    pub fn apply_trackpad_delta(&mut self, dx: f32, dy: f32, remote: (u32, u32)) -> InputEvent {
+        self.ensure_cursor(remote);
+        let max_x = remote.0.saturating_sub(1) as f32;
+        let max_y = remote.1.saturating_sub(1) as f32;
+        self.cursor_x = (self.cursor_x + dx * TRACKPAD_SENSITIVITY).clamp(0.0, max_x);
+        self.cursor_y = (self.cursor_y + dy * TRACKPAD_SENSITIVITY).clamp(0.0, max_y);
+        InputEvent::MouseMove {
+            x: self.cursor_x.round() as i32,
+            y: self.cursor_y.round() as i32,
+        }
+    }
+
+    /// Classify a completed Touch gesture given start/end screen & remote coordinates.
+    pub fn classify_touch_release(
+        start_screen: egui::Pos2,
+        end_screen: egui::Pos2,
+        start_remote: (i32, i32),
+        end_remote: (i32, i32),
+        elapsed: Duration,
+        hold_already_fired: bool,
+    ) -> Option<InputEvent> {
+        if hold_already_fired {
+            return None;
+        }
+        let dist = start_screen.distance(end_screen);
+        if dist >= DRAG_THRESHOLD_PX {
+            Some(InputEvent::TouchSwipe {
+                x0: start_remote.0,
+                y0: start_remote.1,
+                x1: end_remote.0,
+                y1: end_remote.1,
+            })
+        } else if elapsed >= LONG_PRESS_DURATION {
+            Some(InputEvent::TouchHold {
+                x: start_remote.0,
+                y: start_remote.1,
+            })
+        } else {
+            Some(InputEvent::TouchTap {
+                x: end_remote.0,
+                y: end_remote.1,
+            })
+        }
+    }
+
+    /// Process egui pointer state for `Touch` or `Trackpad` mode and return any
+    /// resulting `InputEvent`s to send to the host.
+    pub fn poll_canvas(
+        &mut self,
+        ctx: &egui::Context,
+        mode: PointerMode,
+        rect: egui::Rect,
+        remote: (u32, u32),
+    ) -> Vec<InputEvent> {
+        let mut out = Vec::new();
+        if rect.size().x <= 0.0 || rect.size().y <= 0.0 || remote.0 == 0 || remote.1 == 0 {
+            return out;
+        }
+        self.ensure_cursor(remote);
+
+        let to_remote = |p: egui::Pos2| -> (i32, i32) {
+            let fx = ((p.x - rect.min.x) / rect.size().x).clamp(0.0, 1.0);
+            let fy = ((p.y - rect.min.y) / rect.size().y).clamp(0.0, 1.0);
+            (
+                (fx * remote.0 as f32).round() as i32,
+                (fy * remote.1 as f32).round() as i32,
+            )
+        };
+
+        let (pressed, down, released, pos_opt, scroll) = ctx.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.interact_pos(),
+                i.raw_scroll_delta,
+            )
+        });
+
+        if scroll.length() > 0.5 && pos_opt.is_some_and(|p| rect.contains(p)) {
+            out.push(InputEvent::MouseScroll {
+                dx: scroll.x.round() as i32,
+                dy: scroll.y.round() as i32,
+            });
+        }
+
+        if pressed {
+            if let Some(p) = pos_opt {
+                if rect.contains(p) {
+                    self.press_pos = Some(p);
+                    self.press_remote = Some(to_remote(p));
+                    self.press_time = Some(Instant::now());
+                    self.hold_fired = false;
+                    self.dragged = false;
+                    self.last_trackpad_pos = Some(p);
+                }
+            }
+        }
+
+        if down {
+            if let (Some(start), Some(cur), Some(started)) =
+                (self.press_pos, pos_opt, self.press_time)
+            {
+                let dist = start.distance(cur);
+                if dist >= DRAG_THRESHOLD_PX {
+                    self.dragged = true;
+                }
+                match mode {
+                    PointerMode::Touch => {
+                        if !self.dragged
+                            && !self.hold_fired
+                            && started.elapsed() >= LONG_PRESS_DURATION
+                        {
+                            if let Some((rx, ry)) = self.press_remote {
+                                out.push(InputEvent::TouchHold { x: rx, y: ry });
+                                self.hold_fired = true;
+                            }
+                        }
+                    }
+                    PointerMode::Trackpad => {
+                        if let Some(prev) = self.last_trackpad_pos {
+                            let d = cur - prev;
+                            if d.length() > 0.25 {
+                                out.push(self.apply_trackpad_delta(d.x, d.y, remote));
+                            }
+                        }
+                        self.last_trackpad_pos = Some(cur);
+                        if !self.dragged
+                            && !self.hold_fired
+                            && started.elapsed() >= LONG_PRESS_DURATION
+                        {
+                            out.push(InputEvent::MouseClick { button: 1 });
+                            self.hold_fired = true;
+                        }
+                    }
+                    PointerMode::Mouse => {}
+                }
+            }
+        }
+
+        if released {
+            if let (Some(start), Some(start_r), Some(started)) = (
+                self.press_pos.take(),
+                self.press_remote.take(),
+                self.press_time.take(),
+            ) {
+                let end = pos_opt.unwrap_or(start);
+                let end_r = to_remote(end);
+                match mode {
+                    PointerMode::Touch => {
+                        if let Some(ev) = Self::classify_touch_release(
+                            start,
+                            end,
+                            start_r,
+                            end_r,
+                            started.elapsed(),
+                            self.hold_fired,
+                        ) {
+                            out.push(ev);
+                        }
+                    }
+                    PointerMode::Trackpad => {
+                        if !self.dragged && !self.hold_fired {
+                            out.push(InputEvent::MouseClick { button: 0 });
+                        }
+                    }
+                    PointerMode::Mouse => {}
+                }
+            }
+            self.last_trackpad_pos = None;
+            self.hold_fired = false;
+            self.dragged = false;
+        }
+
+        out
+    }
+
+    /// Paint a crisp virtual cursor overlay on the remote canvas in Trackpad mode.
+    pub fn paint_virtual_cursor(&self, ui: &egui::Ui, rect: egui::Rect, remote: (u32, u32)) {
+        if !self.cursor_inited || remote.0 == 0 || remote.1 == 0 {
+            return;
+        }
+        let fx = (self.cursor_x / remote.0 as f32).clamp(0.0, 1.0);
+        let fy = (self.cursor_y / remote.1 as f32).clamp(0.0, 1.0);
+        let pos = egui::pos2(
+            rect.min.x + fx * rect.size().x,
+            rect.min.y + fy * rect.size().y,
+        );
+        let painter = ui.painter();
+        painter.circle_stroke(pos, 8.0, egui::Stroke::new(2.0_f32, egui::Color32::BLACK));
+        painter.circle_stroke(
+            pos,
+            6.5,
+            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0, 230, 180)),
+        );
+        painter.circle_filled(pos, 2.0, egui::Color32::WHITE);
+    }
+}
+
+/// Touch-friendly On-Screen Keyboard (OSK) with sticky modifiers and tablet macros.
+#[derive(Debug, Default)]
+pub struct OnScreenKeyboard {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub win: bool,
+    pub show_fn: bool,
+}
+
+struct KeyCap {
+    normal: &'static str,
+    shifted: &'static str,
+    vk: u16,
+    width: f32,
+}
+
+const ROW_NUMS: &[KeyCap] = &[
+    KeyCap {
+        normal: "`",
+        shifted: "~",
+        vk: 0xC0,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "1",
+        shifted: "!",
+        vk: 0x31,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "2",
+        shifted: "@",
+        vk: 0x32,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "3",
+        shifted: "#",
+        vk: 0x33,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "4",
+        shifted: "$",
+        vk: 0x34,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "5",
+        shifted: "%",
+        vk: 0x35,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "6",
+        shifted: "^",
+        vk: 0x36,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "7",
+        shifted: "&",
+        vk: 0x37,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "8",
+        shifted: "*",
+        vk: 0x38,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "9",
+        shifted: "(",
+        vk: 0x39,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "0",
+        shifted: ")",
+        vk: 0x30,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "-",
+        shifted: "_",
+        vk: 0xBD,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "=",
+        shifted: "+",
+        vk: 0xBB,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "Bksp",
+        shifted: "Bksp",
+        vk: VK_BACK,
+        width: 56.0,
+    },
+];
+
+const ROW_QWERTY: &[KeyCap] = &[
+    KeyCap {
+        normal: "q",
+        shifted: "Q",
+        vk: 0x51,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "w",
+        shifted: "W",
+        vk: 0x57,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "e",
+        shifted: "E",
+        vk: 0x45,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "r",
+        shifted: "R",
+        vk: 0x52,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "t",
+        shifted: "T",
+        vk: 0x54,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "y",
+        shifted: "Y",
+        vk: 0x59,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "u",
+        shifted: "U",
+        vk: 0x55,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "i",
+        shifted: "I",
+        vk: 0x49,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "o",
+        shifted: "O",
+        vk: 0x4F,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "p",
+        shifted: "P",
+        vk: 0x50,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "[",
+        shifted: "{",
+        vk: 0xDB,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "]",
+        shifted: "}",
+        vk: 0xDD,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "\\",
+        shifted: "|",
+        vk: 0xDC,
+        width: 36.0,
+    },
+];
+
+const ROW_HOME: &[KeyCap] = &[
+    KeyCap {
+        normal: "a",
+        shifted: "A",
+        vk: 0x41,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "s",
+        shifted: "S",
+        vk: 0x53,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "d",
+        shifted: "D",
+        vk: 0x44,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "f",
+        shifted: "F",
+        vk: 0x46,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "g",
+        shifted: "G",
+        vk: 0x47,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "h",
+        shifted: "H",
+        vk: 0x48,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "j",
+        shifted: "J",
+        vk: 0x4A,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "k",
+        shifted: "K",
+        vk: 0x4B,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "l",
+        shifted: "L",
+        vk: 0x4C,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: ";",
+        shifted: ":",
+        vk: 0xBA,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "'",
+        shifted: "\"",
+        vk: 0xDE,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "Enter",
+        shifted: "Enter",
+        vk: VK_RETURN,
+        width: 66.0,
+    },
+];
+
+const ROW_BOTTOM: &[KeyCap] = &[
+    KeyCap {
+        normal: "z",
+        shifted: "Z",
+        vk: 0x5A,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "x",
+        shifted: "X",
+        vk: 0x58,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "c",
+        shifted: "C",
+        vk: 0x43,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "v",
+        shifted: "V",
+        vk: 0x56,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "b",
+        shifted: "B",
+        vk: 0x42,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "n",
+        shifted: "N",
+        vk: 0x4E,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: "m",
+        shifted: "M",
+        vk: 0x4D,
+        width: 34.0,
+    },
+    KeyCap {
+        normal: ",",
+        shifted: "<",
+        vk: 0xBC,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: ".",
+        shifted: ">",
+        vk: 0xBE,
+        width: 32.0,
+    },
+    KeyCap {
+        normal: "/",
+        shifted: "?",
+        vk: 0xBF,
+        width: 32.0,
+    },
+];
+
+impl OnScreenKeyboard {
+    /// Emit `Key` events for `vk` wrapped with any latched sticky modifiers,
+    /// then automatically unlatch the modifiers.
+    pub fn press_key(&mut self, vk: u16) -> Vec<InputEvent> {
+        let mut mods = Vec::new();
+        if self.ctrl {
+            mods.push(VK_CONTROL);
+        }
+        if self.alt {
+            mods.push(VK_MENU);
+        }
+        if self.win {
+            mods.push(VK_LWIN);
+        }
+        if self.shift {
+            mods.push(VK_SHIFT);
+        }
+        self.shift = false;
+        self.ctrl = false;
+        self.alt = false;
+        self.win = false;
+        Self::press_combo(&mods, vk)
+    }
+
+    /// Emit `KeyDown` for each modifier, `KeyDown`/`KeyUp` for `vk`, then
+    /// `KeyUp` for each modifier in reverse order.
+    pub fn press_combo(mods: &[u16], vk: u16) -> Vec<InputEvent> {
+        let mut evs = Vec::with_capacity(mods.len() * 2 + 2);
+        for &m in mods {
+            evs.push(InputEvent::Key {
+                code: u32::from(m),
+                down: true,
+            });
+        }
+        evs.push(InputEvent::Key {
+            code: u32::from(vk),
+            down: true,
+        });
+        evs.push(InputEvent::Key {
+            code: u32::from(vk),
+            down: false,
+        });
+        for &m in mods.iter().rev() {
+            evs.push(InputEvent::Key {
+                code: u32::from(m),
+                down: false,
+            });
+        }
+        evs
+    }
+
+    /// Render the touch-friendly On-Screen Keyboard dock and return any emitted
+    /// `InputEvent`s.
+    pub fn render(&mut self, ui: &mut egui::Ui, mode: PointerMode) -> Vec<InputEvent> {
+        let mut out = Vec::new();
+        let key_h = 28.0;
+
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            // Action / shortcut / tablet mouse bar.
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_sized([42.0, key_h], egui::Button::new("Esc"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_ESCAPE));
+                }
+                if ui
+                    .add_sized([42.0, key_h], egui::Button::new("Tab"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_TAB));
+                }
+                if ui.selectable_label(self.show_fn, "Fn").clicked() {
+                    self.show_fn = !self.show_fn;
+                }
+                ui.separator();
+                if ui.small_button("Ctrl+C").clicked() {
+                    out.extend(Self::press_combo(&[VK_CONTROL], 0x43));
+                }
+                if ui.small_button("Ctrl+V").clicked() {
+                    out.extend(Self::press_combo(&[VK_CONTROL], 0x56));
+                }
+                if ui.small_button("Ctrl+Z").clicked() {
+                    out.extend(Self::press_combo(&[VK_CONTROL], 0x5A));
+                }
+                if ui.small_button("Alt+Tab").clicked() {
+                    out.extend(Self::press_combo(&[VK_MENU], VK_TAB));
+                }
+                if ui.small_button("Win+D").clicked() {
+                    out.extend(Self::press_combo(&[VK_LWIN], 0x44));
+                }
+                ui.separator();
+                for (lbl, vk) in [
+                    ("Home", VK_HOME),
+                    ("End", VK_END),
+                    ("PgUp", VK_PRIOR),
+                    ("PgDn", VK_NEXT),
+                    ("Del", VK_DELETE),
+                ] {
+                    if ui.small_button(lbl).clicked() {
+                        out.extend(self.press_key(vk));
+                    }
+                }
+                if mode == PointerMode::Trackpad {
+                    ui.separator();
+                    if ui.small_button("L-Click").clicked() {
+                        out.push(InputEvent::MouseClick { button: 0 });
+                    }
+                    if ui.small_button("R-Click").clicked() {
+                        out.push(InputEvent::MouseClick { button: 1 });
+                    }
+                    if ui.small_button("Scr Up").clicked() {
+                        out.push(InputEvent::MouseScroll { dx: 0, dy: 120 });
+                    }
+                    if ui.small_button("Scr Dn").clicked() {
+                        out.push(InputEvent::MouseScroll { dx: 0, dy: -120 });
+                    }
+                }
+            });
+
+            if self.show_fn {
+                ui.horizontal_wrapped(|ui| {
+                    for i in 1u16..=12 {
+                        let vk = 0x6F + i; // F1 = 0x70 .. F12 = 0x7B
+                        if ui
+                            .add_sized([36.0, key_h], egui::Button::new(format!("F{i}")))
+                            .clicked()
+                        {
+                            out.extend(self.press_key(vk));
+                        }
+                    }
+                });
+            }
+
+            // Number + QWERTY + Home rows.
+            for row in [ROW_NUMS, ROW_QWERTY, ROW_HOME] {
+                ui.horizontal(|ui| {
+                    for k in row {
+                        let lbl = if self.shift { k.shifted } else { k.normal };
+                        if ui
+                            .add_sized([k.width, key_h], egui::Button::new(lbl))
+                            .clicked()
+                        {
+                            out.extend(self.press_key(k.vk));
+                        }
+                    }
+                });
+            }
+
+            // Bottom letter row + Shift + Up arrow.
+            ui.horizontal(|ui| {
+                let shift_btn = egui::Button::new("Shift").selected(self.shift);
+                if ui.add_sized([54.0, key_h], shift_btn).clicked() {
+                    self.shift = !self.shift;
+                }
+                for k in ROW_BOTTOM {
+                    let lbl = if self.shift { k.shifted } else { k.normal };
+                    if ui
+                        .add_sized([k.width, key_h], egui::Button::new(lbl))
+                        .clicked()
+                    {
+                        out.extend(self.press_key(k.vk));
+                    }
+                }
+                if ui
+                    .add_sized([34.0, key_h], egui::Button::new("^"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_UP));
+                }
+            });
+
+            // Modifiers + Spacebar + Left/Down/Right arrows.
+            ui.horizontal(|ui| {
+                let ctrl_btn = egui::Button::new("Ctrl").selected(self.ctrl);
+                if ui.add_sized([48.0, key_h], ctrl_btn).clicked() {
+                    self.ctrl = !self.ctrl;
+                }
+                let win_btn = egui::Button::new("Win").selected(self.win);
+                if ui.add_sized([44.0, key_h], win_btn).clicked() {
+                    self.win = !self.win;
+                }
+                let alt_btn = egui::Button::new("Alt").selected(self.alt);
+                if ui.add_sized([44.0, key_h], alt_btn).clicked() {
+                    self.alt = !self.alt;
+                }
+                if ui
+                    .add_sized([180.0, key_h], egui::Button::new("Space"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_SPACE));
+                }
+                if ui
+                    .add_sized([34.0, key_h], egui::Button::new("<"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_LEFT));
+                }
+                if ui
+                    .add_sized([34.0, key_h], egui::Button::new("v"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_DOWN));
+                }
+                if ui
+                    .add_sized([34.0, key_h], egui::Button::new(">"))
+                    .clicked()
+                {
+                    out.extend(self.press_key(VK_RIGHT));
+                }
+            });
+        });
+
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sticky_modifiers_wrap_and_auto_release() {
+        let mut osk = OnScreenKeyboard {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        let evs = osk.press_key(0x43); // 'C'
+        assert!(!osk.ctrl && !osk.shift);
+        assert_eq!(evs.len(), 6);
+        assert!(matches!(
+            evs[0],
+            InputEvent::Key {
+                code: 0x11,
+                down: true
+            }
+        ));
+        assert!(matches!(
+            evs[1],
+            InputEvent::Key {
+                code: 0x10,
+                down: true
+            }
+        ));
+        assert!(matches!(
+            evs[2],
+            InputEvent::Key {
+                code: 0x43,
+                down: true
+            }
+        ));
+        assert!(matches!(
+            evs[3],
+            InputEvent::Key {
+                code: 0x43,
+                down: false
+            }
+        ));
+        assert!(matches!(
+            evs[4],
+            InputEvent::Key {
+                code: 0x10,
+                down: false
+            }
+        ));
+        assert!(matches!(
+            evs[5],
+            InputEvent::Key {
+                code: 0x11,
+                down: false
+            }
+        ));
+    }
+
+    #[test]
+    fn trackpad_relative_delta_clamps_to_remote_bounds() {
+        let mut ps = PointerState::default();
+        let ev1 = ps.apply_trackpad_delta(10_000.0, -10_000.0, (1920, 1080));
+        assert!(matches!(ev1, InputEvent::MouseMove { x: 1919, y: 0 }));
+        let ev2 = ps.apply_trackpad_delta(-10_000.0, 10_000.0, (1920, 1080));
+        assert!(matches!(ev2, InputEvent::MouseMove { x: 0, y: 1079 }));
+    }
+
+    #[test]
+    fn touch_release_classifies_tap_hold_and_swipe() {
+        let p0 = egui::pos2(100.0, 100.0);
+        let p_near = egui::pos2(103.0, 102.0);
+        let p_far = egui::pos2(100.0, 160.0);
+
+        let tap = PointerState::classify_touch_release(
+            p0,
+            p_near,
+            (500, 500),
+            (505, 503),
+            Duration::from_millis(80),
+            false,
+        );
+        assert!(matches!(tap, Some(InputEvent::TouchTap { x: 505, y: 503 })));
+
+        let hold = PointerState::classify_touch_release(
+            p0,
+            p_near,
+            (500, 500),
+            (505, 503),
+            Duration::from_millis(600),
+            false,
+        );
+        assert!(matches!(
+            hold,
+            Some(InputEvent::TouchHold { x: 500, y: 500 })
+        ));
+
+        let swipe = PointerState::classify_touch_release(
+            p0,
+            p_far,
+            (500, 500),
+            (500, 620),
+            Duration::from_millis(120),
+            false,
+        );
+        assert!(matches!(
+            swipe,
+            Some(InputEvent::TouchSwipe {
+                x0: 500,
+                y0: 500,
+                x1: 500,
+                y1: 620
+            })
+        ));
+
+        // If long-press already fired while held, release emits nothing.
+        assert!(PointerState::classify_touch_release(
+            p0,
+            p_near,
+            (500, 500),
+            (500, 500),
+            Duration::from_millis(700),
+            true,
+        )
+        .is_none());
+    }
+}
