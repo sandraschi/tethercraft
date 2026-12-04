@@ -1,28 +1,25 @@
-# TetherCraft v0.13.0 - Multi-session tabs, ConPTY terminal, live quality, auto-clip, WoL & LAN discovery
+# TetherCraft v0.14.0 - iPad/iOS C-ABI library, Board Scan LAN + Wake, bidirectional chat & image clipboard
 
-Major feature release closing five core daily-driver gaps vs RustDesk while
-staying 100% pure Rust (MIT OR Apache-2.0) on one unified GUI + CLI + MCP bus.
+Pure-Rust remote desktop (`tethercraft.exe` + `tethercraft-mcp.exe` + new
+`tethercraft-ffi` C-ABI static library for SwiftUI / Apple `VideoToolbox`
+iPadOS & iOS controllers).
 
-## What's new in v0.13.0
+## What's new in v0.14.0
 
-- **Simultaneous Multi-Session Tabs**: Stay connected to multiple hosts at once
-  over TCP or QUIC/UDP, switch tabs in one click without reconnecting, drain
-  background frames cleanly, and open more peers with `+ New Session`.
-- **Interactive Windows ConPTY Remote Terminal**: Real Windows Pseudo Console
-  shell (`TermOpen`/`TermData`/`TermClose`, gated by `Permission::Terminal`,
-  audited) with a toggleable `Terminal` dock in the Session toolbar (`Ctrl+C`,
-  `Clear`, ANSI-stripped monospace output).
-- **Live Video Quality Presets**: Switch `Quality: Best (60fps/12Mbps) |
-  Balanced (30fps/6Mbps) | Low (15fps/1.5Mbps)` live from the Session toolbar
-  without reconnecting (reconfigures both zero-copy D3D11 NVENC and CPU H.264).
-- **Auto-Clipboard Sync**: Toggle `Auto Clip` in the Session toolbar to sync
-  local clipboard changes to the host automatically (loop-free hash check).
-- **Streaming Large File Transfers (256 MiB + Progress Bar)**: Lifted the 8 MiB
-  upload cap to 256 MiB with chunked disk streaming and a live progress bar in
-  the two-pane File Manager.
-- **Wake-on-LAN & LAN Discovery**: `tethercraft wake <MAC>` sends 102-byte UDP
-  magic packets; `tethercraft host` answers UDP port 21121 LAN discovery probes
-  and `tethercraft discover [--json]` lists LAN hosts.
+- **`tethercraft-ffi` C-ABI static library for iPadOS / iOS**: Lean Rust crate
+  (`crates/tethercraft-ffi`, `include/tethercraft_ffi.h`, zero OpenH264/GUI/SQLite
+  bloat) delivering QUIC/UDP + E2E sessions, raw H.264 Annex-B NALs for Apple
+  `VTDecompressionSession`, decoded PCM16 audio for `AVAudioEngine`, and full
+  touch/mouse/keyboard/quality input.
+- **Board `Scan LAN` + `Wake (WoL)`**: Discover LAN TetherCraft hosts directly
+  from the Board sidebar and add them in one click (`quic://<ip>:<port>`), plus
+  send Wake-on-LAN magic packets from an inline MAC field.
+- **Bidirectional Host <-> Controller Chat**: Host panel now shows incoming
+  controller messages and lets the local host user reply straight back to the
+  controller's Chat dock.
+- **PNG Image Clipboard**: Push local clipboard images (`Send Img`) to the host
+  clipboard over `MessageKind::ClipboardImage` (4 MiB PNG cap, gated by
+  `Permission::Clipboard`).
 
 ## Install (any Windows PC, no checkout, no toolchain)
 
@@ -33,4 +30,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 
 SHA256-verified, per-user (PATH + Start Menu). Or download `tethercraft.exe` /
-`tethercraft-0.13.0-setup.exe` directly from the assets below.
+`tethercraft-0.14.0-setup.exe` directly from the assets below.

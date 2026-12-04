@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.0 - 2026-12-04
+
+- **iPadOS / iOS C-ABI Static Library (`crates/tethercraft-ffi`)**:
+  New lean workspace crate (`staticlib` + `include/tethercraft_ffi.h`, zero
+  OpenH264/GUI/SQLite dependencies) exposing `tether_connect` (QUIC/UDP or TCP
+  with pinned Ed25519 keys + SPAKE2 + ChaCha20-Poly1305 E2E), `tether_next_frame`
+  (raw Annex-B H.264 NALs for Apple `VideoToolbox` + decoded PCM16 audio for
+  `AVAudioEngine`), touch/mouse/keyboard/quality FFI, `tether_rtt_us`, and
+  `tether_disconnect`, verified end-to-end over QUIC.
+- **Board `Scan LAN` + `Wake (WoL)` UI**:
+  Board sidebar adds a `Scan LAN` button (background UDP 21121 discovery with
+  1-click `+` prefill into the Add Peer modal) and an inline MAC `Wake` button
+  sending 102-byte Wake-on-LAN magic packets.
+- **Bidirectional Host <-> Controller Chat**:
+  `HostPanel` displays incoming controller chat messages and provides an inline
+  reply input (`SessionControl.chat_out`) streamed back to the controller's
+  Chat dock.
+- **PNG Image Clipboard**:
+  Added `get_image_png`/`set_image_png` (4 MiB PNG cap, zero extra crates),
+  `Send Img` button in Session toolbar, and `MessageKind::ClipboardImage` host
+  enforcement (`Permission::Clipboard`).
+- Gates green across all 13 crates (`fmt`, `clippy --all-features -- -D warnings`,
+  full workspace tests including `tethercraft-ffi` QUIC C-ABI loopback).
+
 ## 0.13.0 - 2026-12-04
 
 - **Simultaneous Multi-Session Tabs** (`crates/tethercraft-app/src/ui.rs`):
