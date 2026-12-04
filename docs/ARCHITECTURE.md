@@ -10,36 +10,46 @@ MCP server.
 |---|---|---|
 | `tethercraft-core` | L1 | Permissions, peer tiers (R2), onboarding state (R1), scam shield (R4), risk scoring (R5), evidence bundle (R6), audit events |
 | `tethercraft-proto` | L1 | Native versioned wire envelope (`serde` + `postcard`), Tier 1-2 message kinds, strict parser bounds |
-| `tethercraft-net` | L1 | Ed25519 identity + 8-word fingerprints, SPAKE2 PAKE handshake, ChaCha20-Poly1305 E2E session cipher, relay client, RPC helpers |
-| `tethercraft-capture` | L1 | Persistent Windows Graphics Capture (`WgcStream` / `CaptureStream`) + one-shot `grab_primary` |
-| `tethercraft-codec` | L1 | Vendored Cisco OpenH264 (`H264Encoder` / `H264Decoder`, BGRA/RGBA -> reused `YUVBuffer`, `ScreenContentRealTime`), recording format |
+| `tethercraft-net` | L1 | Ed25519 identity + 8-word fingerprints, SPAKE2 PAKE handshake, ChaCha20-Poly1305 E2E session cipher (control + explicit-nonce media lanes), QUIC/UDP (`quinn` + `rustls` ring, Ed25519 cert pinning), 4:1 IMA-ADPCM audio codec, relay client, RPC helpers |
+| `tethercraft-capture` | L1 | Persistent Windows Graphics Capture (`WgcStream`), zero-copy GPU texture callback (`WgcGpuStream`), multi-monitor enumeration, WASAPI loopback capture & speaker playback (`audio.rs`) |
+| `tethercraft-codec` | L1 | Windows Media Foundation hardware H.264 MFT (`mft.rs`, NVENC/AMF/QSV), zero-copy D3D11 VideoProcessor -> MFT (`mft_d3d11.rs`), vendored Cisco OpenH264 software fallback (`h264.rs`), `.tetherrec` recording |
 | `tethercraft-input` | L1 | Input event types and bounds validation |
-| `tethercraft-host` | L1 | Host session loop, frame pump, per-message policy enforcement, enigo injection, jailed file manager, exec, power, TCP tunnels, chat |
+| `tethercraft-host` | L1 | Host session loop (TCP + QUIC), `ZeroCopyPump` (WGC -> D3D11 -> NVENC with CPU/mask fallback), 20 ms IMA-ADPCM audio pump, per-message policy enforcement, enigo injection, clipboard, jailed file manager, exec, power, TCP tunnels, chat, health probe |
 | `tethercraft-server` | L1 | Self-hosted rendezvous + relay server (`await_bridge`, `bridge`, `check`, `claim` opaque byte pipe) |
 | `tethercraft-store` | L1 | SQLite address book (pinned keys, tiers, aliases), settings, audit log |
 | `tethercraft-mcp` | L2 | Stateful stdio MCP server over live sessions (confirm-gated mutating tools, audited) |
-| `tethercraft-app` | L2/L3 | Main binary: CLI verbs, headless controller, host/server/service runners, and egui controller window (Board, Session, Help) |
-| `tethercraft-probe` | L2 | Lean musl-compatible headless controller for cross-OS Linux -> Windows testing (no GUI/codec/capture deps) |
+| `tethercraft-app` | L2/L3 | Main binary: CLI verbs, headless controller, dual-stack TCP+QUIC host, server/service runners, and egui controller window (Board + Address Book CRUD, Session toolbar + RTT badge, two-pane File Manager, Help) |
+| `tethercraft-probe` | L2 | Lean musl-compatible headless controller for cross-OS Linux -> Windows testing (no GUI/codec/capture/QUIC deps) |
 
 ## Session crypto and transport flow
 
 1. **Identity + TOFU**: Each host holds a persistent Ed25519 keypair (8-word fingerprint). Known peers pin the key; mismatches fail closed (`Denied`). First contact records the key with an out-of-band verification warning (CLI stderr + GUI `TofuNotice` banner).
-2. **SPAKE2 PAKE**: Controller and host authenticate the password via SPAKE2 over Ed25519 with explicit `OtpProof` confirmation and host-side login rate limiting. No password hash or guessable challenge crosses the wire.
-3. **End-to-end ChaCha20-Poly1305 AEAD**: Immediately after `OtpProof` and before `SessionStart`, both sides derive independent directional 256-bit keys via SHA-256 bound to the SPAKE2 shared secret and both Ed25519 device public keys (`k_c2h`, `k_h2c`). Every subsequent envelope is encrypted and authenticated with strictly monotonic per-direction nonces.
-4. **Full-duplex split**: `SessionStream::clone_session()` shares directional `Arc<Mutex<DirCipher>>` state across the reader and writer threads on both host and controller so nonce reuse is structurally impossible.
-5. **NAT relay (`--via`)**: When direct dial is unavailable, host and controller pair via `tethercraft-server` using one-time claim tokens. Because E2E encryption runs inside `SessionStream`, the relay only pipes opaque ciphertext and cannot read or tamper with frames, input, files, or exec.
+2. **Dual-stack TCP + QUIC/UDP**: `tethercraft host` binds both TCP and QUIC/UDP on the same port (default `21120`). Controllers dial TCP with `host:21120` or QUIC/UDP with `quic://host:21120` (or the GUI Connect modal checkbox). Over QUIC, TLS 1.3 carries a pure-Rust self-signed Ed25519 X.509 certificate pinned directly to the host's device key.
+3. **SPAKE2 PAKE**: Controller and host authenticate the password via SPAKE2 over Ed25519 with explicit `OtpProof` confirmation and host-side login rate limiting. No password hash or guessable challenge crosses the wire.
+4. **End-to-end ChaCha20-Poly1305 AEAD**: Immediately after `OtpProof` and before `SessionStart`, both sides derive independent directional 256-bit keys via SHA-256 bound to the SPAKE2 shared secret and both Ed25519 device public keys (`k_c2h`, `k_h2c`). Ordered control frames use sequential nonces (`[0,0,0,0] || seq`); unordered QUIC media lanes (datagrams and uni-streams) use mathematically disjoint explicit nonces (`b"MEDI" || seq`).
+5. **QUIC multi-lane demux**: Reliable bidirectional stream for handshake/input/files/clipboard/control; independent unidirectional streams for `FrameH264` video (zero head-of-line blocking against input/audio); unreliable QUIC datagrams (RFC 9221) for 4:1 IMA-ADPCM `AudioFrame` packets (`967 B <= MTU`).
+6. **Full-duplex split**: `SessionStream::clone_session()` shares directional `Arc<Mutex<DirCipher>>` state across the reader and writer threads on both host and controller so nonce reuse is structurally impossible.
+7. **NAT relay (`--via`)**: When direct dial is unavailable, host and controller pair via `tethercraft-server` using one-time claim tokens. Because E2E encryption runs inside `SessionStream`, the relay only pipes opaque ciphertext and cannot read or tamper with frames, input, files, or exec.
 
-## Video capture and frame pump pipeline
+## Video capture, zero-copy GPU encode, and audio pipeline
 
 ```
-WGC (OS compositor, BGRA8)
-  -> WgcStream single latest-frame slot (pre-encode drop on backpressure)
-  -> spawn_pump (deadline-paced fps grid)
-  -> H264Encoder::encode_bgra (reused YUVBuffer, ScreenContentRealTime, Complexity::Low)
-  -> bounded mpsc::sync_channel(2) (never drops post-encode H.264 NALs)
-  -> serve loop (5 ms incoming poll slice, immediate input wakeup)
-  -> SessionStream (ChaCha20-Poly1305 AEAD) -> TCP / Relay
-  -> Controller StreamDecoder (OpenH264 -> RGBA) -> egui texture
+Zero-copy GPU fast path (Windows live H.264 + hardware MFT):
+  WGC (OS compositor, ID3D11Texture2D BGRA8 in VRAM)
+    -> WgcGpuStream (zero staging texture, zero CPU DMA)
+    -> D3D11 VideoProcessorBlt (BGRA8 -> NV12 directly in VRAM)
+    -> MFCreateDXGISurfaceBuffer + IMFDXGIDeviceManager
+    -> Windows Media Foundation H.264 MFT (NVENC / AMF / Quick Sync)
+    -> bounded mpsc::sync_channel(2) -> SessionStream (QUIC uni-stream / TCP)
+    -> Controller StreamDecoder (OpenH264 -> RGBA) -> egui texture
+
+CPU fallback path (non-HW GPU, synthetic frames, or R4/R5 privacy mask):
+  WgcStream (BGRA8) -> H264Encoder (MFT or vendored OpenH264) -> SessionStream
+
+Remote system audio (Windows WASAPI, Permission::Audio):
+  WASAPI Loopback -> 20 ms chunks -> 4:1 IMA-ADPCM (967 B stereo 48 kHz)
+    -> SessionStream (QUIC unreliable datagram / TCP)
+    -> Controller decode_audio_frame_pcm -> WASAPI AUTOCONVERTPCM speaker
 ```
 
 Measured on Goliath (real 1920x1080 desktop, release build, loopback): 32.5 fps end-to-end (incl. handshake and WGC startup), ~485 B/frame average on desktop content, 0 codec fallbacks. See [BENCH.md](BENCH.md).

@@ -6,8 +6,9 @@
 
 Pure-Rust remote desktop: one `tethercraft.exe` for GUI, CLI, host, and relay server, plus a confirm-gated MCP bridge for agents. Native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions, no driver, no cloud account.
 
-- **See the other PC** in a RustDesk-style peer kanban (Ready / First contact / Needs an address), with skins and backdrops.
-- **Control it** with keyboard, mouse, touch, clipboard, files, terminal, tunnels, power, and chat - every action permission-gated and audited.
+- **See the other PC** in a RustDesk-style peer kanban (Ready / First contact / Needs an address) with full Address Book CRUD, live Session toolbar (transport/RTT badge, monitor switcher, audio mute, clipboard, two-pane File Manager, zoom), and skins/backdrops.
+- **Stream fast** over dual-stack TCP or **QUIC/UDP** (`quic://`) with zero-copy WGC -> D3D11 VideoProcessor -> hardware H.264 MFT (NVENC/AMF/QSV, automatic OpenH264 fallback) and live WASAPI system audio compressed 4:1 via IMA-ADPCM into single QUIC datagrams.
+- **Control it** with keyboard, mouse, touch, bidirectional clipboard, files, terminal, tunnels, power, health probe, and chat - every action permission-gated and audited.
 - **Reach it anywhere** over LAN, Tailscale, or the self-hosted E2E relay (`--via`).
 
 ## Install (one command, no checkout, no toolchain)
@@ -37,7 +38,7 @@ Compare the fingerprint words both ends print: that comparison *is* the trust. D
 
 ## Status in one paragraph
 
-Live today: E2E-encrypted sessions (32.5 fps 1080p H.264 loopback measured), GUI with Board/Session/Chat/Settings/Help sections, in-window dial with TOFU banner, Windows host service, relay with one-time-token pairing, stateful MCP. Honest gaps: hardware encode, two-machine LAN bench, logon-screen/UAC flows (need a Winlogon helper - see [docs/FEATURES.md](docs/FEATURES.md)). Measured numbers: [docs/BENCH.md](docs/BENCH.md).
+Live today (`v0.12.0`): dual-stack TCP + QUIC/UDP E2E-encrypted sessions, zero-copy WGC -> D3D11 -> NVENC/AMF/QSV hardware H.264 (with vendored OpenH264 fallback, 32.5 fps 1080p loopback measured), live WASAPI system audio (4:1 IMA-ADPCM in QUIC datagrams), multi-monitor switching, bidirectional clipboard, GUI with Board + Address Book CRUD, Session toolbar + live QUIC RTT badge, two-pane File Manager, Chat, Settings, and 9-topic Help, Windows host service, relay with one-time-token pairing, and stateful MCP. Honest gaps: two-machine LAN glass-to-glass bench, logon-screen/UAC flows (need a Winlogon helper - see [docs/FEATURES.md](docs/FEATURES.md)), and Tier 5 gaming input (relative mouse, gamepad passthrough). Measured numbers: [docs/BENCH.md](docs/BENCH.md).
 
 ## Where to read next
 
