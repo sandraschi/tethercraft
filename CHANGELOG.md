@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0 - 2026-12-04
+
+- **Simultaneous Multi-Session Tabs** (`crates/tethercraft-app/src/ui.rs`):
+  Keep multiple live TCP/QUIC remote sessions open at once (`ParkedSession`),
+  switch between tabs in one click without reconnecting, drain background
+  frames so parked hosts never back up, open additional peers via
+  `+ New Session`, and automatically promote the next tab when closing one.
+- **Interactive Windows ConPTY Remote Terminal** (`crates/tethercraft-host/src/conpty.rs`):
+  Native Windows Pseudo Console (`CreatePseudoConsole` + `STARTUPINFOEXW` +
+  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`) wired to `TermOpen`/`TermData`/`TermClose`
+  (gated by `Permission::Terminal`, audited) plus a GUI `Terminal` dock with
+  ANSI stripping, command input, `Ctrl+C`, and `Clear`.
+- **Live Video Quality Presets & Auto-Clipboard Sync**:
+  `Quality: Best (60fps/12Mbps) | Balanced (30fps/6Mbps) | Low (15fps/1.5Mbps)`
+  in the Session toolbar dynamically reconfigures `ZeroCopyPump` and CPU H.264
+  pumps live (`MessageKind::QualitySet`); `Auto Clip` polls local clipboard
+  every 600 ms with loop-free hash checking.
+- **Streaming Large File Transfers (256 MiB + Progress Bar)**:
+  Raised `MAX_TRANSFER_BYTES` to 256 MiB and streamed `FileUpload` from disk in
+  chunks with a live `egui::ProgressBar` in the two-pane File Manager.
+- **Wake-on-LAN & Zero-Config LAN Discovery** (`crates/tethercraft-net/src/lan.rs`):
+  102-byte UDP WoL magic packets (`tethercraft wake <MAC>`) and UDP port 21121
+  LAN discovery (`tethercraft host` beacon + `tethercraft discover [--json]`).
+- Gates green: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  and full workspace test suite (including live ConPTY, LAN discovery/WoL, and
+  multi-session tab tests).
+
 ## 0.12.1 - 2026-12-04
 
 - **Switchable Pointer Mode (`Input: Mouse | Touch | Trackpad`)** in the

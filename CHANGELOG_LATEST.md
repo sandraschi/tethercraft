@@ -1,25 +1,28 @@
-# TetherCraft v0.12.1 - Mouse/Touch/Trackpad modes & On-Screen Keyboard
+# TetherCraft v0.13.0 - Multi-session tabs, ConPTY terminal, live quality, auto-clip, WoL & LAN discovery
 
-Patch release on top of `v0.12.0` adding tablet and touchscreen ergonomics for
-keyboardless Windows tablets / Surface devices and future iPad controllers.
+Major feature release closing five core daily-driver gaps vs RustDesk while
+staying 100% pure Rust (MIT OR Apache-2.0) on one unified GUI + CLI + MCP bus.
 
-## What's new in v0.12.1
+## What's new in v0.13.0
 
-- **Switchable Pointer Mode (`Input: Mouse | Touch | Trackpad`)** in the
-  Session toolbar:
-  - **Mouse**: direct absolute desktop cursor.
-  - **Touch**: tap = `TouchTap`, 450 ms hold = `TouchHold` (right-click),
-    drag = `TouchSwipe`.
-  - **Trackpad**: relative finger drag moves a visible virtual cursor overlay
-    without your finger covering the target; tap = left-click, hold = right-click.
-- **Touch-friendly On-Screen Keyboard (`Keyboard` button)**:
-  - Full QWERTY + number/symbol rows with live shifted labels, `Bksp`, `Enter`,
-    `Space`, and arrow keys.
-  - Sticky `Shift`, `Ctrl`, `Alt`, and `Win` modifiers (latch visually and
-    auto-release after the next key press).
-  - `Esc`, `Tab`, toggleable `Fn` (`F1`-`F12`) row, `Home`/`End`/`PgUp`/`PgDn`/`Del`,
-    one-tap shortcuts (`Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Alt+Tab`, `Win+D`), and
-    dedicated Trackpad `L-Click`, `R-Click`, `Scr Up`, `Scr Dn` buttons.
+- **Simultaneous Multi-Session Tabs**: Stay connected to multiple hosts at once
+  over TCP or QUIC/UDP, switch tabs in one click without reconnecting, drain
+  background frames cleanly, and open more peers with `+ New Session`.
+- **Interactive Windows ConPTY Remote Terminal**: Real Windows Pseudo Console
+  shell (`TermOpen`/`TermData`/`TermClose`, gated by `Permission::Terminal`,
+  audited) with a toggleable `Terminal` dock in the Session toolbar (`Ctrl+C`,
+  `Clear`, ANSI-stripped monospace output).
+- **Live Video Quality Presets**: Switch `Quality: Best (60fps/12Mbps) |
+  Balanced (30fps/6Mbps) | Low (15fps/1.5Mbps)` live from the Session toolbar
+  without reconnecting (reconfigures both zero-copy D3D11 NVENC and CPU H.264).
+- **Auto-Clipboard Sync**: Toggle `Auto Clip` in the Session toolbar to sync
+  local clipboard changes to the host automatically (loop-free hash check).
+- **Streaming Large File Transfers (256 MiB + Progress Bar)**: Lifted the 8 MiB
+  upload cap to 256 MiB with chunked disk streaming and a live progress bar in
+  the two-pane File Manager.
+- **Wake-on-LAN & LAN Discovery**: `tethercraft wake <MAC>` sends 102-byte UDP
+  magic packets; `tethercraft host` answers UDP port 21121 LAN discovery probes
+  and `tethercraft discover [--json]` lists LAN hosts.
 
 ## Install (any Windows PC, no checkout, no toolchain)
 
@@ -30,4 +33,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 
 SHA256-verified, per-user (PATH + Start Menu). Or download `tethercraft.exe` /
-`tethercraft-0.12.1-setup.exe` directly from the assets below.
+`tethercraft-0.13.0-setup.exe` directly from the assets below.
