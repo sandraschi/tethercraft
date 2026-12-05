@@ -1,5 +1,6 @@
 //! Device keys (Ed25519), fingerprint words, SPAKE2 PAKE, pinned-key transport config.
 
+pub mod allowlist;
 pub mod audio_codec;
 pub mod lan;
 #[cfg(feature = "quic")]
@@ -7,6 +8,7 @@ pub mod quic;
 pub mod rpc;
 pub mod sealed;
 pub mod session;
+pub mod totp;
 pub mod update;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
