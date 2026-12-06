@@ -2669,7 +2669,9 @@ impl ControllerUi {
                     }
                 }
             }
-            crate::osk::PointerMode::Touch | crate::osk::PointerMode::Trackpad => {
+            crate::osk::PointerMode::Touch
+            | crate::osk::PointerMode::Trackpad
+            | crate::osk::PointerMode::RelMouse => {
                 let evs = self
                     .pointer_state
                     .poll_canvas(ctx, self.pointer_mode, rect, remote);

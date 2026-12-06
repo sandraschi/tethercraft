@@ -91,6 +91,11 @@ enum Cmd {
         #[arg(long, default_value_t = 1200)]
         timeout_ms: u64,
     },
+    /// Generate or verify RFC 6238 TOTP (2FA) secrets and 6-digit codes.
+    Totp {
+        #[command(subcommand)]
+        op: TotpOp,
+    },
     Files {
         #[command(subcommand)]
         op: FilesOp,
@@ -173,6 +178,9 @@ enum Cmd {
         fake_frames: bool,
         #[arg(long, default_value_t = "h264".to_string())]
         codec: String,
+        /// Restrict incoming direct connections to these IPs or CIDRs (repeatable, e.g. 192.168.1.0/24 or 100.64.0.0/10).
+        #[arg(long = "allow-ip")]
+        allow_ip: Vec<String>,
         #[arg(long)]
         pin_key: Option<String>,
         #[arg(long)]
@@ -258,6 +266,17 @@ enum BookOp {
     Demote {
         peer: String,
     },
+}
+
+#[derive(Subcommand)]
+enum TotpOp {
+    /// Generate a fresh Base32 TOTP secret and otpauth:// URI.
+    Generate {
+        #[arg(long, default_value = "host")]
+        account: String,
+    },
+    /// Verify a 6-digit TOTP code against a Base32 secret.
+    Verify { secret: String, code: String },
 }
 
 #[derive(Subcommand)]
@@ -1182,6 +1201,41 @@ fn run() -> Result<(), TetherError> {
             }
             Ok(())
         }
+        Cmd::Totp { op } => {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            match op {
+                TotpOp::Generate { account } => {
+                    let secret = tethercraft_net::totp::generate_totp_secret()?;
+                    let uri = tethercraft_net::totp::otpauth_uri("TetherCraft", &account, &secret);
+                    let code = tethercraft_net::totp::totp_code(&secret, now_secs)?;
+                    print_out(
+                        cli.json,
+                        format!("secret: {secret}\nuri: {uri}\ncurrent code: {code}"),
+                        json!({"secret": secret, "uri": uri, "code": code}),
+                    );
+                    Ok(())
+                }
+                TotpOp::Verify { secret, code } => {
+                    let valid = tethercraft_net::totp::verify_totp(&secret, &code, now_secs)?;
+                    print_out(
+                        cli.json,
+                        if valid {
+                            "valid".to_string()
+                        } else {
+                            "invalid".to_string()
+                        },
+                        json!({"valid": valid}),
+                    );
+                    if !valid {
+                        return Err(TetherError::Denied("invalid TOTP code".to_string()));
+                    }
+                    Ok(())
+                }
+            }
+        }
         Cmd::Files { op } => match op {
             FilesOp::Ls { peer, path } => {
                 let password = load_password(cli.password_file.as_deref())?;
@@ -1790,12 +1844,14 @@ fn run() -> Result<(), TetherError> {
             fps,
             fake_frames,
             codec,
+            allow_ip,
             pin_key,
             identity_file,
             share,
             no_ui,
             secrets_stdin,
         } => {
+            let allowlist = tethercraft_net::allowlist::IpAllowlist::parse(&allow_ip)?;
             if fps == 0 || fps > 60 {
                 return Err(TetherError::Invalid("fps must be 1..=60".to_string()));
             }
@@ -1985,6 +2041,7 @@ fn run() -> Result<(), TetherError> {
                     let q_cfg = cfg.clone();
                     let q_signing = signing.clone();
                     let q_stop = q_cfg.stop.clone();
+                    let q_allow = allowlist.clone();
                     std::thread::spawn(move || {
                         let Ok(q_store) = open_store() else {
                             eprintln!("quic host store open failed");
@@ -1993,7 +2050,12 @@ fn run() -> Result<(), TetherError> {
                         while !q_stop.load(std::sync::atomic::Ordering::Relaxed) {
                             match ql.accept_timeout(std::time::Duration::from_millis(500)) {
                                 Ok(Some(qstream)) => {
-                                    let peer_label = format!("quic:{}", qstream.remote_addr());
+                                    let remote = qstream.remote_addr();
+                                    if !q_allow.allows_ip(remote.ip()) {
+                                        eprintln!("quic refused {remote}: not in --allow-ip");
+                                        continue;
+                                    }
+                                    let peer_label = format!("quic:{remote}");
                                     match tethercraft_net::session::SessionStream::from_quic(
                                         qstream,
                                     )
@@ -2045,7 +2107,24 @@ fn run() -> Result<(), TetherError> {
                     });
                 }
                 loop {
-                    match tethercraft_host::serve::serve_one(&listener, &cfg, &signing, &store) {
+                    let (stream, remote_addr) = match listener.accept() {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            eprintln!("accept error: {e}");
+                            continue;
+                        }
+                    };
+                    if !allowlist.allows_ip(remote_addr.ip()) {
+                        eprintln!("tcp refused {remote_addr}: not in --allow-ip");
+                        continue;
+                    }
+                    match tethercraft_host::serve::serve_stream(
+                        stream,
+                        &remote_addr.to_string(),
+                        &cfg,
+                        &signing,
+                        &store,
+                    ) {
                         Ok(report) => {
                             print_out(
                             json_out,

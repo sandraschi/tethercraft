@@ -42,13 +42,17 @@ pub enum PointerMode {
     /// Relative virtual trackpad for tablets/iPad: drag anywhere moves a visible
     /// remote cursor without covering the target; tap = left click; hold = right click.
     Trackpad,
+    /// Relative mouse delta mode for 3D / FPS gaming: pointer motion emits raw
+    /// `InputEvent::MouseDelta { dx, dy }` instead of absolute screen coordinates.
+    RelMouse,
 }
 
 impl PointerMode {
-    pub const ALL: [PointerMode; 3] = [
+    pub const ALL: [PointerMode; 4] = [
         PointerMode::Mouse,
         PointerMode::Touch,
         PointerMode::Trackpad,
+        PointerMode::RelMouse,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +60,7 @@ impl PointerMode {
             PointerMode::Mouse => "Mouse",
             PointerMode::Touch => "Touch",
             PointerMode::Trackpad => "Trackpad",
+            PointerMode::RelMouse => "Gaming",
         }
     }
 
@@ -66,6 +71,7 @@ impl PointerMode {
             PointerMode::Trackpad => {
                 "Relative trackpad: drag moves cursor, tap=click, hold=right-click"
             }
+            PointerMode::RelMouse => "Relative mouse deltas (3D/FPS gaming mode)",
         }
     }
 }
@@ -231,6 +237,17 @@ impl PointerState {
                             self.hold_fired = true;
                         }
                     }
+                    PointerMode::RelMouse => {
+                        if let Some(prev) = self.last_trackpad_pos {
+                            let d = cur - prev;
+                            let dx = (d.x * TRACKPAD_SENSITIVITY).round() as i32;
+                            let dy = (d.y * TRACKPAD_SENSITIVITY).round() as i32;
+                            if dx != 0 || dy != 0 {
+                                out.push(InputEvent::MouseDelta { dx, dy });
+                            }
+                        }
+                        self.last_trackpad_pos = Some(cur);
+                    }
                     PointerMode::Mouse => {}
                 }
             }
@@ -257,7 +274,7 @@ impl PointerState {
                             out.push(ev);
                         }
                     }
-                    PointerMode::Trackpad => {
+                    PointerMode::Trackpad | PointerMode::RelMouse => {
                         if !self.dragged && !self.hold_fired {
                             out.push(InputEvent::MouseClick { button: 0 });
                         }
