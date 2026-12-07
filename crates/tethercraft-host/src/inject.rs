@@ -51,6 +51,11 @@ pub fn inject_event(ev: &InputEvent) -> Result<(), TetherError> {
     let mut e = backend()?;
     match ev {
         InputEvent::MouseMove { x, y } => e.move_mouse(*x, *y, Coordinate::Abs).map_err(fail)?,
+        InputEvent::MouseDelta { dx, dy } => {
+            if *dx != 0 || *dy != 0 {
+                e.move_mouse(*dx, *dy, Coordinate::Rel).map_err(fail)?;
+            }
+        }
         InputEvent::MouseClick { button } => click(&mut e, *button)?,
         InputEvent::MouseScroll { dx, dy } => {
             if *dx != 0 {
