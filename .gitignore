@@ -8,3 +8,7 @@ dist/
 *.bak.*
 .env
 .DS_Store
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
