@@ -31,40 +31,40 @@ Implemented means proven end to end with a test or a measurement.
 
 | Area | Feature | Tier | Status |
 |---|---|---|---|
-| Session | view and control, view-only, per-permission custom access | 1 | Partial |
-| Session | multi-monitor switch and show-all, restore last monitor on reconnect | 2 | Planned |
+| Session | view and control, view-only, per-permission custom access | 1 | Implemented |
+| Session | multi-monitor switch and show-all, restore last monitor on reconnect | 2 | Partial |
 | Session | scaling modes, quality presets, fps cap, remote resolution change, HiDPI/Retina | 1-2 | Partial |
-| Session | remote cursor, show my cursor, relative mouse mode, stylus | 2-3 | Planned |
-| Session | keyboard modes map / translate / legacy, international layouts, Wayland keyboard | 2-3 | Planned |
+| Session | remote cursor, show my cursor, relative mouse mode, stylus | 2-3 | Partial |
+| Session | keyboard modes map / translate / legacy, international layouts, Wayland keyboard | 2-3 | Partial |
 | Session | configurable session shortcuts | 2 | Planned |
 | Session | Ctrl+Alt+Del / SAS, lock, restart remote, logon-screen access, UAC elevation on demand | 2 | Planned |
 | Session | connect to a specific Windows session; terminal-server sessions | 3 | Planned |
-| Session | tabs or separate windows | 1 | Planned |
+| Session | tabs or separate windows | 1 | Implemented |
 | Session | screenshot | 1 | Implemented |
 | Session | recording (local and host-side storage, visible to host) | 4 | Partial |
 | Video | software codecs VP9 and AV1, hardware H.264/H.265, zero-copy GPU path, 4:4:4 | 1 (one codec), 3 (all) | Partial |
 | Video | virtual display for headless Windows, headless Linux | 4 | Partial |
 | Video | privacy mode incl. multi-monitor; macOS privacy mode | 4 | Partial |
-| Data | clipboard text and images | 1 | Partial |
+| Data | clipboard text and images | 1 | Implemented |
 | Data | clipboard files (copy on one side, paste on the other) | 2 | Partial |
-| Data | file transfer manager: browse, upload, download, resume, folders | 2 | Partial |
-| Data | audio from remote | 2 | Partial |
-| Data | text chat, session notes | 2 | Partial |
+| Data | file transfer manager: browse, upload, download, resume, folders | 2 | Implemented |
+| Data | audio from remote | 2 | Implemented |
+| Data | text chat, session notes | 2 | Implemented |
 | Data | voice call | 4 | Planned |
 | Data | camera view of remote host | 4 | Planned |
 | Data | remote printer (Windows to Windows first) | 4 | Planned |
 | Data | TCP tunnel (port forwarding), RDP over tunnel | 2 | Partial |
-| Data | terminal with PTY, persistent sessions, reconnection buffer | 2 | Partial |
+| Data | terminal with PTY, persistent sessions, reconnection buffer | 2 | Implemented |
 | Access | one-time password (alphanumeric / numeric), permanent password, approve by click, both | 1 | Partial |
 | Access | 2FA (TOTP), trusted devices | 2 | Partial |
-| Access | per-connection and per-user permissions (keyboard, clipboard, file, audio, camera, terminal, printer, tunnel, restart, recording, privacy) | 1-2 | Partial |
-| Access | IP allowlist, LAN discovery, direct IP access | 1 | Planned |
+| Access | per-connection and per-user permissions (keyboard, clipboard, file, audio, camera, terminal, printer, tunnel, restart, recording, privacy) | 1-2 | Implemented |
+| Access | IP allowlist, LAN discovery, direct IP access | 1 | Implemented |
 | Access | audit log with controller attribution | 1 | Implemented |
-| Net | direct LAN and Tailscale/WireGuard addresses | 1 | Partial |
+| Net | direct LAN and Tailscale/WireGuard addresses | 1 | Implemented |
 | Net | rendezvous + relay server (self-hosted, one binary), UDP/TCP hole punching, IPv6, relay fallback, force relay | 3 | Partial |
 | Net | WebSocket transport for proxies and web client; SOCKS5 and HTTP proxy | 3-4 | Planned |
-| Manage | address book with tags, aliases, favourites, recent, discovered | 1 | Partial |
-| Manage | Wake-on-LAN | 1 | Partial |
+| Manage | address book with tags, aliases, favourites, recent, discovered | 1 | Implemented |
+| Manage | Wake-on-LAN | 1 | Implemented |
 | Manage | deployment: config string import/export, silent install, MSI, set/get ID, set password | 2 | Partial |
 | Manage | signed auto-update (metadata signature verified before download) | 4 | Partial |
 | Platform | Windows x64 and ARM64 (controller and host) | 1 | Partial |
