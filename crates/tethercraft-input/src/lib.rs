@@ -6,6 +6,7 @@ use tethercraft_core::TetherError;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum InputEvent {
     MouseMove { x: i32, y: i32 },
+    MouseDelta { dx: i32, dy: i32 },
     MouseClick { button: u8 },
     MouseScroll { dx: i32, dy: i32 },
     Key { code: u32, down: bool },
@@ -19,6 +20,12 @@ pub fn validate(ev: &InputEvent) -> Result<(), TetherError> {
         InputEvent::MouseMove { x, y } => {
             if *x < -100_000 || *x > 100_000 || *y < -100_000 || *y > 100_000 {
                 return Err(TetherError::Invalid("cursor out of range".to_string()));
+            }
+            Ok(())
+        }
+        InputEvent::MouseDelta { dx, dy } => {
+            if dx.abs() > 10_000 || dy.abs() > 10_000 {
+                return Err(TetherError::Invalid("mouse delta out of range".to_string()));
             }
             Ok(())
         }
