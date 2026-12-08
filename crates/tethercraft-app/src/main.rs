@@ -8,6 +8,7 @@ use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, p
 
 mod board;
 mod files_ui;
+mod gamepad_poll;
 #[cfg(test)]
 mod goldens;
 mod help;

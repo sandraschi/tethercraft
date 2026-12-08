@@ -214,6 +214,21 @@ pub unsafe extern "C" fn tether_send_mouse_move(sess: *mut TetherSession, x: i32
 /// # Safety
 /// `sess` must be a live pointer returned by `tether_connect`.
 #[no_mangle]
+pub unsafe extern "C" fn tether_send_mouse_delta(
+    sess: *mut TetherSession,
+    dx: i32,
+    dy: i32,
+) -> i32 {
+    send_input_event(
+        sess,
+        MessageKind::InputEvent,
+        &InputEvent::MouseDelta { dx, dy },
+    )
+}
+
+/// # Safety
+/// `sess` must be a live pointer returned by `tether_connect`.
+#[no_mangle]
 pub unsafe extern "C" fn tether_send_mouse_click(sess: *mut TetherSession, button: u8) -> i32 {
     send_input_event(
         sess,
@@ -283,6 +298,36 @@ pub unsafe extern "C" fn tether_send_key(sess: *mut TetherSession, vk_code: u32,
             code: vk_code,
             down: down != 0,
         },
+    )
+}
+
+/// # Safety
+/// `sess` must be a live pointer returned by `tether_connect`.
+#[no_mangle]
+pub unsafe extern "C" fn tether_send_gamepad(
+    sess: *mut TetherSession,
+    index: u8,
+    buttons: u16,
+    left_trigger: u8,
+    right_trigger: u8,
+    thumb_lx: i16,
+    thumb_ly: i16,
+    thumb_rx: i16,
+    thumb_ry: i16,
+) -> i32 {
+    send_input_event(
+        sess,
+        MessageKind::InputEvent,
+        &InputEvent::Gamepad(tethercraft_input::GamepadState {
+            index,
+            buttons,
+            left_trigger,
+            right_trigger,
+            thumb_lx,
+            thumb_ly,
+            thumb_rx,
+            thumb_ry,
+        }),
     )
 }
 

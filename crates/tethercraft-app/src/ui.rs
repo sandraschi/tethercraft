@@ -139,6 +139,7 @@ pub struct ControllerUi {
     pub show_file_transfer: bool,
     pub file_mgr: FileManagerUi,
     pub pointer_mode: crate::osk::PointerMode,
+    pub gamepad: crate::gamepad_poll::GamepadPoller,
     pointer_state: crate::osk::PointerState,
     pub show_osk: bool,
     pub osk: crate::osk::OnScreenKeyboard,
@@ -178,6 +179,8 @@ pub struct ParkedSession {
 /// Live video quality presets sent to the host via `MessageKind::QualitySet`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QualityPreset {
+    Gaming120,
+    Gaming60,
     Best,
     #[default]
     Balanced,
@@ -185,7 +188,9 @@ pub enum QualityPreset {
 }
 
 impl QualityPreset {
-    pub const ALL: [QualityPreset; 3] = [
+    pub const ALL: [QualityPreset; 5] = [
+        QualityPreset::Gaming120,
+        QualityPreset::Gaming60,
         QualityPreset::Best,
         QualityPreset::Balanced,
         QualityPreset::Low,
@@ -193,6 +198,8 @@ impl QualityPreset {
 
     pub fn label(self) -> &'static str {
         match self {
+            QualityPreset::Gaming120 => "120fps",
+            QualityPreset::Gaming60 => "60fps",
             QualityPreset::Best => "Best",
             QualityPreset::Balanced => "Balanced",
             QualityPreset::Low => "Low",
@@ -201,6 +208,8 @@ impl QualityPreset {
 
     pub fn params(self) -> (u8, u32) {
         match self {
+            QualityPreset::Gaming120 => (120, 40_000),
+            QualityPreset::Gaming60 => (60, 25_000),
             QualityPreset::Best => (60, 12_000),
             QualityPreset::Balanced => (30, 6_000),
             QualityPreset::Low => (15, 1_500),
@@ -961,6 +970,7 @@ impl ControllerUi {
             show_file_transfer: false,
             file_mgr: FileManagerUi::new(),
             pointer_mode: crate::osk::PointerMode::Mouse,
+            gamepad: crate::gamepad_poll::GamepadPoller::new(),
             pointer_state: crate::osk::PointerState::default(),
             show_osk: false,
             osk: crate::osk::OnScreenKeyboard::default(),
@@ -1441,6 +1451,16 @@ impl ControllerUi {
                 .clicked()
             {
                 self.show_osk = !self.show_osk;
+            }
+            let pads = self.gamepad.connected_count();
+            if pads > 0 {
+                ui.label(
+                    egui::RichText::new(format!("Pad:{pads}"))
+                        .small()
+                        .strong()
+                        .color(egui::Color32::from_rgb(80, 220, 140)),
+                )
+                .on_hover_text("Local XInput gamepad(s) forwarding to host");
             }
             ui.separator();
 
@@ -2679,6 +2699,9 @@ impl ControllerUi {
                     let _ = tx.send(ev);
                 }
             }
+        }
+        for g in self.gamepad.poll_changes() {
+            let _ = tx.send(InputEvent::Gamepad(g));
         }
         let events = ctx.input(|i| i.events.clone());
         for ev in events {

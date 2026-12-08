@@ -71,12 +71,24 @@ int32_t tether_next_frame(
 );
 
 int32_t tether_send_mouse_move(TetherSession* sess, int32_t x, int32_t y);
+int32_t tether_send_mouse_delta(TetherSession* sess, int32_t dx, int32_t dy);
 int32_t tether_send_mouse_click(TetherSession* sess, uint8_t button);
 int32_t tether_send_mouse_scroll(TetherSession* sess, int32_t dx, int32_t dy);
 int32_t tether_send_touch_tap(TetherSession* sess, int32_t x, int32_t y);
 int32_t tether_send_touch_hold(TetherSession* sess, int32_t x, int32_t y);
 int32_t tether_send_touch_swipe(TetherSession* sess, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 int32_t tether_send_key(TetherSession* sess, uint32_t vk_code, uint8_t down);
+int32_t tether_send_gamepad(
+    TetherSession* sess,
+    uint8_t index,
+    uint16_t buttons,
+    uint8_t left_trigger,
+    uint8_t right_trigger,
+    int16_t thumb_lx,
+    int16_t thumb_ly,
+    int16_t thumb_rx,
+    int16_t thumb_ry
+);
 int32_t tether_send_quality(TetherSession* sess, uint8_t fps, uint32_t bitrate_kbps);
 
 /** Smoothed QUIC RTT in microseconds (0 over TCP or if NULL). */
