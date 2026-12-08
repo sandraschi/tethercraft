@@ -3,6 +3,21 @@
 use serde::{Deserialize, Serialize};
 use tethercraft_core::TetherError;
 
+/// Standard XInput-compatible gamepad snapshot (16-bit button bitmask + 2 triggers + 4 stick axes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GamepadState {
+    /// Controller slot index (`0..=3`).
+    pub index: u8,
+    /// XInput `wButtons` bitmask (DPAD, Start/Back, L/R thumb, L/R shoulder, A/B/X/Y).
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub thumb_lx: i16,
+    pub thumb_ly: i16,
+    pub thumb_rx: i16,
+    pub thumb_ry: i16,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum InputEvent {
     MouseMove { x: i32, y: i32 },
@@ -13,6 +28,7 @@ pub enum InputEvent {
     TouchTap { x: i32, y: i32 },
     TouchHold { x: i32, y: i32 },
     TouchSwipe { x0: i32, y0: i32, x1: i32, y1: i32 },
+    Gamepad(GamepadState),
 }
 
 pub fn validate(ev: &InputEvent) -> Result<(), TetherError> {
@@ -61,6 +77,14 @@ pub fn validate(ev: &InputEvent) -> Result<(), TetherError> {
             }
             Ok(())
         }
+        InputEvent::Gamepad(g) => {
+            if g.index > 3 {
+                return Err(TetherError::Invalid(
+                    "gamepad index out of range (0..=3)".to_string(),
+                ));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -100,6 +124,22 @@ mod tests {
             x1: 999_999,
             y1: 0
         })
+        .is_err());
+        assert!(validate(&InputEvent::Gamepad(GamepadState {
+            index: 0,
+            buttons: 0x1000,
+            left_trigger: 128,
+            right_trigger: 255,
+            thumb_lx: -12000,
+            thumb_ly: 12000,
+            thumb_rx: 0,
+            thumb_ry: 0,
+        }))
+        .is_ok());
+        assert!(validate(&InputEvent::Gamepad(GamepadState {
+            index: 4,
+            ..GamepadState::default()
+        }))
         .is_err());
         assert!(inject(&InputEvent::Key {
             code: 30,

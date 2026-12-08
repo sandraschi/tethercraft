@@ -92,6 +92,9 @@ pub fn inject_event(ev: &InputEvent) -> Result<(), TetherError> {
             e.move_mouse(*x1, *y1, Coordinate::Abs).map_err(fail)?;
             e.button(Button::Left, Direction::Release).map_err(fail)?;
         }
+        InputEvent::Gamepad(g) => {
+            crate::gamepad::inject_gamepad(g)?;
+        }
     }
     Ok(())
 }

@@ -29,19 +29,59 @@ use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFTransform, METransformHaveOutput,
     METransformNeedInput, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
     MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFTEnumEx, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE,
-    MF_TRANSFORM_ASYNC_UNLOCK,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NONE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_LOW_LATENCY,
+    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC_UNLOCK,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 
 const H264_PROFILE_BASE: u32 = 66;
+const HEVC_PROFILE_MAIN: u32 = 1;
 const MAX_EVENTS_PER_FRAME: usize = 64;
+
+/// Output video codec for the zero-copy D3D11 hardware MFT encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MftVideoCodec {
+    #[default]
+    H264,
+    Hevc,
+}
+
+/// Probe whether a hardware HEVC (H.265) MFT encoder is installed on this GPU.
+pub fn hardware_hevc_available() -> bool {
+    let out_info = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_HEVC,
+    };
+    let mut activates: *mut Option<IMFActivate> = ptr::null_mut();
+    let mut count: u32 = 0;
+    // SAFETY: Standard Media Foundation hardware encoder enumeration.
+    let ok = unsafe {
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            None,
+            Some(&out_info),
+            &mut activates,
+            &mut count,
+        )
+        .is_ok()
+    };
+    if !activates.is_null() {
+        unsafe {
+            for i in 0..count as usize {
+                ptr::drop_in_place(activates.add(i));
+            }
+            CoTaskMemFree(Some(activates.cast::<c_void>()));
+        }
+    }
+    ok && count > 0
+}
 
 fn pack_u32_pair(hi: u32, lo: u32) -> u64 {
     (u64::from(hi) << 32) | u64::from(lo)
@@ -120,13 +160,23 @@ impl MftD3d11Encoder {
         Self::from_device(device, width, height, fps, bitrate_bps)
     }
 
-    /// Create a standalone D3D11 device + zero-copy MFT encoder (used for tests
-    /// or when no external WGC D3D11 device is shared).
+    /// Create a standalone D3D11 device + zero-copy MFT encoder (H.264 default).
     pub fn new_standalone(
         width: u32,
         height: u32,
         fps: u8,
         bitrate_bps: u32,
+    ) -> Result<Self, TetherError> {
+        Self::new_standalone_with_codec(width, height, fps, bitrate_bps, MftVideoCodec::H264)
+    }
+
+    /// Create a standalone D3D11 device + zero-copy MFT encoder for H.264 or HEVC (H.265).
+    pub fn new_standalone_with_codec(
+        width: u32,
+        height: u32,
+        fps: u8,
+        bitrate_bps: u32,
+        codec: MftVideoCodec,
     ) -> Result<Self, TetherError> {
         let mut device: Option<ID3D11Device> = None;
         // SAFETY: Standard D3D11 hardware device creation with BGRA + Video support.
@@ -146,7 +196,7 @@ impl MftD3d11Encoder {
         .map_err(|e| TetherError::Invalid(format!("D3D11CreateDevice: {e}")))?;
         let device = device
             .ok_or_else(|| TetherError::Invalid("D3D11CreateDevice returned None".to_string()))?;
-        Self::from_device(device, width, height, fps, bitrate_bps)
+        Self::from_device_with_codec(device, width, height, fps, bitrate_bps, codec)
     }
 
     fn from_device(
@@ -155,6 +205,17 @@ impl MftD3d11Encoder {
         height: u32,
         fps: u8,
         bitrate_bps: u32,
+    ) -> Result<Self, TetherError> {
+        Self::from_device_with_codec(device, width, height, fps, bitrate_bps, MftVideoCodec::H264)
+    }
+
+    fn from_device_with_codec(
+        device: ID3D11Device,
+        width: u32,
+        height: u32,
+        fps: u8,
+        bitrate_bps: u32,
+        codec: MftVideoCodec,
     ) -> Result<Self, TetherError> {
         if width < 64 || height < 64 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(TetherError::Invalid(
@@ -263,10 +324,14 @@ impl MftD3d11Encoder {
                 .ResetDevice(&device, reset_token)
                 .map_err(|e| TetherError::Invalid(format!("ResetDevice: {e}")))?;
 
-            // Enumerate and activate hardware H.264 MFT.
+            // Enumerate and activate hardware H.264 / HEVC MFT.
+            let (out_subtype, profile) = match codec {
+                MftVideoCodec::H264 => (MFVideoFormat_H264, H264_PROFILE_BASE),
+                MftVideoCodec::Hevc => (MFVideoFormat_HEVC, HEVC_PROFILE_MAIN),
+            };
             let out_info = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
-                guidSubtype: MFVideoFormat_H264,
+                guidSubtype: out_subtype,
             };
             let mut activates: *mut Option<IMFActivate> = ptr::null_mut();
             let mut count: u32 = 0;
@@ -317,7 +382,7 @@ impl MftD3d11Encoder {
                 .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
                 .map_err(|e| TetherError::Invalid(format!("mft out major: {e}")))?;
             out_mt
-                .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+                .SetGUID(&MF_MT_SUBTYPE, &out_subtype)
                 .map_err(|e| TetherError::Invalid(format!("mft out sub: {e}")))?;
             out_mt
                 .SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps.max(500_000))
@@ -331,7 +396,7 @@ impl MftD3d11Encoder {
             out_mt
                 .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                 .map_err(|e| TetherError::Invalid(format!("mft out interlace: {e}")))?;
-            let _ = out_mt.SetUINT32(&MF_MT_MPEG2_PROFILE, H264_PROFILE_BASE);
+            let _ = out_mt.SetUINT32(&MF_MT_MPEG2_PROFILE, profile);
             mft.SetOutputType(0, &out_mt, 0)
                 .map_err(|e| TetherError::Invalid(format!("mft SetOutputType: {e}")))?;
 
@@ -622,6 +687,56 @@ mod tests {
                 assert_eq!(rgba.len(), (w * h * 4) as usize);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn d3d11_zero_copy_hevc_encodes_on_gpu() -> Result<(), TetherError> {
+        if !hardware_hevc_available() {
+            return Ok(());
+        }
+        let w = 640u32;
+        let h = 360u32;
+        let mut enc =
+            MftD3d11Encoder::new_standalone_with_codec(w, h, 60, 6_000_000, MftVideoCodec::Hevc)?;
+        let pixels = vec![0x7fu8; (w * h * 4) as usize];
+        let tex_desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let init_data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: pixels.as_ptr().cast::<c_void>(),
+            SysMemPitch: w * 4,
+            SysMemSlicePitch: 0,
+        };
+        let mut bgra_tex: Option<ID3D11Texture2D> = None;
+        unsafe {
+            enc._device
+                .CreateTexture2D(&tex_desc, Some(&init_data), Some(&mut bgra_tex))
+                .map_err(|e| TetherError::Invalid(format!("test HEVC BGRA tex: {e}")))?;
+        }
+        let bgra_tex =
+            bgra_tex.ok_or_else(|| TetherError::Invalid("test HEVC BGRA tex None".to_string()))?;
+        let mut got_nal = Vec::new();
+        for _ in 0..3 {
+            let nal = enc.encode_d3d11_texture(&bgra_tex)?;
+            got_nal.extend_from_slice(&nal);
+        }
+        assert!(
+            !got_nal.is_empty(),
+            "GPU zero-copy HEVC MFT produced empty NAL"
+        );
         Ok(())
     }
 }

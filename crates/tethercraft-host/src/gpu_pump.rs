@@ -46,7 +46,7 @@ impl ZeroCopyPump {
                     .load(Ordering::Relaxed)
                     .clamp(500, 50_000);
                 let per_frame = Duration::from_micros(1_000_000 / u64::from(fps_u32))
-                    .max(Duration::from_millis(8));
+                    .max(Duration::from_millis(4));
                 if last_sent.elapsed() < per_frame {
                     return;
                 }

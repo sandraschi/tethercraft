@@ -6,6 +6,7 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod conpty;
 pub mod files;
+pub mod gamepad;
 #[cfg(windows)]
 pub mod gpu_pump;
 pub mod health;
