@@ -2,6 +2,8 @@
 
 ![Tether the robot mascot: a teal cartoon robot holding a glowing tether cable plugged into a monitor](docs/assets/mascot.webp)
 
+> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/tethercraft/releases/download/v0.15.0/tethercraft-manual-v0.15.0.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/tethercraft/releases/download/v0.15.0/tethercraft-manual-v0.15.0.pdf) ([source files](docs/booklet/)).
+
 > Tell Claude, Cursor, Antigravity, or OpenCode: **install tethercraft from github sandraschi.**
 
 Pure-Rust remote desktop: one `tethercraft.exe` for GUI, CLI, host, and relay server, plus a confirm-gated MCP bridge for agents. Native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions, no driver, no cloud account.
