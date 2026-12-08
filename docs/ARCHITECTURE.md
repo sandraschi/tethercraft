@@ -4,21 +4,22 @@ TetherCraft is a pure-Rust workspace (MIT OR Apache-2.0) built around a single
 policy-enforced command bus shared by the GUI, CLI, Windows host service, and
 MCP server.
 
-## Workspace layout (12 crates)
+## Workspace layout (13 crates)
 
 | Crate | Layer | Responsibility |
 |---|---|---|
-| `tethercraft-core` | L1 | Permissions, peer tiers (R2), onboarding state (R1), scam shield (R4), risk scoring (R5), evidence bundle (R6), audit events |
-| `tethercraft-proto` | L1 | Native versioned wire envelope (`serde` + `postcard`), Tier 1-2 message kinds, strict parser bounds |
-| `tethercraft-net` | L1 | Ed25519 identity + 8-word fingerprints, SPAKE2 PAKE handshake, ChaCha20-Poly1305 E2E session cipher (control + explicit-nonce media lanes), QUIC/UDP (`quinn` + `rustls` ring, Ed25519 cert pinning), 4:1 IMA-ADPCM audio codec, relay client, RPC helpers |
+| `tethercraft-core` | L1 | Permissions, peer tiers (R2), onboarding state (R1), scam shield (R4), risk scoring (R5), evidence bundle (R6), audit events, IP/CIDR allowlist (`allowlist.rs`), RFC 6238 TOTP 2FA (`totp.rs`) |
+| `tethercraft-proto` | L1 | Native versioned wire envelope (`serde` + `postcard`), Tier 1-4 message kinds (video, audio, input, quality, clipboard text/PNG, streaming files, ConPTY terminal, chat), strict parser bounds |
+| `tethercraft-net` | L1 | Ed25519 identity + 8-word fingerprints, SPAKE2 PAKE handshake, ChaCha20-Poly1305 E2E session cipher (control + explicit-nonce media lanes), QUIC/UDP (`quinn` + `rustls` ring, Ed25519 cert pinning), 4:1 IMA-ADPCM audio codec, UDP 21121 LAN discovery + Wake-on-LAN (`lan.rs`), relay client, RPC helpers |
 | `tethercraft-capture` | L1 | Persistent Windows Graphics Capture (`WgcStream`), zero-copy GPU texture callback (`WgcGpuStream`), multi-monitor enumeration, WASAPI loopback capture & speaker playback (`audio.rs`) |
 | `tethercraft-codec` | L1 | Windows Media Foundation hardware H.264 MFT (`mft.rs`, NVENC/AMF/QSV), zero-copy D3D11 VideoProcessor -> MFT (`mft_d3d11.rs`), vendored Cisco OpenH264 software fallback (`h264.rs`), `.tetherrec` recording |
-| `tethercraft-input` | L1 | Input event types and bounds validation |
-| `tethercraft-host` | L1 | Host session loop (TCP + QUIC), `ZeroCopyPump` (WGC -> D3D11 -> NVENC with CPU/mask fallback), 20 ms IMA-ADPCM audio pump, per-message policy enforcement, enigo injection, clipboard, jailed file manager, exec, power, TCP tunnels, chat, health probe |
+| `tethercraft-input` | L1 | Input event types (keyboard, mouse, touch, relative `MouseDelta` for `Gaming` mode) and bounds validation |
+| `tethercraft-host` | L1 | Host session loop (TCP + QUIC with pre-handshake `--allow-ip` CIDR filtering), `ZeroCopyPump` (WGC -> D3D11 -> NVENC with CPU/mask fallback and live `QualitySet`), 20 ms IMA-ADPCM audio pump, interactive Windows ConPTY pseudo-console (`conpty.rs`), per-message policy enforcement, enigo injection, text + PNG image clipboard, jailed 256 MiB streaming file manager, exec, power, TCP tunnels, bidirectional chat, health probe |
 | `tethercraft-server` | L1 | Self-hosted rendezvous + relay server (`await_bridge`, `bridge`, `check`, `claim` opaque byte pipe) |
 | `tethercraft-store` | L1 | SQLite address book (pinned keys, tiers, aliases), settings, audit log |
 | `tethercraft-mcp` | L2 | Stateful stdio MCP server over live sessions (confirm-gated mutating tools, audited) |
-| `tethercraft-app` | L2/L3 | Main binary: CLI verbs, headless controller, dual-stack TCP+QUIC host, server/service runners, and egui controller window (Board + Address Book CRUD, Session toolbar + RTT badge, two-pane File Manager, Help) |
+| `tethercraft-ffi` | L2 | C-ABI static library + `include/tethercraft_ffi.h` exposing `tethercraft-net` sessions to native iPadOS/iOS SwiftUI + `VideoToolbox` clients |
+| `tethercraft-app` | L2/L3 | Main binary: CLI verbs (incl. `discover`, `wake`, `totp`), headless controller, dual-stack TCP+QUIC host, server/service runners, and egui controller window (Board + `Scan LAN` + `Wake` + Address Book CRUD, Multi-Session Tabs, Session toolbar + RTT badge + `Quality` + `Mouse|Touch|Trackpad|Gaming` + OSK + `Auto Clip`/`Send Img`, ConPTY `Terminal` dock, two-pane File Manager, bidirectional Chat, Help) |
 | `tethercraft-probe` | L2 | Lean musl-compatible headless controller for cross-OS Linux -> Windows testing (no GUI/codec/capture/QUIC deps) |
 
 ## Session crypto and transport flow
@@ -56,5 +57,6 @@ Measured on Goliath (real 1920x1080 desktop, release build, loopback): 32.5 fps 
 
 ## Security and scam-resistance boundaries
 
-- **Host is the sole enforcement point**: Every `InputEvent`, file op, exec, tunnel, and power message is checked against the peer's tier (`Stranger`, `TrustedHelper`, `Managed`) and explicit session grants on the host.
+- **Pre-handshake IP/CIDR allowlist (`--allow-ip`)**: When configured on `tethercraft host`, non-matching source IPs/CIDRs are dropped immediately on TCP and QUIC accept before any handshake or protocol frame is parsed.
+- **Host is the sole enforcement point**: Every `InputEvent`, file op, ConPTY terminal, exec, tunnel, and power message is checked against the peer's tier (`Stranger`, `TrustedHelper`, `Managed`) and explicit session grants on the host.
 - **R1-R7 in code**: See [THREAT_MODEL.md](THREAT_MODEL.md) and [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md).

@@ -16,7 +16,7 @@ TetherCraft is a clean-room, pure-Rust remote desktop (MIT OR Apache-2.0) built 
 Anyone who has supported family PCs or managed a small homelab over the last 15 years has watched the same bait-and-switch play out over and over:
 
 - **LogMeIn (2014):** Built a huge user base on LogMeIn Free, then killed the free tier with **seven days' notice** and raised commercial subscription prices sharply year after year.
-- **TeamViewer:** Won the world as the default free tool for helping parents and friends. Then came aggressive "commercial use suspected" heuristics that locked out genuine personal users (5-minute forced disconnects, cooldown timers, paperwork appeals), alongside high-priced auto-renewing business contracts with notoriously rigid cancellation windows.
+- **TeamViewer:** Won the world as the default free tool for helping parents and friends. Then came aggressive "commercial use suspected" heuristics that locked out genuine personal users (5-minute forced disconnects, cooldown timers, paperwork appeals), alongside high-priced auto-renewing business contracts with notoriously rigid cancellation windows. The closed-source, always-on C++ monolith also carries recurring high-severity exposure - most recently **CVE-2026-125690 (CVSS 10.0, bulletin TV-2026-1017, Dec 2026)**, a zero-click unauthenticated remote code execution chain across TeamViewer Remote, Tensor, and ONE (Windows, Linux, macOS, mobile; fixed in 15.84.7, requiring emergency server-side blocks on new inbound connections for unpatched clients).
 - **AnyDesk:** Grew rapidly as the fast, lightweight, fairer alternative to TeamViewer. Once dominant, it followed the same trajectory: nag popups, artificial connection delays on free accounts, shrinking device limits, and enterprise-first upsells.
 - **Splashtop, Chrome Remote Desktop, Parsec, and cloud RMMs:** Each solves one slice while trading away local ownership: mandatory vendor cloud accounts, Google ecosystem lock-in, non-commercial restrictions, or per-seat SaaS rent for basic features like an address book or unattended access.
 
@@ -35,7 +35,7 @@ Why TetherCraft is built as a **clean-room MIT/Apache-2.0 sibling** rather than 
 
 1. **Licensing and Pro split:** RustDesk's client and OSS server are AGPL-3.0, while key management features (address book, audit log, web console, strategies, OIDC/LDAP) live in proprietary **RustDesk Server Pro**. TetherCraft is MIT OR Apache-2.0 with address book, audit log, and relay pairing in the open workspace.
 2. **GUI-first vs. unified command bus:** RustDesk was built GUI-first; its CLI covers deployment flags only, and a full CLI has been an open request since 2021. TetherCraft puts the GUI, a complete scriptable CLI, and a confirm-gated MCP server on **one shared command bus** with one host policy engine.
-3. **Security architecture from commit one:** Real-world remote-desktop CVE classes (replayable password auth, relay visibility, weak host-side authorization, unsigned config/update paths) are much easier to eliminate in a fresh design: SPAKE2 PAKE, Ed25519 pinned device keys with 8-word TOFU verification, ChaCha20-Poly1305 E2E encryption over relays, and per-message host policy enforcement.
+3. **Security architecture from commit one:** Real-world remote-desktop CVE classes (memory-corruption RCE in legacy C++ network parsers such as TeamViewer CVE-2026-125690, replayable password auth, relay visibility, weak host-side authorization, unsigned config/update paths) are much easier to eliminate in a fresh design: pure-Rust memory safety (`deny(unwrap_used, expect_used, panic)`), strict postcard parser bounds, optional pre-handshake `--allow-ip` IP/CIDR filtering on TCP and QUIC accept, SPAKE2 PAKE, Ed25519 pinned device keys with 8-word TOFU verification, ChaCha20-Poly1305 E2E encryption over relays, and per-message host policy enforcement.
 4. **Scam resistance as a core requirement:** RustDesk, like TeamViewer and AnyDesk, still optimizes for low-friction ad-hoc connection by strangers.
 
 *(Clean-room rule: TetherCraft never reads, copies, or translates any RustDesk source code, `.proto` files, assets, or strings.)*
@@ -83,7 +83,7 @@ TetherCraft cannot make social engineering impossible, but it refuses to be an e
 | E2E encryption over relay | Vendor-controlled | Vendor-controlled | Vendor-controlled | Yes | Yes (SPAKE2 + ChaCha20-Poly1305) |
 | Full CLI + MCP automation bus | No | Minimal CLI | No | Deployment CLI only | Yes (shared host policy bus) |
 | Anti-scam defaults (R1-R7) | Weak (QuickSupport) | Weak | Weak | Weak (ad-hoc full control) | Built into core + host policy |
-| Maturity (2026-11) | Mature | Mature | Mature | Mature | Pre-release (`v0.9.0`, Windows Tier 1-3 active) |
+| Maturity (2026-12) | Mature | Mature | Mature | Mature | Active (`v0.14.0`, Windows Tier 1-4 + iOS FFI) |
 
 ---
 
@@ -108,18 +108,18 @@ What RustDesk, AnyDesk, TeamViewer, LogMeIn, Splashtop, and Parsec have that Tet
 
 ### High-value features worth building (clean-room)
 
-1. **Hardware H.264 / H.265 / AV1 via OS APIs (Windows Media Foundation MFT, Apple VideoToolbox):** Automatically routes to NVENC (NVIDIA), AMF (AMD), and Quick Sync (Intel) with software OpenH264 fallback, plus adaptive bitrate/resolution. *(RustDesk, AnyDesk, Parsec)*
-2. **Multi-monitor switcher + "show all" + remember last monitor per peer:** Essential for multi-screen workstations. *(RustDesk, AnyDesk, TeamViewer)*
+1. **Hardware H.264 / H.265 / AV1 via OS APIs (Windows Media Foundation MFT, Apple VideoToolbox):** Automatically routes to NVENC (NVIDIA), AMF (AMD), and Quick Sync (Intel) with software OpenH264 fallback, plus adaptive bitrate/resolution. *(Shipped v0.12.0/v0.13.0: zero-copy WGC -> D3D11 -> NVENC/AMF/QSV MFT + live `Quality: Best | Balanced | Low`; `tethercraft-ffi` ready for iOS VideoToolbox.)* *(RustDesk, AnyDesk, Parsec)*
+2. **Multi-monitor switcher + "show all" + remember last monitor per peer:** Essential for multi-screen workstations. *(Multi-monitor switcher shipped v0.12.0; "show all" planned.)* *(RustDesk, AnyDesk, TeamViewer)*
 3. **Virtual display driver for headless Windows/Linux hosts:** Lets headless homelab boxes stream at arbitrary resolution without an HDMI dummy plug. *(RustDesk, Parsec)*
 4. **Windows Ctrl+Alt+Del (SAS) + logon-screen / UAC secure-desktop access via the Windows service:** Needed for real Windows admin sessions. *(TeamViewer, AnyDesk, RustDesk)*
-5. **Live remote system audio (Opus):** Hearing alerts, media, or calls from the remote host. *(RustDesk, AnyDesk, Splashtop, Parsec)*
-6. **Clipboard file copy/paste + drag-and-drop onto the session canvas:** Faster day-to-day file moves than opening a file browser. *(AnyDesk, TeamViewer, RustDesk)*
+5. **Live remote system audio (Opus / IMA-ADPCM):** Hearing alerts, media, or calls from the remote host. *(Shipped v0.12.0: WASAPI loopback + 4:1 IMA-ADPCM in QUIC datagrams.)* *(RustDesk, AnyDesk, Splashtop, Parsec)*
+6. **Clipboard file copy/paste + drag-and-drop onto the session canvas:** Faster day-to-day file moves than opening a file browser. *(Auto-Clip text + PNG image clipboard + 256 MiB streaming File Manager shipped v0.13.0/v0.14.0; canvas drag-and-drop planned.)* *(AnyDesk, TeamViewer, RustDesk)*
 7. **Session whiteboard / laser-pointer annotation overlay:** Huge win for **view-only family tech support** - point to the exact button on grandma's screen without taking over her mouse. *(AnyDesk, TeamViewer)*
-8. **Remote cursor rendering + "show local cursor" + relative mouse mode:** Fixes cursor lag and enables 3D/CAD/phone-trackpad workflows. *(AnyDesk, RustDesk, Parsec)*
-9. **Session tabs / multiple simultaneous sessions in one window:** Operate two machines side by side. *(AnyDesk, RustDesk)*
+8. **Remote cursor rendering + "show local cursor" + relative mouse mode:** Fixes cursor lag and enables 3D/CAD/phone-trackpad workflows. *(Switchable `Mouse | Touch | Trackpad | Gaming` relative mouse shipped v0.12.1 + `main`.)* *(AnyDesk, RustDesk, Parsec)*
+9. **Session tabs / multiple simultaneous sessions in one window:** Operate two machines side by side. *(Shipped v0.13.0.)* *(AnyDesk, RustDesk)*
 10. **UDP hole punching (direct P2P NAT traversal) + WebSocket/proxy fallback:** Cuts latency and relay bandwidth when both sides are behind NAT. *(RustDesk, AnyDesk)*
-11. **LAN auto-discovery (mDNS / local broadcast):** Zero-config discovery of your own machines on the same Wi-Fi/LAN. *(RustDesk, AnyDesk)*
-12. **Low-latency game streaming (Under Development / TODO, Tier 4/5):** Zero-copy D3D11 -> NVENC/MFT hardware encode + QUIC/UDP datagrams + WASAPI->Opus audio + relative mouse + virtual gamepad passthrough. RustDesk cannot do this; adding it lets one tool replace both remote-desktop and Sunshine/Moonlight setups. See [GAME_STREAMING.md](GAME_STREAMING.md). *(Parsec, Sunshine/Moonlight)*
+11. **LAN auto-discovery (mDNS / local broadcast):** Zero-config discovery of your own machines on the same Wi-Fi/LAN. *(Shipped v0.13.0/v0.14.0: UDP 21121 broadcast `tethercraft discover` + Board `Scan LAN` + Wake-on-LAN.)* *(RustDesk, AnyDesk)*
+12. **Low-latency game streaming (Under Development / TODO, Tier 4/5):** Zero-copy D3D11 -> NVENC/MFT hardware encode + QUIC/UDP datagrams + WASAPI audio + relative mouse *(all shipped)* + virtual gamepad passthrough *(remaining)*. RustDesk cannot do this; adding it lets one tool replace both remote-desktop and Sunshine/Moonlight setups. See [GAME_STREAMING.md](GAME_STREAMING.md). *(Parsec, Sunshine/Moonlight)*
 
 ### Features we intentionally skip (anti-features / abuse vectors)
 
