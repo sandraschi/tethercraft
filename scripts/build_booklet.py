@@ -194,14 +194,14 @@ def match_chapter_screenshot(ch_file: str, ch_title: str, shots: list[Path]) -> 
     for s in shots:
         if s.stem.lower() == ch_stem:
             return s
-    # Keyword & domain-alias overlap (e.g. audio/mixing -> console/4deck, skins/midi -> lcars/settings)
+    # Keyword & domain-alias overlap (e.g. audio/mixing -> console/4deck, skins/midi -> panel/settings)
     aliases = {
         "audio": ("console", "4deck", "battle", "mixer"),
         "mixing": ("console", "4deck", "battle"),
         "crates": ("crates", "crate", "split", "prep"),
-        "skins": ("lcars", "settings", "daylight"),
-        "midi": ("settings", "lcars", "console"),
-        "lighting": ("battle", "daylight", "lcars"),
+        "skins": ("panel", "settings", "daylight"),
+        "midi": ("settings", "panel", "console"),
+        "lighting": ("battle", "daylight", "panel"),
         "fleet": ("battle", "console", "split"),
         "organ": ("organ", "pipe"),
     }
