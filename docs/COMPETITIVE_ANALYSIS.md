@@ -83,7 +83,7 @@ TetherCraft cannot make social engineering impossible, but it refuses to be an e
 | E2E encryption over relay | Vendor-controlled | Vendor-controlled | Vendor-controlled | Yes | Yes (SPAKE2 + ChaCha20-Poly1305) |
 | Full CLI + MCP automation bus | No | Minimal CLI | No | Deployment CLI only | Yes (shared host policy bus) |
 | Anti-scam defaults (R1-R7) | Weak (QuickSupport) | Weak | Weak | Weak (ad-hoc full control) | Built into core + host policy |
-| Maturity (2026-12) | Mature | Mature | Mature | Mature | Active (`v0.14.0`, Windows Tier 1-4 + iOS FFI) |
+| Maturity (2026-12) | Mature | Mature | Mature | Mature | Active (`v0.15.0`, Windows Tier 1-4 + iOS FFI) |
 
 ---
 

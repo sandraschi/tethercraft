@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.15.0 - 2026-12-08
+
+- **Host TOTP two-factor login**: `tethercraft host --totp-secret-file <file>`
+  makes the host require a valid RFC 6238 code in the handshake, on top of
+  the password. `tethercraft totp` generates secrets, codes and an
+  `otpauth://` URI for authenticator apps (pure Rust, no new crates).
+- **IP allowlist**: `--allow-ip <ip-or-cidr>` (repeatable) refuses TCP and
+  QUIC connections from anywhere else before the handshake starts.
+- **Gaming**: relative mouse mode (`Gaming` pointer mode), Xbox controller
+  passthrough (controller-side XInput polling, host-side virtual Xbox 360
+  pad through `ViGEmClient.dll`; needs the ViGEmBus driver on the host and
+  is skipped cleanly without it), 60/120 fps presets (host accepts up to
+  `--fps 120`), tighter GPU frame pacing and an HEVC Media Foundation
+  encoder path. The iOS C library gains gamepad and relative-mouse calls.
+- **Session extras**: address book tags and favourites, a view-only
+  laser pointer and whiteboard overlay, and host cursor position updates.
+- **CI is green again.** v0.12.0 to v0.14.0 were published while the Linux
+  CI leg was failing on Windows-only code, which also cancelled the
+  Windows leg, so those releases were never tested in CI. That is fixed:
+  this is the first release since v0.11.0 with both legs green
+  (Windows and Linux: fmt, clippy -D warnings, full workspace tests).
+- Not yet verified end to end: TOTP and 120 fps over a real two-machine
+  link, controller passthrough with a physical pad and ViGEmBus installed.
 ## 0.14.0 - 2026-12-04
 
 - **iPadOS / iOS C-ABI Static Library (`crates/tethercraft-ffi`)**:

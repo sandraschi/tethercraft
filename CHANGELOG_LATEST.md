@@ -1,25 +1,24 @@
-# TetherCraft v0.14.0 - iPad/iOS C-ABI library, Board Scan LAN + Wake, bidirectional chat & image clipboard
+# TetherCraft v0.15.0 - host 2FA, IP allowlist, gaming input, CI green again
 
-Pure-Rust remote desktop (`tethercraft.exe` + `tethercraft-mcp.exe` + new
-`tethercraft-ffi` C-ABI static library for SwiftUI / Apple `VideoToolbox`
-iPadOS & iOS controllers).
+Pure-Rust remote desktop with scam resistance (`tethercraft.exe` +
+`tethercraft-mcp.exe`, per-user setup.exe, `tethercraft-ffi` C library for
+iPad/iOS controllers).
 
-## What's new in v0.14.0
+## What's new in v0.15.0
 
-- **`tethercraft-ffi` C-ABI static library for iPadOS / iOS**: Lean Rust crate
-  (`crates/tethercraft-ffi`, `include/tethercraft_ffi.h`, zero OpenH264/GUI/SQLite
-  bloat) delivering QUIC/UDP + E2E sessions, raw H.264 Annex-B NALs for Apple
-  `VTDecompressionSession`, decoded PCM16 audio for `AVAudioEngine`, and full
-  touch/mouse/keyboard/quality input.
-- **Board `Scan LAN` + `Wake (WoL)`**: Discover LAN TetherCraft hosts directly
-  from the Board sidebar and add them in one click (`quic://<ip>:<port>`), plus
-  send Wake-on-LAN magic packets from an inline MAC field.
-- **Bidirectional Host <-> Controller Chat**: Host panel now shows incoming
-  controller messages and lets the local host user reply straight back to the
-  controller's Chat dock.
-- **PNG Image Clipboard**: Push local clipboard images (`Send Img`) to the host
-  clipboard over `MessageKind::ClipboardImage` (4 MiB PNG cap, gated by
-  `Permission::Clipboard`).
+- **Host TOTP two-factor login** (`--totp-secret-file`) plus `tethercraft totp`
+  to create secrets, codes and an authenticator `otpauth://` URI.
+- **IP allowlist** (`--allow-ip`, IP or CIDR, repeatable) checked before the
+  handshake on TCP and QUIC.
+- **Gaming**: relative mouse mode, Xbox controller passthrough (host needs the
+  ViGEmBus driver), 60/120 fps presets, tighter frame pacing, HEVC encoder path.
+- **Session extras**: address book tags and favourites, view-only laser pointer
+  and whiteboard overlay, host cursor updates.
+- **CI green again.** v0.12.0 to v0.14.0 shipped while CI was red; this release
+  passes fmt, clippy and all workspace tests on Windows and Linux.
+
+Not yet verified end to end: TOTP and 120 fps between two real machines,
+controller passthrough with a physical pad.
 
 ## Install (any Windows PC, no checkout, no toolchain)
 
@@ -30,4 +29,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $script
 ```
 
 SHA256-verified, per-user (PATH + Start Menu). Or download `tethercraft.exe` /
-`tethercraft-0.14.0-setup.exe` directly from the assets below.
+`tethercraft-0.15.0-setup.exe` directly from the assets below. The exes are
+unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway".
