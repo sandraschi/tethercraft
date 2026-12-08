@@ -3,7 +3,9 @@
 //! Uses stdin/stdout pipes to `powershell.exe` on Windows so clipboard text is
 //! never interpolated into a command string (zero injection risk, zero `unsafe`).
 
+#[cfg(windows)]
 use std::io::Write;
+#[cfg(windows)]
 use std::process::{Command, Stdio};
 use tethercraft_core::TetherError;
 use tethercraft_proto::MAX_CLIPBOARD_BYTES;
@@ -172,6 +174,7 @@ $img = [System.Drawing.Image]::FromStream($ms)
     }
 }
 
+#[cfg(any(windows, test))]
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -204,6 +207,7 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
+#[cfg(any(windows, test))]
 fn decode_base64(s: &str) -> Result<Vec<u8>, TetherError> {
     let val = |b: u8| -> Option<u8> {
         match b {

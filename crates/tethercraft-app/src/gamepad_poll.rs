@@ -8,6 +8,7 @@
 use tethercraft_input::GamepadState;
 
 /// Exact C ABI layout of Win32 `XINPUT_GAMEPAD`.
+#[cfg(any(windows, test))]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct XinputGamepad {
@@ -21,6 +22,7 @@ pub struct XinputGamepad {
 }
 
 /// Exact C ABI layout of Win32 `XINPUT_STATE`.
+#[cfg(any(windows, test))]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct XinputState {
@@ -28,6 +30,7 @@ pub struct XinputState {
     pub gamepad: XinputGamepad,
 }
 
+#[cfg(any(windows, test))]
 impl XinputGamepad {
     pub fn to_state(self, index: u8) -> GamepadState {
         GamepadState {
