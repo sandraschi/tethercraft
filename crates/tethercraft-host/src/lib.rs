@@ -5,6 +5,7 @@ pub mod camera;
 pub mod clipboard;
 #[cfg(windows)]
 pub mod conpty;
+pub mod cursor;
 pub mod files;
 pub mod gamepad;
 #[cfg(windows)]

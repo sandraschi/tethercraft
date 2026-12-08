@@ -140,6 +140,7 @@ pub struct ControllerUi {
     pub file_mgr: FileManagerUi,
     pub pointer_mode: crate::osk::PointerMode,
     pub gamepad: crate::gamepad_poll::GamepadPoller,
+    pub annotate: crate::annotate::AnnotateState,
     pointer_state: crate::osk::PointerState,
     pub show_osk: bool,
     pub osk: crate::osk::OnScreenKeyboard,
@@ -971,6 +972,7 @@ impl ControllerUi {
             file_mgr: FileManagerUi::new(),
             pointer_mode: crate::osk::PointerMode::Mouse,
             gamepad: crate::gamepad_poll::GamepadPoller::new(),
+            annotate: crate::annotate::AnnotateState::default(),
             pointer_state: crate::osk::PointerState::default(),
             show_osk: false,
             osk: crate::osk::OnScreenKeyboard::default(),
@@ -1452,6 +1454,21 @@ impl ControllerUi {
             {
                 self.show_osk = !self.show_osk;
             }
+            ui.label("Draw:");
+            for am in crate::annotate::AnnotateMode::ALL {
+                if ui
+                    .selectable_label(self.annotate.mode == am, am.label())
+                    .on_hover_text("View-only laser pointer or whiteboard pen overlay")
+                    .clicked()
+                {
+                    self.annotate.mode = am;
+                }
+            }
+            if (!self.annotate.strokes.is_empty() || !self.annotate.laser.is_empty())
+                && ui.small_button("Clear").clicked()
+            {
+                self.annotate.clear();
+            }
             let pads = self.gamepad.connected_count();
             if pads > 0 {
                 ui.label(
@@ -1618,6 +1635,8 @@ impl ControllerUi {
                 addr,
                 has_key: parsed_key.is_some(),
                 tier: "stranger".to_string(),
+                tags: String::new(),
+                favorite: false,
             });
         }
         self.selected = Some(id.clone());
@@ -2653,6 +2672,9 @@ impl ControllerUi {
     /// Forward local pointer and keyboard state to the host. Only while a
     /// live, non-view-only session owns the frame.
     fn forward_input(&mut self, ctx: &egui::Context) {
+        if self.annotate.is_active() {
+            return;
+        }
         let tx = match &mut self.source {
             FrameSource::Live(live) if !live.view_only => &live.input,
             _ => return,
@@ -3049,6 +3071,11 @@ impl eframe::App for ControllerUi {
                                     .paint_virtual_cursor(ui, resp.rect, remote);
                             }
                         }
+                        self.annotate.poll_canvas(ctx, resp.rect);
+                        self.annotate.paint(ui.painter(), resp.rect);
+                        if !self.annotate.laser.is_empty() {
+                            ctx.request_repaint();
+                        }
                     }
                     if self.show_osk {
                         ui.separator();
@@ -3186,6 +3213,14 @@ impl eframe::App for ControllerUi {
                                                     ui.set_min_size(egui::vec2(170.0, 132.0));
                                                     ui.horizontal(|ui| {
                                                         ui.colored_label(dot, "●");
+                                                        if peer.favorite {
+                                                            ui.colored_label(
+                                                                egui::Color32::from_rgb(
+                                                                    245, 200, 66,
+                                                                ),
+                                                                "*",
+                                                            );
+                                                        }
                                                         ui.strong(peer.display_name());
                                                     });
                                                     ui.monospace(&peer.id);
@@ -3193,6 +3228,9 @@ impl eframe::App for ControllerUi {
                                                         || "no address yet".to_string(),
                                                     ));
                                                     ui.small(format!("tier: {}", peer.tier));
+                                                    if !peer.tags.is_empty() {
+                                                        ui.small(format!("tags: {}", peer.tags));
+                                                    }
                                                     ui.small(if peer.has_key {
                                                         "key pinned"
                                                     } else {
@@ -3457,6 +3495,8 @@ mod tests {
             addr: None,
             has_key: false,
             tier: "stranger".to_string(),
+            tags: String::new(),
+            favorite: false,
         }
     }
 
@@ -3524,11 +3564,14 @@ mod tests {
             addr: Some("127.0.0.1:21120".to_string()),
             has_key: true,
             tier: "trusted_helper".to_string(),
+            tags: "homelab, gpu".to_string(),
+            favorite: true,
         };
         assert!(wired.matches(""));
         assert!(wired.matches("gol"));
         assert!(wired.matches("127.0.0"));
         assert!(wired.matches("trusted"));
+        assert!(wired.matches("homelab"));
         assert!(!wired.matches("zebra"));
         wired.alias = String::new();
         assert!(wired.display_name() == "goliath");
@@ -3581,6 +3624,8 @@ mod tests {
                     addr: Some("127.0.0.1:21120".to_string()),
                     has_key: true,
                     tier: "managed".to_string(),
+                    tags: String::new(),
+                    favorite: false,
                 },
                 card("no-addr"),
             ],

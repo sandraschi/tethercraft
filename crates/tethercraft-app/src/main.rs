@@ -6,6 +6,7 @@ use serde_json::json;
 use tethercraft_core::TetherError;
 use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, public_key_bytes};
 
+mod annotate;
 mod board;
 mod files_ui;
 mod gamepad_poll;
@@ -548,6 +549,8 @@ fn peer_list() -> Vec<ui::PeerCard> {
                 addr: r.addr,
                 has_key: !r.pubkey_hex.trim().is_empty(),
                 tier: r.tier,
+                tags: r.tags,
+                favorite: r.favorite,
             })
             .collect(),
         Err(_) => Vec::new(),

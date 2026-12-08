@@ -23,6 +23,8 @@ fn demo_peers() -> Vec<PeerCard> {
             addr: Some("192.168.178.10:21120".to_string()),
             has_key: true,
             tier: "trusted_helper".to_string(),
+            tags: "homelab, gpu".to_string(),
+            favorite: true,
         },
         PeerCard {
             id: "kaffeehaus".to_string(),
@@ -30,6 +32,8 @@ fn demo_peers() -> Vec<PeerCard> {
             addr: Some("192.168.178.20:21120".to_string()),
             has_key: false,
             tier: "stranger".to_string(),
+            tags: String::new(),
+            favorite: false,
         },
         PeerCard {
             id: "archive-box".to_string(),
@@ -37,6 +41,8 @@ fn demo_peers() -> Vec<PeerCard> {
             addr: None,
             has_key: false,
             tier: "stranger".to_string(),
+            tags: String::new(),
+            favorite: false,
         },
     ]
 }

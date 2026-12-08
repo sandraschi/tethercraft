@@ -12,6 +12,10 @@ pub struct PeerRow {
     pub pubkey_hex: String,
     pub tier: String,
     pub addr: Option<String>,
+    #[serde(default)]
+    pub tags: String,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 pub struct Store {
@@ -62,10 +66,18 @@ impl Store {
                 );",
             )
             .map_err(|e| TetherError::Storage(format!("init: {e}")))?;
-        // Best-effort migration for stores created before the addr column.
+        // Best-effort migrations for stores created before addr/tags/favorite columns.
         let _ = self
             .conn
             .execute("ALTER TABLE peers ADD COLUMN addr TEXT", []);
+        let _ = self.conn.execute(
+            "ALTER TABLE peers ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE peers ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         Ok(())
     }
 
@@ -92,10 +104,44 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_peer_favorite(&self, peer_id: &str, favorite: bool) -> Result<(), TetherError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE peers SET favorite=?1 WHERE peer_id=?2",
+                params![i32::from(favorite), peer_id],
+            )
+            .map_err(|e| TetherError::Storage(format!("set_peer_favorite: {e}")))?;
+        if changed == 0 {
+            return Err(TetherError::Invalid(format!("peer not found: {peer_id}")));
+        }
+        Ok(())
+    }
+
+    pub fn set_peer_tags(&self, peer_id: &str, tags: &str) -> Result<(), TetherError> {
+        let cleaned: String = tags
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE peers SET tags=?1 WHERE peer_id=?2",
+                params![cleaned, peer_id],
+            )
+            .map_err(|e| TetherError::Storage(format!("set_peer_tags: {e}")))?;
+        if changed == 0 {
+            return Err(TetherError::Invalid(format!("peer not found: {peer_id}")));
+        }
+        Ok(())
+    }
+
     pub fn list_peers(&self) -> Result<Vec<PeerRow>, TetherError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT peer_id, alias, pubkey_hex, tier, addr FROM peers ORDER BY peer_id")
+            .prepare("SELECT peer_id, alias, pubkey_hex, tier, addr, tags, favorite FROM peers ORDER BY favorite DESC, peer_id")
             .map_err(|e| TetherError::Storage(format!("list: {e}")))?;
         let rows = stmt
             .query_map([], |r| {
@@ -105,6 +151,8 @@ impl Store {
                     pubkey_hex: r.get(2)?,
                     tier: r.get(3)?,
                     addr: r.get(4)?,
+                    tags: r.get::<_, String>(5).unwrap_or_default(),
+                    favorite: r.get::<_, i32>(6).unwrap_or(0) != 0,
                 })
             })
             .map_err(|e| TetherError::Storage(format!("list: {e}")))?;
@@ -119,7 +167,7 @@ impl Store {
     pub fn find_by_key(&self, key_hex: &str) -> Result<Option<PeerRow>, TetherError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT peer_id, alias, pubkey_hex, tier, addr FROM peers WHERE pubkey_hex=?1")
+            .prepare("SELECT peer_id, alias, pubkey_hex, tier, addr, tags, favorite FROM peers WHERE pubkey_hex=?1")
             .map_err(|e| TetherError::Storage(format!("find: {e}")))?;
         let mut rows = stmt
             .query_map(params![key_hex], |r| {
@@ -129,6 +177,8 @@ impl Store {
                     pubkey_hex: r.get(2)?,
                     tier: r.get(3)?,
                     addr: r.get(4)?,
+                    tags: r.get::<_, String>(5).unwrap_or_default(),
+                    favorite: r.get::<_, i32>(6).unwrap_or(0) != 0,
                 })
             })
             .map_err(|e| TetherError::Storage(format!("find: {e}")))?;
@@ -388,6 +438,25 @@ mod tests {
                 .find_by_key("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
                 .unwrap_or(None)
                 .is_none());
+        }
+    }
+
+    #[test]
+    fn favorites_and_tags_persist_and_sort_first() {
+        let opened = Store::open_in_memory();
+        assert!(opened.is_ok());
+        if let Ok(s) = opened {
+            assert!(s.add_peer("alpha", None, "aa", None).is_ok());
+            assert!(s.add_peer("zulu", None, "bb", None).is_ok());
+            assert!(s.set_peer_favorite("zulu", true).is_ok());
+            assert!(s.set_peer_tags("zulu", " homelab , gpu , ").is_ok());
+            let peers = s.list_peers().unwrap_or_default();
+            assert_eq!(peers.len(), 2);
+            assert_eq!(peers[0].peer_id, "zulu");
+            assert!(peers[0].favorite);
+            assert_eq!(peers[0].tags, "homelab, gpu");
+            assert_eq!(peers[1].peer_id, "alpha");
+            assert!(!peers[1].favorite);
         }
     }
 }

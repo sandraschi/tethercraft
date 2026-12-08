@@ -43,6 +43,8 @@ pub struct PeerCard {
     pub addr: Option<String>,
     pub has_key: bool,
     pub tier: String,
+    pub tags: String,
+    pub favorite: bool,
 }
 
 impl PeerCard {
@@ -70,6 +72,7 @@ impl PeerCard {
         self.id.to_lowercase().contains(&q)
             || self.alias.to_lowercase().contains(&q)
             || self.tier.to_lowercase().contains(&q)
+            || self.tags.to_lowercase().contains(&q)
             || self
                 .addr
                 .as_deref()
@@ -100,7 +103,7 @@ impl BoardState {
             .iter()
             .filter(|c| c.board_col() == col && c.matches(&self.filter))
             .collect();
-        out.sort_by_key(|a| a.display_name());
+        out.sort_by_key(|a| (!a.favorite, a.display_name()));
         out
     }
 
@@ -130,6 +133,8 @@ mod tests {
             addr: addr.map(|s| s.to_string()),
             has_key,
             tier: tier.to_string(),
+            tags: String::new(),
+            favorite: false,
         }
     }
 
