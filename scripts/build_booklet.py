@@ -27,11 +27,13 @@ M = 30.0  # Margin in pt
 
 
 def clean_md(text: str) -> str:
+    text = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", text)  # linked badges
     text = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = re.sub(r"\*([^*]+)\*", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!$|])", r"\1", text)  # markdown escapes such as \$
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -91,6 +93,7 @@ def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
             or not s
             or s.startswith("#")
             or s.startswith("![")
+            or s.startswith("[![")
             or s.startswith("<")
             or s.startswith(">")
             or s.startswith("|")
