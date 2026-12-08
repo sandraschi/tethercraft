@@ -183,6 +183,9 @@ enum Cmd {
         /// Restrict incoming direct connections to these IPs or CIDRs (repeatable, e.g. 192.168.1.0/24 or 100.64.0.0/10).
         #[arg(long = "allow-ip")]
         allow_ip: Vec<String>,
+        /// Optional file containing a Base32 RFC 6238 TOTP secret (enforces 2FA on every incoming handshake).
+        #[arg(long)]
+        totp_secret_file: Option<String>,
         #[arg(long)]
         pin_key: Option<String>,
         #[arg(long)]
@@ -1849,6 +1852,7 @@ fn run() -> Result<(), TetherError> {
             fake_frames,
             codec,
             allow_ip,
+            totp_secret_file,
             pin_key,
             identity_file,
             share,
@@ -1856,8 +1860,19 @@ fn run() -> Result<(), TetherError> {
             secrets_stdin,
         } => {
             let allowlist = tethercraft_net::allowlist::IpAllowlist::parse(&allow_ip)?;
-            if fps == 0 || fps > 60 {
-                return Err(TetherError::Invalid("fps must be 1..=60".to_string()));
+            let totp_secret = match totp_secret_file {
+                Some(path) => {
+                    let s = std::fs::read_to_string(&path)
+                        .map_err(|e| TetherError::Invalid(format!("totp secret file: {e}")))?
+                        .trim()
+                        .to_string();
+                    let _ = tethercraft_net::totp::totp_code(&s, 0)?;
+                    Some(s)
+                }
+                None => None,
+            };
+            if fps == 0 || fps > 120 {
+                return Err(TetherError::Invalid("fps must be 1..=120".to_string()));
             }
             if codec != "raw" && codec != "h264" {
                 return Err(TetherError::Invalid(
@@ -1964,6 +1979,7 @@ fn run() -> Result<(), TetherError> {
                 sensor: Some(tethercraft_host::sensor::foreground),
                 young_install,
                 events: (!no_ui).then_some(event_tx),
+                totp_secret,
             };
             print_out(
                 cli.json,

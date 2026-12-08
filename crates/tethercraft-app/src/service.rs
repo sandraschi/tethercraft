@@ -432,6 +432,7 @@ pub fn run_host_service(
         sensor: None,
         young_install: false,
         events: None,
+        totp_secret: None,
     };
     if json {
         println!(

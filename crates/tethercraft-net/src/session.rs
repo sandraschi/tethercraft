@@ -595,6 +595,8 @@ pub struct PakePayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProofPayload {
     pub confirm_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -653,6 +655,17 @@ pub fn controller_handshake(
     signing: &SigningKey,
     password: &[u8],
     expected_host_key: Option<[u8; 32]>,
+) -> Result<ControllerAuth, TetherError> {
+    controller_handshake_with_totp(stream, my_id, signing, password, expected_host_key, None)
+}
+
+pub fn controller_handshake_with_totp(
+    stream: &mut SessionStream,
+    my_id: &str,
+    signing: &SigningKey,
+    password: &[u8],
+    expected_host_key: Option<[u8; 32]>,
+    totp_code: Option<&str>,
 ) -> Result<ControllerAuth, TetherError> {
     if my_id.is_empty() {
         return Err(TetherError::Invalid("device id required".to_string()));
@@ -717,6 +730,9 @@ pub fn controller_handshake(
         my_pub,
         json_bytes(&ProofPayload {
             confirm_hex: confirm.clone(),
+            totp_code: totp_code
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         })?,
     ))?;
     // 5. Host proof must match; then the session terms arrive.
@@ -780,6 +796,16 @@ pub fn host_handshake(
     hs: HostHandshake<'_>,
     limiter: &mut LoginRateLimiter,
 ) -> Result<HostAuth, TetherError> {
+    host_handshake_with_totp(stream, signing, hs, limiter, None)
+}
+
+pub fn host_handshake_with_totp(
+    stream: &mut SessionStream,
+    signing: &SigningKey,
+    hs: HostHandshake<'_>,
+    limiter: &mut LoginRateLimiter,
+    totp_secret_b32: Option<&str>,
+) -> Result<HostAuth, TetherError> {
     let HostHandshake {
         my_id,
         password,
@@ -842,6 +868,23 @@ pub fn host_handshake(
         limiter.record_failure(peer_label);
         return Err(TetherError::Denied("password proof failed".to_string()));
     }
+    if let Some(secret_b32) = totp_secret_b32 {
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let ok = proof
+            .totp_code
+            .as_deref()
+            .and_then(|code| crate::totp::verify_totp(secret_b32, code, now_secs).ok())
+            .unwrap_or(false);
+        if !ok {
+            limiter.record_failure(peer_label);
+            return Err(TetherError::Denied(
+                "2FA TOTP code required or invalid".to_string(),
+            ));
+        }
+    }
     limiter.record_success(peer_label);
     // 5. Confirm and send session terms.
     stream.send_envelope(&Envelope::new(
@@ -849,6 +892,7 @@ pub fn host_handshake(
         my_pub,
         json_bytes(&ProofPayload {
             confirm_hex: confirm_of(&key_b),
+            totp_code: None,
         })?,
     ))?;
     // Enable ChaCha20-Poly1305 E2E encryption before SessionStart.
@@ -1580,6 +1624,76 @@ mod tests {
             .join()
             .map_err(|_| TetherError::Invalid("quic server thread panicked".to_string()))?;
         srv_res?;
+        Ok(())
+    }
+
+    #[test]
+    fn handshake_totp_enforced_and_accepts_valid_code() -> Result<(), TetherError> {
+        let secret = crate::totp::generate_totp_secret()?;
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let good_code = crate::totp::totp_code(&secret, now_secs)?;
+
+        // 1. Missing TOTP code is rejected when host requires TOTP.
+        let (mut a1, mut b1) = loopback_pair();
+        let hk = crate::generate_device_key()?;
+        let ck = crate::generate_device_key()?;
+        let hk_clone = hk.clone();
+        let sec1 = secret.clone();
+        let t1 = std::thread::spawn(move || {
+            let mut lim = LoginRateLimiter::new(5, 60);
+            host_handshake_with_totp(
+                &mut b1,
+                &hk_clone,
+                HostHandshake {
+                    my_id: "host-2fa",
+                    password: b"pw",
+                    peer_label: "ctrl",
+                    fps: 30,
+                    grants: vec![],
+                    approve: None,
+                },
+                &mut lim,
+                Some(&sec1),
+            )
+        });
+        let c1 = controller_handshake_with_totp(&mut a1, "ctrl", &ck, b"pw", None, None);
+        assert!(c1.is_err());
+        let h1 = t1
+            .join()
+            .map_err(|_| TetherError::Invalid("t1 panicked".to_string()))?;
+        assert!(h1.is_err());
+
+        // 2. Valid 6-digit RFC 6238 TOTP code succeeds end-to-end.
+        let (mut a2, mut b2) = loopback_pair();
+        let hk_clone2 = hk.clone();
+        let sec2 = secret.clone();
+        let t2 = std::thread::spawn(move || {
+            let mut lim = LoginRateLimiter::new(5, 60);
+            host_handshake_with_totp(
+                &mut b2,
+                &hk_clone2,
+                HostHandshake {
+                    my_id: "host-2fa",
+                    password: b"pw",
+                    peer_label: "ctrl",
+                    fps: 30,
+                    grants: vec![],
+                    approve: None,
+                },
+                &mut lim,
+                Some(&sec2),
+            )
+        });
+        let c2 =
+            controller_handshake_with_totp(&mut a2, "ctrl", &ck, b"pw", None, Some(&good_code))?;
+        assert_eq!(c2.host_id, "host-2fa");
+        let h2 = t2
+            .join()
+            .map_err(|_| TetherError::Invalid("t2 panicked".to_string()))??;
+        assert_eq!(h2.peer_id, "ctrl");
         Ok(())
     }
 }

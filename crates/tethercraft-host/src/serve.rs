@@ -139,6 +139,9 @@ pub struct ServeConfig {
     pub young_install: bool,
     /// Indicator feed. Sends never block the session; a closed panel is ignored.
     pub events: Option<mpsc::Sender<HostEvent>>,
+    /// Optional Base32 RFC 6238 TOTP secret. When set, every incoming handshake
+    /// must present a valid 6-digit TOTP code alongside the SPAKE2 password proof.
+    pub totp_secret: Option<String>,
 }
 
 #[derive(Debug)]
@@ -767,7 +770,7 @@ pub fn serve_session(
         Ok(())
     };
     let mut limiter = LoginRateLimiter::new(5, 60);
-    let auth = match session::host_handshake(
+    let auth = match session::host_handshake_with_totp(
         &mut sess,
         signing,
         session::HostHandshake {
@@ -779,6 +782,7 @@ pub fn serve_session(
             approve: Some(&gate),
         },
         &mut limiter,
+        cfg.totp_secret.as_deref(),
     ) {
         Ok(a) => a,
         Err(TetherError::Denied(msg)) if msg.starts_with("gate: ") => {
@@ -1954,6 +1958,7 @@ mod tests {
             young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
+            totp_secret: None,
         };
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -2046,6 +2051,7 @@ mod tests {
             young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
+            totp_secret: None,
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -2136,6 +2142,7 @@ mod tests {
             young_install: false,
             accept,
             events,
+            totp_secret: None,
         }
     }
 
@@ -2501,6 +2508,7 @@ mod tests {
             young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
+            totp_secret: None,
         };
         let signing = SigningKey::from_bytes(&[3u8; 32]);
         let store = must(tethercraft_store::Store::open_in_memory());
@@ -2546,6 +2554,7 @@ mod tests {
             young_install: false,
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
+            totp_secret: None,
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
