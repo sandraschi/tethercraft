@@ -26,7 +26,7 @@ key: verify out of band, then re-add with `book add`.
 | Use | Default |
 |---|---|
 | Host sessions | 21120 (`--port`), deliberately outside the RustDesk 21115-21119 range |
-| Rendezvous + relay server | 21116 (`server --port`) |
+| Rendezvous + relay server | 21126 (`server --port`; moved from 21116, which collides with self-hosted RustDesk `hbbs`/`hbbr` on 21116/21117) |
 | Tunnel local ends | Whatever `local-port` the `tunnel` verb is given (loopback only) |
 
 Ports are flags, never hardcoded. Direct LAN or Tailscale is the default;

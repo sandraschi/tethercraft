@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Relay default port moved 21116 -> 21126**: the old default collides
+  with self-hosted RustDesk `hbbs`/`hbbr` (TCP 21116/21117 on the same
+  machine). Override per-run with `server --port` / `--via host:port as
+  before; no other defaults changed (host stays 21120, outside the
+  RustDesk 21115-21119 range).
+
 ## 0.15.0 - 2026-12-08
 
 - **Host TOTP two-factor login**: `tethercraft host --totp-secret-file <file>`

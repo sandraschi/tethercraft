@@ -772,7 +772,7 @@ mod tests {
             identity_file: PathBuf::from("id.key"),
             share: Some(PathBuf::from("C:\\Shared Stuff")),
             password: b"pw".to_vec(),
-            via: Some("relay.example:21116".to_string()),
+            via: Some("relay.example:21126".to_string()),
             grants_spec: "keyboard,touch".to_string(),
             mode: ServiceMode::Helper,
         }
@@ -795,7 +795,7 @@ mod tests {
         let a = helper_args(&resolved());
         assert_eq!(
             &a[0..2],
-            &["--via".to_string(), "relay.example:21116".to_string()]
+            &["--via".to_string(), "relay.example:21126".to_string()]
         );
         assert_eq!(a[2], "host");
         assert!(a.contains(&"--secrets-stdin".to_string()));

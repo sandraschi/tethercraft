@@ -166,7 +166,7 @@ enum Cmd {
     Platform,
     Gui,
     Server {
-        #[arg(long, default_value_t = 21116)]
+        #[arg(long, default_value_t = 21126)]
         port: u16,
     },
     Host {
@@ -2415,7 +2415,7 @@ mod tests {
         .is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "gui"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "server"]).is_ok());
-        assert!(Cli::try_parse_from(["tethercraft", "server", "--port", "21116"]).is_ok());
+        assert!(Cli::try_parse_from(["tethercraft", "server", "--port", "21126"]).is_ok());
     }
 }
 
