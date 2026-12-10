@@ -24,11 +24,15 @@ pub struct PeerRecord {
     pub id: String,
     pub key: String,
     pub addr: String,
+    #[serde(default)]
+    pub direct: Vec<String>,
 }
 
 struct Entry {
     key: String,
     addr: String,
+    #[allow(dead_code)]
+    direct: Vec<String>,
     last_seen: Instant,
 }
 
@@ -109,6 +113,7 @@ struct Req {
     bytes: Option<String>,
     token: Option<String>,
     role: Option<String>,
+    direct: Option<Vec<String>>,
 }
 
 fn reply(stream: &mut TcpStream, v: &serde_json::Value) -> Result<(), TetherError> {
@@ -126,6 +131,25 @@ fn reply(stream: &mut TcpStream, v: &serde_json::Value) -> Result<(), TetherErro
 
 fn lock_shared(shared: &Arc<Mutex<Shared>>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn sanitize_direct(input: Option<Vec<String>>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(list) = input {
+        for raw in list {
+            let s = raw.trim().to_string();
+            if s.is_empty() || s.len() > 64 {
+                continue;
+            }
+            if out.len() >= 8 {
+                break;
+            }
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
 }
 
 fn handle_conn(shared: Arc<Mutex<Shared>>, stream: TcpStream) {
@@ -170,11 +194,13 @@ fn handle_conn(shared: Arc<Mutex<Shared>>, stream: TcpStream) {
                         continue;
                     }
                 };
+                let direct = sanitize_direct(req.direct);
                 lock_shared(&shared).reg.insert(
                     id.clone(),
                     Entry {
                         key,
                         addr: peer_addr.clone(),
+                        direct,
                         last_seen: Instant::now(),
                     },
                 );
@@ -204,6 +230,7 @@ fn handle_conn(shared: Arc<Mutex<Shared>>, stream: TcpStream) {
                                 id: id.clone(),
                                 key: e.key.clone(),
                                 addr: e.addr.clone(),
+                                direct: e.direct.clone(),
                             })
                         } else {
                             None
@@ -725,5 +752,55 @@ mod tests {
         assert!(c[2].addr == "x");
         assert!(c[3].addr == "r");
         assert!(punch_udp(&c[0]).is_err());
+    }
+
+    #[test]
+    fn register_lookup_roundtrips_direct() {
+        let (port, stop) = test_server();
+        if port == 0 {
+            return;
+        }
+        let mut a = Client::dial(port).unwrap_or_else(|| {
+            stop.store(true, Ordering::Relaxed);
+            std::process::exit(112)
+        });
+        assert!(
+            a.req(serde_json::json!({
+                "op": "register",
+                "id": "with-direct",
+                "key": "k1",
+                "direct": ["127.0.0.1:21120", "192.168.1.10:21120"],
+            }))["ok"]
+                == true
+        );
+        let found = a.req(serde_json::json!({"op": "lookup", "id": "with-direct"}));
+        assert!(found["ok"] == true);
+        assert!(found["peer"]["direct"][0] == "127.0.0.1:21120");
+        assert!(found["peer"]["direct"][1] == "192.168.1.10:21120");
+        // Old client shape without direct still works and reads back empty.
+        assert!(
+            a.req(serde_json::json!({"op": "register", "id": "legacy", "key": "k2"}))["ok"] == true
+        );
+        let legacy = a.req(serde_json::json!({"op": "lookup", "id": "legacy"}));
+        assert!(legacy["ok"] == true);
+        assert!(legacy["peer"]["direct"]
+            .as_array()
+            .map(|v| v.is_empty())
+            .unwrap_or(false));
+        stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn direct_list_is_capped_and_cleaned() {
+        assert!(sanitize_direct(None).is_empty());
+        let mut big = vec!["  ".to_string(), "a:1".to_string(), "a:1".to_string()];
+        for i in 0..20 {
+            big.push(format!("10.0.0.{i}:21120"));
+        }
+        big.push("x".repeat(65));
+        let out = sanitize_direct(Some(big));
+        assert!(out.len() == 8);
+        assert!(!out.iter().any(|s| s.trim().is_empty()));
+        assert!(!out.iter().any(|s| s.len() > 64));
     }
 }
