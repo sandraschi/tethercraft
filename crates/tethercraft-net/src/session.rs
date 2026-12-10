@@ -1136,6 +1136,136 @@ pub fn dial_session(
     SessionStream::new(dial(addr, timeout)?)
 }
 
+/// How an `auto_connect` session was reached. Reported for logging and audit:
+/// direct means the relay was skipped, relay means direct was tried first.
+pub struct AutoInfo {
+    pub tried_direct: Vec<String>,
+    pub used_relay: bool,
+    pub direct_addr: Option<String>,
+}
+
+/// Fetch dialable direct candidates for `target_id` from the rendezvous
+/// server. Never fails the session: any error yields an empty list meaning
+/// relay-only. Only the explicit `direct` list is returned; the observed
+/// TCP source addr is ephemeral and not dialable.
+pub fn fetch_direct_candidates(server_addr: &str, target_id: &str) -> Vec<String> {
+    if server_addr.trim().is_empty() || target_id.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let conn = dial(server_addr, Duration::from_secs(5));
+    let mut stream = match conn {
+        Ok(s) => s,
+        Err(_) => return out,
+    };
+    let req = serde_json::json!({"op": "lookup", "id": target_id});
+    if send_json_line(&mut stream, &req).is_err() {
+        return out;
+    }
+    let resp = match read_json_line(&mut stream) {
+        Ok(v) => v,
+        Err(_) => return out,
+    };
+    if resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Some(arr) = resp
+            .get("peer")
+            .and_then(|p| p.get("direct"))
+            .and_then(|d| d.as_array())
+        {
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    let t = s.trim();
+                    if !t.is_empty() && t.len() <= 64 && !out.iter().any(|e| e == t) {
+                        out.push(t.to_string());
+                        if out.len() >= 8 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Try each candidate in order with `timeout_each` per attempt. Returns the
+/// first live session plus the winning addr. Candidates are hints only;
+/// authentication still happens in the SPAKE2 handshake after dial.
+pub fn dial_first(
+    candidates: &[String],
+    expected_host_key: Option<[u8; 32]>,
+    timeout_each: Duration,
+) -> Result<(SessionStream, String), TetherError> {
+    let mut tried: u32 = 0;
+    for raw in candidates {
+        let addr = raw.trim();
+        if addr.is_empty() || addr.len() > 128 {
+            continue;
+        }
+        tried += 1;
+        match dial_session(addr, expected_host_key, timeout_each) {
+            Ok(sess) => return Ok((sess, addr.to_string())),
+            Err(_) => continue,
+        }
+    }
+    Err(TetherError::Invalid(format!(
+        "no direct candidate answered (tried {tried})"
+    )))
+}
+
+/// Direct-first connect: try `hint_addrs` plus server-fetched candidates,
+/// then fall back to `relay_connect`. The returned `AutoInfo` tells the
+/// caller which path won for logging and audit.
+pub fn auto_connect(
+    server_addr: &str,
+    target_id: &str,
+    hint_addrs: &[String],
+    expected_host_key: Option<[u8; 32]>,
+    timeout_each: Duration,
+    relay_my_id: &str,
+) -> Result<(SessionStream, AutoInfo), TetherError> {
+    let mut combined: Vec<String> = Vec::new();
+    for h in hint_addrs {
+        let t = h.trim();
+        if !t.is_empty() && t.len() <= 128 && !combined.iter().any(|e| e == t) {
+            combined.push(t.to_string());
+        }
+    }
+    for fetched in fetch_direct_candidates(server_addr, target_id) {
+        if !combined.iter().any(|e| e == &fetched) {
+            combined.push(fetched);
+        }
+    }
+    let tried_direct = combined.clone();
+    if !combined.is_empty() {
+        if let Ok((sess, addr)) = dial_first(&combined, expected_host_key, timeout_each) {
+            return Ok((
+                sess,
+                AutoInfo {
+                    tried_direct,
+                    used_relay: false,
+                    direct_addr: Some(addr),
+                },
+            ));
+        }
+    }
+    if relay_my_id.trim().is_empty() {
+        return Err(TetherError::Invalid(
+            "direct failed and no relay identity to fall back with".to_string(),
+        ));
+    }
+    let raw = relay_connect(server_addr, relay_my_id, target_id)?;
+    let sess = SessionStream::new(raw)?;
+    Ok((
+        sess,
+        AutoInfo {
+            tried_direct,
+            used_relay: true,
+            direct_addr: None,
+        },
+    ))
+}
+
 pub fn run_headless_controller_count(
     addr: &str,
     password: &[u8],
@@ -1422,6 +1552,69 @@ mod tests {
         // Right password, wrong pinned key: must still refuse.
         assert!(controller_handshake(&mut c, "ctrl-1", &ck, b"right", Some([9u8; 32])).is_err());
         let _ = handle.join();
+    }
+
+    fn loopback_listener() -> (std::net::TcpListener, String) {
+        let listener = listen("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(121));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let addr = format!("127.0.0.1:{port}");
+        (listener, addr)
+    }
+
+    #[test]
+    fn dial_first_hits_loopback_and_skips_bad() {
+        let (listener, addr) = loopback_listener();
+        std::thread::spawn(move || {
+            let _ = listener.accept();
+        });
+        let cands = vec![String::new(), "127.0.0.1:1".to_string(), addr.clone()];
+        let got = dial_first(&cands, None, Duration::from_millis(300));
+        assert!(got.is_ok());
+        if let Ok((_, won)) = got {
+            assert!(won == addr);
+        }
+        assert!(dial_first(&[], None, Duration::from_millis(100)).is_err());
+        assert!(dial_first(&[String::new()], None, Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn fetch_returns_empty_on_bad_inputs() {
+        assert!(fetch_direct_candidates("", "x").is_empty());
+        assert!(fetch_direct_candidates("127.0.0.1:1", "").is_empty());
+        // Closed port: dial fails, must yield empty rather than error.
+        assert!(fetch_direct_candidates("127.0.0.1:1", "ghost").is_empty());
+    }
+
+    #[test]
+    fn auto_prefers_direct_loopback() {
+        let (listener, addr) = loopback_listener();
+        std::thread::spawn(move || {
+            let _ = listener.accept();
+        });
+        let res = auto_connect(
+            "127.0.0.1:1",
+            "ghost-target",
+            std::slice::from_ref(&addr),
+            None,
+            Duration::from_millis(300),
+            "tethercraft-cli",
+        );
+        assert!(res.is_ok());
+        if let Ok((_, info)) = res {
+            assert!(!info.used_relay);
+            assert!(info.direct_addr.as_deref() == Some(addr.as_str()));
+            assert!(info.tried_direct.contains(&addr));
+        }
+        // No direct and no relay reachable: must error, never panic.
+        assert!(auto_connect(
+            "127.0.0.1:1",
+            "ghost-target",
+            &[],
+            None,
+            Duration::from_millis(100),
+            "tethercraft-cli",
+        )
+        .is_err());
     }
 
     #[test]
