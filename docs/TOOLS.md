@@ -46,13 +46,15 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `broadcast-file <peers> <local> <remote>` | file | One file to many peers (comma-separated) |
 | `collect-files <peers> <remote-dir> <local-dir>` | file | Pull trees into `<local-dir>/<peer>/` |
 | `batch <manifest.json>` | mixed | `{"peer": ..., "ops": [{...exec|put|get|chat}]}` |
-| `wake <peer>` | none | WOL needs the LAN run today |
+| `wake <mac> [--broadcast ADDR:PORT]` | none | Sends a Wake-on-Lans magic packet (default broadcast `255.255.255.255:9`) |
+| `discover [--timeout-ms 1200]` | none | UDP broadcast scan (port 21121) listing responding hosts |
+| `totp generate [--account]` / `totp verify <secret> <code>` | n/a (local) | RFC 6238 secrets, `otpauth://` URIs, and 6-digit code gen/verify; pair with `host --totp-secret-file` for 2FA logins |
 
 ## Hosting and relay
 
 | Verb | Notes |
 |---|---|
-| `host [--port 21120] [--grants ...] [--fps] [--codec raw|h264] [--share DIR] [--pin-key] [--identity-file] [--fake-frames]` | Direct listen loop. `--via SERVER` awaits relay pairing instead |
+| `host [--port 21120] [--grants ...] [--fps] [--codec raw|h264] [--share DIR] [--pin-key] [--identity-file] [--fake-frames] [--allow-ip CIDR...] [--totp-secret-file FILE]` | Direct listen loop. `--via SERVER` awaits relay pairing instead; pre-handshake IP allowlist and optional TOTP 2FA on every handshake |
 | `server [--port 21116]` | Rendezvous + relay mailbox + bridge/claim pairing |
 | `service install [--config]`, `start`, `stop`, `uninstall` | Windows SCM host (needs elevation) |
 | `gui` | Controller window (Board, Session, Help sections) |
