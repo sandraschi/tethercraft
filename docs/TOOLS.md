@@ -25,6 +25,8 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `book add <peer> <key-hex> --addr host:port [--alias]` | Add or pin a peer (`--pin-key` style strictness per peer) |
 | `book rm <peer>` | Forget a peer |
 | `book promote|demote <peer>` | Move between stranger, trusted_helper, managed |
+| `config export [--out FILE]` | Dump portable address book as JSON (peers only, never secrets) to stdout or a file |
+| `config import [FILE|-]` | Restore a portable address book; imported peers always land as strangers (R3: keys carry over, trust is re-earned) |
 | `audit [--peer]` | Audit log tail |
 
 ## Live session verbs (permission-gated on the host)

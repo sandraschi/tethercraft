@@ -2,6 +2,7 @@
 //! Every verb supports --json. Passwords never go on the command line.
 
 use clap::{Parser, Subcommand, ValueEnum};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tethercraft_core::TetherError;
 use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, public_key_bytes};
@@ -77,6 +78,10 @@ enum Cmd {
     Book {
         #[command(subcommand)]
         op: BookOp,
+    },
+    Config {
+        #[command(subcommand)]
+        op: ConfigOp,
     },
     Audit {
         #[arg(long)]
@@ -271,6 +276,21 @@ enum BookOp {
     Demote {
         peer: String,
     },
+}
+
+#[derive(Subcommand)]
+enum ConfigOp {
+    /// Print the portable address book as JSON (peers only, never secrets).
+    /// With --out, write it to a file instead of stdout.
+    Export {
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// Import a portable address book printed by `config export`.
+    /// Reads PATH, or stdin when omitted or `-`. Every imported peer lands
+    /// as a stranger (R3): keys carry over so nothing needs re-verifying,
+    /// trust never does.
+    Import { path: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -833,6 +853,119 @@ fn print_out(as_json: bool, human: String, value: serde_json::Value) {
     }
 }
 
+/// One portable address-book row. Intentionally mirrors only the shareable
+/// half of `PeerRow`: identity keys, tiers and blocked lists never cross
+/// machines through this path (tiers are re-earned locally via R3).
+#[derive(Serialize, Deserialize)]
+struct BookExportPeer {
+    peer_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    addr: Option<String>,
+    #[serde(default)]
+    pubkey_hex: String,
+    #[serde(default)]
+    tags: String,
+    #[serde(default)]
+    favorite: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BookExport {
+    format: String,
+    exported_at: String,
+    peers: Vec<BookExportPeer>,
+}
+
+struct ImportReport {
+    applied: usize,
+    skipped: usize,
+    errors: Vec<String>,
+}
+
+fn is_hex_key(s: &str) -> bool {
+    s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Dump the portable address book: peers only, never identity keys,
+/// passwords, tiers, the blocked list, or the audit log.
+fn config_export(store: &tethercraft_store::Store) -> Result<serde_json::Value, TetherError> {
+    let peers = store.list_peers()?;
+    let out: Vec<BookExportPeer> = peers
+        .into_iter()
+        .map(|r| BookExportPeer {
+            peer_id: r.peer_id,
+            alias: r.alias,
+            addr: r.addr,
+            pubkey_hex: r.pubkey_hex,
+            tags: r.tags,
+            favorite: r.favorite,
+        })
+        .collect();
+    Ok(json!({
+        "format": "tethercraft-book/v1",
+        "exported_at": chrono::Utc::now().to_rfc3339(),
+        "peers": out,
+    }))
+}
+
+/// Import a portable address book. Rows with an empty id or a malformed key
+/// are skipped and reported, never applied. Imported peers always land as
+/// strangers (R3): keys carry over so nothing needs re-verifying, but trust
+/// is re-earned locally and never imported.
+fn config_import(
+    store: &tethercraft_store::Store,
+    text: &str,
+) -> Result<ImportReport, TetherError> {
+    let doc: BookExport = serde_json::from_str(text)
+        .map_err(|e| TetherError::Invalid(format!("import parse: {e}")))?;
+    if doc.format != "tethercraft-book/v1" {
+        return Err(TetherError::Invalid(
+            "not a tethercraft address book export (bad format tag)".to_string(),
+        ));
+    }
+    let mut rep = ImportReport {
+        applied: 0,
+        skipped: 0,
+        errors: Vec::new(),
+    };
+    for p in &doc.peers {
+        if p.peer_id.trim().is_empty() {
+            rep.skipped += 1;
+            if rep.errors.len() < 8 {
+                rep.errors.push("row skipped: empty peer id".to_string());
+            }
+            continue;
+        }
+        if !p.pubkey_hex.is_empty() && !is_hex_key(p.pubkey_hex.trim()) {
+            rep.skipped += 1;
+            if rep.errors.len() < 8 {
+                rep.errors
+                    .push(format!("row skipped: bad key for {}", p.peer_id));
+            }
+            continue;
+        }
+        let key = p.pubkey_hex.trim();
+        let applied = (|| -> Result<(), TetherError> {
+            store.add_peer(&p.peer_id, p.alias.as_deref(), key, p.addr.as_deref())?;
+            store.set_peer_tags(&p.peer_id, &p.tags)?;
+            store.set_peer_favorite(&p.peer_id, p.favorite)?;
+            Ok(())
+        })();
+        match applied {
+            Ok(()) => rep.applied += 1,
+            Err(e) => {
+                rep.skipped += 1;
+                if rep.errors.len() < 8 {
+                    rep.errors.push(format!("row skipped: {}: {e}", p.peer_id));
+                }
+            }
+        }
+    }
+    Ok(rep)
+}
+
 fn run() -> Result<(), TetherError> {
     let cli = Cli::parse();
     // Bare run opens the controller window: that is what double-click,
@@ -1165,6 +1298,61 @@ fn run() -> Result<(), TetherError> {
                     format!("{peer} is a stranger again"),
                     json!({"demoted": peer}),
                 );
+                Ok(())
+            }
+        },
+        Cmd::Config { op } => match op {
+            ConfigOp::Export { out } => {
+                let s = open_store()?;
+                let value = config_export(&s)?;
+                let text = serde_json::to_string_pretty(&value)
+                    .map_err(|e| TetherError::Invalid(format!("export encode: {e}")))?;
+                match out {
+                    Some(p) if p != "-" => {
+                        std::fs::write(&p, format!("{text}\n"))
+                            .map_err(|e| TetherError::Invalid(format!("export write: {e}")))?;
+                        let n = value
+                            .get("peers")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        print_out(
+                            cli.json,
+                            format!("exported {n} peers to {p}"),
+                            json!({"exported": n, "out": p}),
+                        );
+                    }
+                    _ => println!("{text}"),
+                }
+                Ok(())
+            }
+            ConfigOp::Import { path } => {
+                let text = match path.as_deref() {
+                    None | Some("-") => {
+                        let mut buf = String::new();
+                        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                            .map_err(|e| TetherError::Invalid(format!("stdin: {e}")))?;
+                        buf
+                    }
+                    Some(p) => std::fs::read_to_string(p)
+                        .map_err(|e| TetherError::Invalid(format!("import read: {e}")))?,
+                };
+                let s = open_store()?;
+                let rep = config_import(&s, &text)?;
+                let summary = format!("imported {} peers, skipped {}", rep.applied, rep.skipped);
+                if rep.errors.is_empty() {
+                    print_out(
+                        cli.json,
+                        summary,
+                        json!({"applied": rep.applied, "skipped": rep.skipped}),
+                    );
+                } else {
+                    print_out(
+                        cli.json,
+                        format!("{summary} (first problems: {})", rep.errors.join("; ")),
+                        json!({"applied": rep.applied, "skipped": rep.skipped, "errors": rep.errors}),
+                    );
+                }
                 Ok(())
             }
         },
@@ -2475,5 +2663,99 @@ mod promote_tests {
         must(promote_step(&s, "p", t0));
         must(promote_step(&s, "p", t0 + Duration::hours(25)));
         assert!(promote_step(&s, "p", t0 + Duration::hours(26)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[allow(clippy::panic)]
+    fn must<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(e) => panic!("test step failed: {e:?}"),
+        }
+    }
+
+    fn mem_store() -> tethercraft_store::Store {
+        must(tethercraft_store::Store::open_in_memory())
+    }
+
+    #[test]
+    fn config_verbs_parse() {
+        assert!(Cli::try_parse_from(["tethercraft", "config", "export"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["tethercraft", "config", "export", "--out", "b.json"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["tethercraft", "config", "import", "b.json"]).is_ok());
+        assert!(Cli::try_parse_from(["tethercraft", "config", "import"]).is_ok());
+    }
+
+    #[test]
+    fn export_import_roundtrip_keeps_keys_not_tiers() {
+        let src = mem_store();
+        must(src.add_peer(
+            "goliath",
+            Some("Goliath"),
+            &"ab".repeat(32),
+            Some("127.0.0.1:21120"),
+        ));
+        must(src.set_peer_tags("goliath", "desk,lab"));
+        must(src.set_peer_favorite("goliath", true));
+        must(src.add_peer("newbie", None, "", None));
+        let value = must(config_export(&src));
+        let text = must(serde_json::to_string(&value));
+        assert!(!text.contains("trusted_helper"));
+        assert!(!text.contains("password"));
+        assert!(text.contains("tethercraft-book/v1"));
+
+        let dst = mem_store();
+        let rep = must(config_import(&dst, &text));
+        assert_eq!(rep.applied, 2);
+        assert_eq!(rep.skipped, 0);
+        let peers = must(dst.list_peers());
+        assert_eq!(peers.len(), 2);
+        let g = must(
+            peers
+                .iter()
+                .find(|p| p.peer_id == "goliath")
+                .ok_or("goliath missing after import"),
+        );
+        assert_eq!(g.alias.as_deref(), Some("Goliath"));
+        assert_eq!(g.pubkey_hex, "ab".repeat(32));
+        assert_eq!(g.tags, "desk, lab");
+        assert!(g.favorite);
+        assert_eq!(g.tier, "stranger");
+    }
+
+    #[test]
+    fn import_neither_elevates_nor_demotes() {
+        let dst = mem_store();
+        must(dst.add_peer("old", None, &"cd".repeat(32), None));
+        must(dst.set_tier("old", "trusted_helper"));
+        let text = r#"{"format":"tethercraft-book/v1","exported_at":"2026-12-10T00:00:00Z","peers":[{"peer_id":"old","alias":"Desk","pubkey_hex":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}]}"#;
+        let rep = must(config_import(&dst, text));
+        assert_eq!(rep.applied, 1);
+        assert_eq!(rep.skipped, 0);
+        let peers = must(dst.list_peers());
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].tier, "trusted_helper");
+        assert_eq!(peers[0].alias.as_deref(), Some("Desk"));
+    }
+
+    #[test]
+    fn import_skips_bad_rows_and_bad_envelopes() {
+        let dst = mem_store();
+        let text = r#"{"format":"tethercraft-book/v1","exported_at":"2026-12-10T00:00:00Z","peers":[{"peer_id":"","pubkey_hex":""},{"peer_id":"badkey","pubkey_hex":"xyz"},{"peer_id":"good","pubkey_hex":""}]}"#;
+        let rep = must(config_import(&dst, text));
+        assert_eq!(rep.applied, 1);
+        assert_eq!(rep.skipped, 2);
+        assert!(!rep.errors.is_empty());
+        let peers = must(dst.list_peers());
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].peer_id, "good");
+        assert!(config_import(&dst, r#"{"format":"nope","peers":[]}"#).is_err());
+        assert!(config_import(&dst, "not json at all").is_err());
     }
 }
