@@ -27,6 +27,7 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `book promote|demote <peer>` | Move between stranger, trusted_helper, managed |
 | `config export [--out FILE]` | Dump portable address book as JSON (peers only, never secrets) to stdout or a file |
 | `config import [FILE|-]` | Restore a portable address book; imported peers always land as strangers (R3: keys carry over, trust is re-earned) |
+| `route <peer> [--via SERVER]` | Show direct-first route plan without opening a session |
 | `audit [--peer]` | Audit log tail |
 
 ## Live session verbs (permission-gated on the host)

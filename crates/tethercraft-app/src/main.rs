@@ -98,6 +98,11 @@ enum Cmd {
         #[arg(long, default_value_t = 1200)]
         timeout_ms: u64,
     },
+    /// Show which route a session would take without opening one: stored addr
+    /// plus rendezvous candidates when --via is set, then direct or relay.
+    Route {
+        peer: String,
+    },
     /// Generate or verify RFC 6238 TOTP (2FA) secrets and 6-digit codes.
     Totp {
         #[command(subcommand)]
@@ -793,7 +798,9 @@ impl LiveSession {
 
 /// Dial, handshake, enforce the pinned key (or record it loudly on first
 /// contact), and hand back a ready session. Every live verb goes through here.
-/// If `via` is set, dial through the rendezvous relay instead of direct.
+/// Direct-first when `via` is set: try the stored addr plus any server
+/// rendezvous candidates, then fall back to the relay. Relay still needs a
+/// known host key: no TOFU over the relay.
 fn live_session(
     peer: &str,
     password: &[u8],
@@ -804,15 +811,29 @@ fn live_session(
     let signing = tethercraft_net::generate_device_key()?;
     let mut sess = match via {
         Some(server) => {
-            let expected =
-                expected.ok_or_else(|| TetherError::Invalid(format!(
-                    "relay needs a known host key for {peer}: connect directly first (or pin the key)"
-                )))?;
-            tethercraft_net::session::SessionStream::new(tethercraft_net::session::relay_connect(
+            let exp = expected.ok_or_else(|| {
+                TetherError::Invalid(format!(
+                "relay needs a known host key for {peer}: connect directly first (or pin the key)"
+            ))
+            })?;
+            let target = hex::encode(exp);
+            let (s, info) = tethercraft_net::session::auto_connect(
                 server,
+                &target,
+                std::slice::from_ref(&addr),
+                Some(exp),
+                std::time::Duration::from_secs(2),
                 "tethercraft-cli",
-                &hex::encode(expected),
-            )?)?
+            )?;
+            if info.used_relay {
+                eprintln!(
+                    "route: direct failed (tried {}), relay via {server}",
+                    info.tried_direct.len()
+                );
+            } else if let Some(won) = info.direct_addr {
+                eprintln!("route: direct {won}");
+            }
+            s
         }
         None => tethercraft_net::session::dial_session(
             &addr,
@@ -1394,6 +1415,33 @@ fn run() -> Result<(), TetherError> {
                     println!("{}  {}  {}  [{}]", p.name, p.addr, p.id, tr);
                 }
             }
+            Ok(())
+        }
+        Cmd::Route { peer } => {
+            let (addr, expected) = peer_addr_key(&peer)?;
+            let mut cands = vec![addr.clone()];
+            let mut via_note = "direct-only (no --via)".to_string();
+            if let Some(server) = cli.via.as_deref() {
+                let target = expected.map(hex::encode).unwrap_or_default();
+                if !target.is_empty() {
+                    for f in tethercraft_net::session::fetch_direct_candidates(server, &target) {
+                        if !cands.iter().any(|e| e == &f) {
+                            cands.push(f);
+                        }
+                    }
+                }
+                via_note = format!("via {server} with relay fallback");
+            }
+            let plan = if cands.is_empty() {
+                "relay".to_string()
+            } else {
+                format!("direct {}, else relay", cands.join(", "))
+            };
+            print_out(
+                cli.json,
+                format!("route for {peer}: {plan} ({via_note})"),
+                json!({"peer": peer, "candidates": cands, "via": via_note}),
+            );
             Ok(())
         }
         Cmd::Totp { op } => {
@@ -2690,6 +2738,7 @@ mod config_tests {
         );
         assert!(Cli::try_parse_from(["tethercraft", "config", "import", "b.json"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "config", "import"]).is_ok());
+        assert!(Cli::try_parse_from(["tethercraft", "route", "goliath"]).is_ok());
     }
 
     #[test]
