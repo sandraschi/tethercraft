@@ -1,13 +1,25 @@
-//! Browser controller v1 scaffold (Rust-only, WASM).
+//! Browser controller v1 (Rust-only, WASM).
 //!
-//! No handshake over the network yet. This crate holds the pure-logic glue
-//! the web UI needs: gateway URL shape, bridge request encoding, gateway
-//! reply parsing, and TOFU word formatting. Crypto (SPAKE2 + ChaCha20-Poly1305)
-//! reuses `tethercraft-proto` envelope encode/decode so the browser speaks the
-//! same opaque bytes as the native controller. WebCodecs rendering and WebAudio
-//! playback land next; v1 scope is view + input + chat + screenshot.
+//! The browser cannot open raw TCP or QUIC, so it speaks the TCP wire format
+//! through the `21127` WebSocket gateway: 4-byte big-endian length prefix,
+//! then ChaCha20-Poly1305 sealed `Envelope` bytes. This crate holds the
+//! controller handshake as a state machine (no sockets, WASM-safe) plus the
+//! frame reader/writer that keep the same nonce ordering as `SessionStream`.
+//!
+//! Security is identical to the native controller: Ed25519 device key,
+//! SPAKE2 PAKE with key confirmation, pinned host key enforced before PAKE,
+//! directional ChaCha20-Poly1305 keys derived from the PAKE secret and both
+//! device keys, enabled before `SessionStart`.
 
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use ed25519_dalek::SigningKey;
+use sha2::{Digest, Sha256};
 use tethercraft_core::TetherError;
+use tethercraft_proto::{Envelope, MessageKind};
+
+/// Maximum accepted frame length (8 MiB payload cap plus AEAD tag slack).
+const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024 + 1024;
 
 /// Build the gateway URL: `ws(s)://server/ws`. Accepts `host:port`,
 /// `ws://host:port`, or `wss://host:port`; defaults to `ws://`.
@@ -41,6 +53,486 @@ pub fn is_ok_reply(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn fp_words(pubkey: &[u8; 32]) -> Vec<String> {
+    // Mirrors tethercraft-net::fingerprint_words without pulling the net crate
+    // (which is not WASM-safe).
+    let mut h = Sha256::new();
+    h.update(pubkey);
+    let digest = h.finalize();
+    let words: &[&str] = tethercraft_net_words::WORDS;
+    digest
+        .iter()
+        .take(8)
+        .map(|b| words[*b as usize % words.len()].to_string())
+        .collect()
+}
+
+/// Shared word list, copied here because `tethercraft-net` is not WASM-safe.
+mod tethercraft_net_words {
+    pub const WORDS: &[&str] = &[
+        "alder", "amber", "anchor", "antler", "apricot", "archer", "arctic", "ash", "aspen",
+        "atlas", "autumn", "badger", "birch", "bison", "blade", "bluff", "otter", "owl", "oxide",
+        "paddle", "panda", "paper", "parrot", "pebble", "cedar", "cherry", "cinder", "clover",
+        "comet", "copper", "coral", "cougar", "crane", "creek", "crow", "crystal", "cypress",
+        "dahlia", "dawn", "delta", "denim", "dune", "eagle", "ember", "engine", "falcon", "fern",
+        "field", "finch", "fjord", "flint", "forest", "forge", "fox", "frost", "garnet", "glacier",
+        "grove", "gull", "harbor", "hawk", "hazel", "heron", "hickory", "hollow", "honey",
+        "horizon", "ibis", "igloo", "indigo", "inlet", "iris", "island", "ivory", "jaguar",
+        "jasper", "juniper", "kelp", "kestrel", "lake", "larch", "laurel", "lichen", "lilac",
+        "linen", "lotus", "lumen", "lynx", "magnet", "maple", "marble", "marsh", "meadow",
+        "mercury", "mesa", "meteor", "mica", "moss", "mountain", "mouse", "nimbus", "north",
+        "nova", "oak", "onyx", "opal", "orchid", "oriole", "osprey", "peach", "pearl", "pepper",
+        "pine", "pioneer", "plaza", "poplar", "prairie", "quartz", "quill", "radar", "raven",
+        "reef", "ridge", "river", "robin", "rocket", "rose", "sable", "salmon", "sand", "sapphire",
+        "sedge", "sequoia", "shadow", "signal", "silver", "slate", "sparrow", "spirit", "spruce",
+        "storm", "summit", "sunset", "swift", "sycamore", "tamarack", "tango", "teal", "thrush",
+        "thunder", "topaz", "trail", "trout", "tundra", "turtle", "umber", "vault", "velvet",
+        "violet", "viper", "Vista", "walnut", "willow", "wolf", "wren", "yarrow", "juniper2",
+        "zebra", "zephyr", "acorn", "basalt", "beacon", "brook", "butte", "canyon", "cliff",
+        "cobalt", "condor", "coyote", "dove", "elm", "garlic", "gin", "herb", "ice", "jasmine",
+        "kiwi", "lemon", "mango", "nectar", "olive", "onion", "palm", "plum", "quince", "sage",
+        "thyme", "tomato", "tulip", "vega", "wheat", "yam", "yonder", "zinc", "alpaca", "bamboo",
+        "cactus", "dingo", "echidna", "fennel", "gecko", "hyena", "iguana", "jackal", "koala",
+        "lemur", "manatee", "narwhal", "ocelot", "pangolin", "quokka", "raccoon", "saola", "tapir",
+        "uakari", "vicuna", "wombat", "xerus", "yak", "zebu", "aloe", "brine", "chalk", "drift",
+        "estuary", "flora", "granit", "heath", "invar", "jetty", "knoll", "lagoon", "mural",
+        "notch", "oasis", "pinnac", "quarry", "runnel", "shoal", "terrace", "upland", "vale",
+        "wharf", "basin", "cirque", "dell", "esker", "firth", "glen", "hamlet", "inlet2", "kettle",
+        "loch", "moor", "nunatak", "outwash", "polder", "reef2", "skerry", "tarn", "vale2", "wold",
+    ];
+}
+
+/// Public 8-word fingerprint for a device key (same words the native UI shows).
+pub fn fingerprint_words(pubkey: &[u8; 32]) -> Vec<String> {
+    fp_words(pubkey)
+}
+
+fn confirm_of(key: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"tethercraft-session-confirm");
+    h.update(key);
+    hex::encode(&h.finalize()[..16])
+}
+
+fn derive_keys(pake_key: &[u8], ctrl_pub: &[u8; 32], host_pub: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+    let mut c2h = Sha256::new();
+    c2h.update(b"tethercraft-e2e-v1-c2h:");
+    c2h.update(pake_key);
+    c2h.update(ctrl_pub);
+    c2h.update(host_pub);
+    let mut k_c2h = [0u8; 32];
+    k_c2h.copy_from_slice(&c2h.finalize());
+
+    let mut h2c = Sha256::new();
+    h2c.update(b"tethercraft-e2e-v1-h2c:");
+    h2c.update(pake_key);
+    h2c.update(ctrl_pub);
+    h2c.update(host_pub);
+    let mut k_h2c = [0u8; 32];
+    k_h2c.copy_from_slice(&h2c.finalize());
+    (k_c2h, k_h2c)
+}
+
+fn json_bytes<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, TetherError> {
+    serde_json::to_vec(v).map_err(|e| TetherError::Invalid(format!("encode: {e}")))
+}
+
+fn parse_json<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, TetherError> {
+    serde_json::from_slice(bytes).map_err(|e| TetherError::Invalid(format!("decode: {e}")))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Hello {
+    id: String,
+    key_hex: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Welcome {
+    id: String,
+    key_hex: String,
+    words: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PakeMsg {
+    msg_hex: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Proof {
+    confirm_hex: String,
+    #[serde(default)]
+    totp_code: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Start {
+    grants: Vec<tethercraft_core::Permission>,
+    fps: u8,
+}
+
+/// What the controller learned from a successful handshake.
+pub struct WebAuth {
+    pub host_id: String,
+    pub host_words: Vec<String>,
+    pub host_key: [u8; 32],
+    pub grants: Vec<tethercraft_core::Permission>,
+    pub fps: u8,
+    pub first_contact: bool,
+}
+
+enum Stage {
+    SendHello,
+    AwaitWelcome,
+    AwaitPake,
+    AwaitProof,
+    AwaitStart,
+    Done,
+    Failed,
+}
+
+/// Controller handshake state machine. Each step consumes the host reply and
+/// yields the next frame bytes; framing (length prefix + seal) is applied by
+/// [`FrameWriter`] and [`FrameReader`] once the handshake reaches `Done`.
+pub struct WebHandshake {
+    signing: SigningKey,
+    my_id: String,
+    my_pub: [u8; 32],
+    password: Vec<u8>,
+    expected_host_key: Option<[u8; 32]>,
+    stage: Stage,
+    pake: Option<spake2::Spake2<spake2::Ed25519Group>>,
+    pake_msg: Vec<u8>,
+    pake_key: Vec<u8>,
+    host_key: Option<[u8; 32]>,
+    host_id: String,
+    host_words: Vec<String>,
+    grants: Vec<tethercraft_core::Permission>,
+    fps: u8,
+}
+
+impl WebHandshake {
+    pub fn new(
+        my_id: &str,
+        signing: SigningKey,
+        password: &[u8],
+        expected_host_key: Option<[u8; 32]>,
+    ) -> Result<Self, TetherError> {
+        if my_id.trim().is_empty() {
+            return Err(TetherError::Invalid("device id required".to_string()));
+        }
+        if password.is_empty() || password.len() > 256 {
+            return Err(TetherError::Invalid(
+                "password must be 1..=256 bytes".to_string(),
+            ));
+        }
+        let my_pub = signing.verifying_key().to_bytes();
+        Ok(Self {
+            signing,
+            my_id: my_id.to_string(),
+            my_pub,
+            password: password.to_vec(),
+            expected_host_key,
+            stage: Stage::SendHello,
+            pake: None,
+            pake_msg: Vec::new(),
+            pake_key: Vec::new(),
+            host_key: None,
+            host_id: String::new(),
+            host_words: Vec::new(),
+            grants: Vec::new(),
+            fps: 0,
+        })
+    }
+
+    pub fn public_key(&self) -> [u8; 32] {
+        self.my_pub
+    }
+
+    /// First envelope: pairing hello with this device's public key.
+    pub fn hello(&mut self) -> Result<Vec<u8>, TetherError> {
+        if !matches!(self.stage, Stage::SendHello) {
+            return Err(TetherError::Invalid("handshake out of order".to_string()));
+        }
+        let hello = Hello {
+            id: self.my_id.clone(),
+            key_hex: hex::encode(self.my_pub),
+        };
+        let env = Envelope::new(MessageKind::PairingHello, self.my_pub, json_bytes(&hello)?);
+        self.stage = Stage::AwaitWelcome;
+        env.encode()
+    }
+
+    /// Host welcome: learn its key and words, enforce the pin, start SPAKE2.
+    pub fn accept_welcome(&mut self, env_bytes: &[u8]) -> Result<Vec<u8>, TetherError> {
+        if !matches!(self.stage, Stage::AwaitWelcome) {
+            return Err(TetherError::Invalid("handshake out of order".to_string()));
+        }
+        let env = Envelope::decode(env_bytes)?;
+        if env.kind != MessageKind::PairingWelcome {
+            return Err(TetherError::Invalid(format!(
+                "expected welcome, got {:?}",
+                env.kind
+            )));
+        }
+        let welcome: Welcome = parse_json(&env.payload)?;
+        if welcome.id.is_empty() || welcome.words.is_empty() {
+            return Err(TetherError::Invalid("bad welcome".to_string()));
+        }
+        let raw = hex::decode(&welcome.key_hex)
+            .map_err(|_| TetherError::Invalid("bad host key hex".to_string()))?;
+        if raw.len() != 32 {
+            return Err(TetherError::Invalid("bad host key length".to_string()));
+        }
+        let mut host_key = [0u8; 32];
+        host_key.copy_from_slice(&raw);
+        if let Some(expected) = self.expected_host_key {
+            if host_key != expected {
+                self.stage = Stage::Failed;
+                return Err(TetherError::Denied(
+                    "host key changed: possible interception, refusing".to_string(),
+                ));
+            }
+        }
+        self.host_key = Some(host_key);
+        self.host_id = welcome.id;
+        self.host_words = welcome.words;
+
+        use spake2::{Ed25519Group, Identity, Password, Spake2};
+        let pw = Password::new(&self.password);
+        let id_a = Identity::new(b"controller");
+        let id_b = Identity::new(b"host");
+        let (state, msg) = Spake2::<Ed25519Group>::start_a(&pw, &id_a, &id_b);
+        self.pake = Some(state);
+        self.pake_msg = msg;
+        let env = Envelope::new(
+            MessageKind::PakeA,
+            self.my_pub,
+            json_bytes(&PakeMsg {
+                msg_hex: hex::encode(&self.pake_msg),
+            })?,
+        );
+        self.stage = Stage::AwaitPake;
+        env.encode()
+    }
+
+    /// Host PAKE message: finish locally, send key confirmation.
+    pub fn accept_pake(&mut self, env_bytes: &[u8]) -> Result<Vec<u8>, TetherError> {
+        if !matches!(self.stage, Stage::AwaitPake) {
+            return Err(TetherError::Invalid("handshake out of order".to_string()));
+        }
+        let env = Envelope::decode(env_bytes)?;
+        if env.kind != MessageKind::PakeB {
+            return Err(TetherError::Invalid(format!(
+                "expected pake, got {:?}",
+                env.kind
+            )));
+        }
+        let msg: PakeMsg = parse_json(&env.payload)?;
+        let peer_msg = hex::decode(&msg.msg_hex)
+            .map_err(|_| TetherError::Invalid("bad pake hex".to_string()))?;
+        let state = self
+            .pake
+            .take()
+            .ok_or_else(|| TetherError::Invalid("pake state missing".to_string()))?;
+        let key = state
+            .finish(&peer_msg)
+            .map_err(|e| TetherError::Invalid(format!("pake finish: {e:?}")))?;
+        self.pake_key = key;
+        let confirm = confirm_of(&self.pake_key);
+        let env = Envelope::new(
+            MessageKind::OtpProof,
+            self.my_pub,
+            json_bytes(&Proof {
+                confirm_hex: confirm,
+                totp_code: None,
+            })?,
+        );
+        self.stage = Stage::AwaitProof;
+        env.encode()
+    }
+
+    /// Host confirmation: verify, derive E2E keys, expect `SessionStart`.
+    pub fn accept_proof(&mut self, env_bytes: &[u8]) -> Result<WebKeys, TetherError> {
+        if !matches!(self.stage, Stage::AwaitProof) {
+            return Err(TetherError::Invalid("handshake out of order".to_string()));
+        }
+        let env = Envelope::decode(env_bytes)?;
+        if env.kind != MessageKind::OtpProof {
+            return Err(TetherError::Invalid(format!(
+                "expected proof, got {:?}",
+                env.kind
+            )));
+        }
+        let proof: Proof = parse_json(&env.payload)?;
+        let mine = confirm_of(&self.pake_key);
+        if proof.confirm_hex != mine {
+            self.stage = Stage::Failed;
+            return Err(TetherError::Denied(
+                "session key mismatch (wrong password?)".to_string(),
+            ));
+        }
+        let host_key = self
+            .host_key
+            .ok_or_else(|| TetherError::Invalid("host key missing".to_string()))?;
+        let (c2h, h2c) = derive_keys(&self.pake_key, &self.my_pub, &host_key);
+        self.stage = Stage::AwaitStart;
+        Ok(WebKeys {
+            send: c2h,
+            recv: h2c,
+        })
+    }
+
+    /// Final `SessionStart`: returns what the controller may do.
+    pub fn accept_start(&mut self, env_bytes: &[u8]) -> Result<WebAuth, TetherError> {
+        if !matches!(self.stage, Stage::AwaitStart) {
+            return Err(TetherError::Invalid("handshake out of order".to_string()));
+        }
+        let env = Envelope::decode(env_bytes)?;
+        if env.kind == MessageKind::SessionEnd {
+            let why = String::from_utf8_lossy(&env.payload).to_string();
+            self.stage = Stage::Failed;
+            return Err(TetherError::Denied(format!(
+                "the host refused the session: {why}"
+            )));
+        }
+        if env.kind != MessageKind::SessionStart {
+            return Err(TetherError::Invalid(format!(
+                "expected session start, got {:?}",
+                env.kind
+            )));
+        }
+        let start: Start = parse_json(&env.payload)?;
+        self.grants = start.grants.clone();
+        self.fps = start.fps;
+        self.stage = Stage::Done;
+        let host_key = self
+            .host_key
+            .ok_or_else(|| TetherError::Invalid("host key missing".to_string()))?;
+        Ok(WebAuth {
+            host_id: self.host_id.clone(),
+            host_words: self.host_words.clone(),
+            host_key,
+            grants: start.grants,
+            fps: start.fps,
+            first_contact: self.expected_host_key.is_none(),
+        })
+    }
+
+    /// True once `accept_start` succeeded.
+    pub fn is_done(&self) -> bool {
+        matches!(self.stage, Stage::Done)
+    }
+
+    /// The signing key, for callers that persist or audit the device identity.
+    pub fn signing_key(&self) -> &SigningKey {
+        &self.signing
+    }
+}
+
+/// Directional E2E keys handed out after key confirmation.
+pub struct WebKeys {
+    pub send: [u8; 32],
+    pub recv: [u8; 32],
+}
+
+fn seal(cipher: &ChaCha20Poly1305, nonce: u64, plain: &[u8]) -> Result<Vec<u8>, TetherError> {
+    let mut n = [0u8; 12];
+    n[4..12].copy_from_slice(&nonce.to_be_bytes());
+    cipher
+        .encrypt(Nonce::from_slice(&n), plain)
+        .map_err(|_| TetherError::Denied("e2e encrypt failed".to_string()))
+}
+
+fn open(cipher: &ChaCha20Poly1305, nonce: u64, wire: &[u8]) -> Result<Vec<u8>, TetherError> {
+    let mut n = [0u8; 12];
+    n[4..12].copy_from_slice(&nonce.to_be_bytes());
+    cipher
+        .decrypt(Nonce::from_slice(&n), wire)
+        .map_err(|_| TetherError::Denied("e2e decrypt failed: possible tampering".to_string()))
+}
+
+/// Sealed frame writer: 4-byte big-endian length prefix, then ciphertext.
+pub struct FrameWriter {
+    cipher: ChaCha20Poly1305,
+    nonce: u64,
+}
+
+impl FrameWriter {
+    pub fn new(key: [u8; 32]) -> Self {
+        Self {
+            cipher: ChaCha20Poly1305::new((&key).into()),
+            nonce: 0,
+        }
+    }
+
+    /// Seal one envelope into a wire frame ready for a WebSocket binary send.
+    pub fn frame(&mut self, env: &Envelope) -> Result<Vec<u8>, TetherError> {
+        let plain = env.encode()?;
+        let n = self.nonce;
+        self.nonce = self.nonce.wrapping_add(1);
+        let ct = seal(&self.cipher, n, &plain)?;
+        if ct.len() > MAX_FRAME_BYTES {
+            return Err(TetherError::Invalid("frame too large".to_string()));
+        }
+        let mut out = Vec::with_capacity(4 + ct.len());
+        out.extend_from_slice(&(ct.len() as u32).to_be_bytes());
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+}
+
+/// Incremental frame reader for WebSocket binary chunks, which do not respect
+/// frame boundaries. Complete envelopes come out in order.
+pub struct FrameReader {
+    cipher: ChaCha20Poly1305,
+    nonce: u64,
+    buf: Vec<u8>,
+}
+
+impl FrameReader {
+    pub fn new(key: [u8; 32]) -> Self {
+        Self {
+            cipher: ChaCha20Poly1305::new((&key).into()),
+            nonce: 0,
+            buf: Vec::new(),
+        }
+    }
+
+    /// Push one WebSocket binary chunk; returns every envelope completed by it.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Envelope>, TetherError> {
+        self.buf.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        loop {
+            if self.buf.len() < 4 {
+                break;
+            }
+            let mut len_bytes = [0u8; 4];
+            len_bytes.copy_from_slice(&self.buf[..4]);
+            let len = u32::from_be_bytes(len_bytes) as usize;
+            if len == 0 || len > MAX_FRAME_BYTES {
+                return Err(TetherError::Invalid(format!("bad frame length {len}")));
+            }
+            if self.buf.len() < 4 + len {
+                break;
+            }
+            let ct = self.buf[4..4 + len].to_vec();
+            self.buf.drain(..4 + len);
+            let n = self.nonce;
+            self.nonce = self.nonce.wrapping_add(1);
+            let plain = open(&self.cipher, n, &ct)?;
+            out.push(Envelope::decode(&plain)?);
+        }
+        Ok(out)
+    }
+
+    /// Bytes buffered but not yet forming a complete frame.
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -53,6 +545,10 @@ pub fn web_gateway_url(server: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(b: u8) -> SigningKey {
+        SigningKey::from_bytes(&[b; 32])
+    }
 
     #[test]
     fn gateway_url_shapes() {
@@ -71,5 +567,57 @@ mod tests {
         assert!(is_ok_reply(r#"{"ok":true}"#));
         assert!(!is_ok_reply(r#"{"ok":false}"#));
         assert!(!is_ok_reply("junk"));
+    }
+
+    #[test]
+    fn fingerprint_words_are_stable_and_eight() {
+        let w1 = fingerprint_words(&[7u8; 32]);
+        let w2 = fingerprint_words(&[7u8; 32]);
+        assert!(w1 == w2);
+        assert_eq!(w1.len(), 8);
+    }
+
+    #[test]
+    fn handshake_rejects_pin_mismatch() {
+        let mut hs =
+            WebHandshake::new("web-1", key(1), b"pw", Some([9u8; 32])).unwrap_or_else(|_| {
+                // same inputs; only fails on empty id/password, which are not used here
+                WebHandshake::new("x", key(1), b"pw", None)
+                    .unwrap_or_else(|_| std::process::exit(141))
+            });
+        let hello = hs.hello().unwrap_or_default();
+        assert!(!hello.is_empty());
+        let welcome = Envelope::new(
+            MessageKind::PairingWelcome,
+            [2u8; 32],
+            json_bytes(&Welcome {
+                id: "host-1".to_string(),
+                key_hex: hex::encode([2u8; 32]),
+                words: vec!["a".to_string(); 8],
+            })
+            .unwrap_or_default(),
+        )
+        .encode()
+        .unwrap_or_default();
+        let err = hs.accept_welcome(&welcome);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn frame_reader_reassembles_split_frames() {
+        let mut w = FrameWriter::new([5u8; 32]);
+        let mut r = FrameReader::new([5u8; 32]);
+        let env = Envelope::new(MessageKind::Ping, [0u8; 32], b"hello".to_vec());
+        let frame = w.frame(&env).unwrap_or_default();
+        let mid = frame.len() / 2;
+        let first = r.push(&frame[..mid]).unwrap_or_default();
+        assert!(first.is_empty());
+        assert!(r.pending() > 0);
+        let rest = r.push(&frame[mid..]).unwrap_or_default();
+        assert_eq!(rest.len(), 1);
+        if let Some(got) = rest.first() {
+            assert!(got.kind == MessageKind::Ping);
+            assert!(got.payload == b"hello");
+        }
     }
 }
