@@ -190,6 +190,9 @@ pub struct ControllerUi {
     pub llm_instructions: String,
     pub llm_result: Option<String>,
     pub llm_answer: Option<mpsc::Receiver<String>>,
+    /// Models discovered from the endpoint at runtime (never a static list).
+    pub llm_models: Vec<String>,
+    llm_models_rx: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
     pub remote_monitors: Vec<tethercraft_proto::MonitorInfo>,
     pub active_monitor: u32,
     pub session_status: Option<String>,
@@ -1028,6 +1031,8 @@ impl ControllerUi {
             llm_instructions,
             llm_result: None,
             llm_answer: None,
+            llm_models: Vec::new(),
+            llm_models_rx: None,
             remote_monitors: Vec::new(),
             active_monitor: 0,
             session_status: None,
@@ -2448,6 +2453,52 @@ impl ControllerUi {
         }
     }
 
+    /// Ask the configured endpoint which models it actually has. Runs on a
+    /// worker thread; the list is never hardcoded.
+    fn discover_models(&mut self, ctx: &egui::Context) {
+        if self.llm_models_rx.is_some() {
+            return;
+        }
+        let endpoint = self.llm_endpoint.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let res = crate::llm::list_models(&endpoint).map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        self.llm_models_rx = Some(rx);
+        ctx.request_repaint();
+    }
+
+    fn poll_llm_models(&mut self, ctx: &egui::Context) {
+        let done = match self.llm_models_rx.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint();
+                    None
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("model discovery thread died".to_string()))
+                }
+            },
+            None => None,
+        };
+        if let Some(res) = done {
+            self.llm_models_rx = None;
+            match res {
+                Ok(models) => {
+                    let n = models.len();
+                    self.llm_models = models;
+                    if n == 0 {
+                        self.llm_result =
+                            Some("endpoint reachable, no models pulled yet".to_string());
+                    }
+                }
+                Err(e) => self.llm_result = Some(format!("model discovery failed: {e}")),
+            }
+        }
+    }
+
     /// Collect a finished background LLM answer without blocking the window.
     fn poll_llm(&mut self, ctx: &egui::Context) {
         let done = match &self.llm_answer {
@@ -2627,6 +2678,19 @@ impl ControllerUi {
                     }
                 }
             });
+        if ui
+            .add(
+                egui::Slider::new(&mut self.settings.ui_scale, 0.75..=1.5)
+                    .text("UI scale")
+                    .fixed_decimals(2),
+            )
+            .on_hover_text(
+                "Scales the whole app. The session image zoom is separate (Ctrl+wheel on Session).",
+            )
+            .changed()
+        {
+            changed = true;
+        }
         if changed {
             self.settings.backdrop_intensity = self.settings.backdrop_intensity.clamp(0.2, 2.0);
             self.settings.card_opacity = self.settings.card_opacity.clamp(0.5, 1.0);
@@ -2644,7 +2708,38 @@ impl ControllerUi {
         ui.horizontal(|ui| {
             ui.label("Model:");
             ui.text_edit_singleline(&mut self.llm_model);
+            let busy = self.llm_models_rx.is_some();
+            if ui
+                .add_enabled(!busy, egui::Button::new("Discover models"))
+                .on_hover_text(
+                    "Ask the endpoint which models it has (GET /api/tags). No static list.",
+                )
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.discover_models(&ctx);
+            }
+            if busy {
+                ui.spinner();
+            }
         });
+        if !self.llm_models.is_empty() {
+            let mut pick = self.llm_model.clone();
+            egui::ComboBox::from_label("Installed")
+                .selected_text(if pick.is_empty() {
+                    "choose".to_string()
+                } else {
+                    pick.clone()
+                })
+                .show_ui(ui, |ui| {
+                    for m in &self.llm_models {
+                        ui.selectable_value(&mut pick, m.clone(), m);
+                    }
+                });
+            if pick != self.llm_model {
+                self.llm_model = pick;
+            }
+        }
         ui.label("Summary instructions (what to ask the model about this session):");
         ui.text_edit_multiline(&mut self.llm_instructions);
         let mut llm_changed = false;
@@ -3172,13 +3267,18 @@ impl eframe::App for ControllerUi {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (i.zoom_delta(), ctrl && i.key_pressed(egui::Key::Num0))
         });
-        if dz != 1.0 {
-            self.zoom = clamp_zoom(self.zoom * dz);
+        // Session image zoom only. Scaling the whole egui context here used to
+        // make side panels and board cards overlap, so UI scale is a separate
+        // setting applied below.
+        if self.section == AppSection::Session {
+            if dz != 1.0 {
+                self.zoom = clamp_zoom(self.zoom * dz);
+            }
+            if reset_zoom {
+                self.zoom = 1.0;
+            }
         }
-        if reset_zoom {
-            self.zoom = 1.0;
-        }
-        ctx.set_zoom_factor(self.zoom.clamp(0.75, 2.0));
+        ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.75, 1.5));
 
         // R1 gate: modal, cannot be dismissed except by answering.
         if self.onboarding_open {
@@ -3259,6 +3359,7 @@ impl eframe::App for ControllerUi {
         self.poll_dial_result(ctx);
         self.poll_tailnet(ctx);
         self.poll_llm(ctx);
+        self.poll_llm_models(ctx);
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
             self.show_section(AppSection::Settings);
         }

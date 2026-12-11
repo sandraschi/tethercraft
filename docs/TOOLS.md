@@ -29,6 +29,7 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `config import [FILE|-]` | Restore a portable address book; imported peers always land as strangers (R3: keys carry over, trust is re-earned) |
 | `route <peer> [--via SERVER]` | Show direct-first route plan without opening a session |
 | `tailnet [--port 21120] [--timeout-ms 400]` | List Tailscale peers and whether the TetherCraft port answers on each (open/closed/timeout; no handshake, no audit noise) |
+| `llm-models [--endpoint URL]` | List models installed on an Ollama-compatible endpoint (runtime discovery, never a static list) |
 | `audit [--peer]` | Audit log tail |
 
 ## Live session verbs (permission-gated on the host)

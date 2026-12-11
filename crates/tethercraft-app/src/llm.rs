@@ -86,6 +86,36 @@ pub fn parse_response(body: &str) -> Result<String, TetherError> {
     ))
 }
 
+/// Extract the HTTP body from a raw response, de-chunking when the server
+/// used `Transfer-Encoding: chunked` (Ollama does on `/api/tags`).
+pub fn http_body(raw: &str) -> String {
+    let (head, body) = match raw.split_once("\r\n\r\n") {
+        Some((h, b)) => (h, b),
+        None => return raw.to_string(),
+    };
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    if !chunked {
+        return body.to_string();
+    }
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size_line, after)) = rest.split_once("\r\n") {
+        let size = usize::from_str_radix(size_line.trim(), 16).unwrap_or(0);
+        if size == 0 {
+            break;
+        }
+        if after.len() < size {
+            out.push_str(after);
+            break;
+        }
+        out.push_str(&after[..size]);
+        rest = after[size..].trim_start_matches("\r\n");
+    }
+    out
+}
+
 /// POST one prompt, return the assistant text. Blocking: callers run this on
 /// a worker thread so the window never freezes.
 pub fn chat_once(endpoint: &str, model: &str, prompt: &str) -> Result<String, TetherError> {
@@ -110,11 +140,57 @@ pub fn chat_once(endpoint: &str, model: &str, prompt: &str) -> Result<String, Te
         .read_to_end(&mut raw)
         .map_err(|e| TetherError::Invalid(format!("LLM read: {e}")))?;
     let text = String::from_utf8_lossy(&raw);
-    let body = match text.split_once("\r\n\r\n") {
-        Some((_, b)) => b,
-        None => text.as_ref(),
-    };
-    parse_response(body)
+    let body = http_body(&text);
+    parse_response(&body)
+}
+
+/// Discover installed models at runtime (`GET /api/tags`). Never a static
+/// list: the standard requires discovery, and an empty answer means the
+/// provider is up but has no models pulled.
+pub fn list_models(endpoint: &str) -> Result<Vec<String>, TetherError> {
+    let (host, port) = split_endpoint(endpoint)?;
+    let addr = format!("{host}:{port}");
+    let mut stream = std::net::TcpStream::connect_timeout(
+        &addr
+            .parse()
+            .map_err(|_| TetherError::Invalid(format!("cannot resolve LLM host {addr}")))?,
+        Duration::from_secs(5),
+    )
+    .map_err(|e| TetherError::Invalid(format!("LLM unreachable at {addr}: {e}")))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let req = format!("GET /api/tags HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| TetherError::Invalid(format!("LLM send: {e}")))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| TetherError::Invalid(format!("LLM read: {e}")))?;
+    let text = String::from_utf8_lossy(&raw);
+    let body = http_body(&text);
+    parse_models(&body)
+}
+
+/// Parse the `/api/tags` body. Tolerates extra fields and missing lists.
+pub fn parse_models(body: &str) -> Result<Vec<String>, TetherError> {
+    let v: serde_json::Value = serde_json::from_str(body.trim())
+        .map_err(|e| TetherError::Invalid(format!("LLM tags json: {e}")))?;
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("models").and_then(|m| m.as_array()) {
+        for m in arr {
+            let name = m
+                .get("name")
+                .or_else(|| m.get("model"))
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim();
+            if !name.is_empty() && !out.iter().any(|e| e == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// Build the summarization prompt from caller instructions plus the audit
@@ -149,6 +225,29 @@ mod tests {
         assert!(split_endpoint("http://localhost").ok() == Some(("localhost".to_string(), 11434)));
         assert!(split_endpoint("https://x:1").is_err());
         assert!(split_endpoint("http://:1").is_err());
+    }
+
+    #[test]
+    fn chunked_body_is_dechunked() {
+        let raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n5\r\n:true\r\n1\r\n}\r\n0\r\n\r\n";
+        assert_eq!(http_body(raw), "{\"a\":true}");
+        let plain = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}";
+        assert_eq!(http_body(plain), "{\"a\":1}");
+    }
+
+    #[test]
+    fn tags_parse_discovers_models() {
+        let body =
+            r#"{"models":[{"name":"qwen3.8:27b"},{"name":"llama3:8b"},{"name":"qwen3.8:27b"}]}"#;
+        let list = parse_models(body).unwrap_or_default();
+        assert_eq!(
+            list,
+            vec!["llama3:8b".to_string(), "qwen3.8:27b".to_string()]
+        );
+        assert!(parse_models(r#"{"models":[]}"#)
+            .unwrap_or_default()
+            .is_empty());
+        assert!(parse_models("not json").is_err());
     }
 
     #[test]

@@ -189,6 +189,8 @@ pub struct UiSettings {
     pub backdrop_intensity: f32,
     pub card_opacity: f32,
     pub card_style: String,
+    /// Global UI scale, separate from the session image zoom.
+    pub ui_scale: f32,
     pub llm_endpoint: String,
     pub llm_model: String,
     pub llm_instructions: String,
@@ -202,6 +204,7 @@ impl Default for UiSettings {
             backdrop_intensity: 1.0,
             card_opacity: 1.0,
             card_style: CardStyle::Flat.title().to_string(),
+            ui_scale: 1.0,
             llm_endpoint: "http://127.0.0.1:11434".to_string(),
             llm_model: String::new(),
             llm_instructions: "Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.".to_string(),
@@ -262,6 +265,11 @@ impl UiSettings {
                     }
                 }
                 "card_style" => out.card_style = v.trim().to_string(),
+                "ui_scale" => {
+                    if let Ok(f) = v.trim().parse::<f32>() {
+                        out.ui_scale = f.clamp(0.75, 1.5);
+                    }
+                }
                 "llm_endpoint" => out.llm_endpoint = v.trim().to_string(),
                 "llm_model" => out.llm_model = v.trim().to_string(),
                 "llm_instructions" => out.llm_instructions = v.trim().to_string(),
@@ -282,12 +290,13 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
             settings.card_opacity,
             settings.card_style,
+            settings.ui_scale,
             settings.llm_endpoint.trim(),
             settings.llm_model.trim(),
             settings.llm_instructions.trim()

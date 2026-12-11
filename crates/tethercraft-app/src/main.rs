@@ -111,6 +111,12 @@ enum Cmd {
         #[arg(long, default_value_t = 400)]
         timeout_ms: u64,
     },
+    /// Discover models installed on an Ollama-compatible endpoint (never a
+    /// static list).
+    LlmModels {
+        #[arg(long, default_value = "http://127.0.0.1:11434")]
+        endpoint: String,
+    },
     /// Generate or verify RFC 6238 TOTP (2FA) secrets and 6-digit codes.
     Totp {
         #[command(subcommand)]
@@ -1520,6 +1526,19 @@ fn run() -> Result<(), TetherError> {
             }
             Ok(())
         }
+        Cmd::LlmModels { endpoint } => {
+            let models = llm::list_models(&endpoint)?;
+            if cli.json {
+                println!("{}", json!({"endpoint": endpoint, "models": models}));
+            } else if models.is_empty() {
+                println!("endpoint reachable, no models pulled yet");
+            } else {
+                for m in &models {
+                    println!("{m}");
+                }
+            }
+            Ok(())
+        }
         Cmd::Totp { op } => {
             let now_secs = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2838,6 +2857,7 @@ mod config_tests {
         assert!(Cli::try_parse_from(["tethercraft", "config", "import"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "route", "goliath"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "tailnet"]).is_ok());
+        assert!(Cli::try_parse_from(["tethercraft", "llm-models"]).is_ok());
         assert!(Cli::try_parse_from([
             "tethercraft",
             "tailnet",
