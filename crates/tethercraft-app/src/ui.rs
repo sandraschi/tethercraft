@@ -32,6 +32,7 @@ pub const OUTGOING_ONLY_SECS: i64 = 24 * 60 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSection {
     Board,
+    Dashboard,
     Tailnet,
     Session,
     Settings,
@@ -39,8 +40,9 @@ pub enum AppSection {
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 5] = [
+    pub const ALL: [AppSection; 6] = [
         AppSection::Board,
+        AppSection::Dashboard,
         AppSection::Tailnet,
         AppSection::Session,
         AppSection::Settings,
@@ -50,6 +52,7 @@ impl AppSection {
     pub fn title(self) -> &'static str {
         match self {
             AppSection::Board => "Board",
+            AppSection::Dashboard => "Dashboard",
             AppSection::Tailnet => "Tailnet",
             AppSection::Session => "Session",
             AppSection::Settings => "Settings",
@@ -212,6 +215,8 @@ pub struct ControllerUi {
     pub lan_peers: Vec<tethercraft_net::lan::LanPeer>,
     lan_scan_rx: Option<mpsc::Receiver<Vec<tethercraft_net::lan::LanPeer>>>,
     pub wol_mac: String,
+    /// Dashboard thumbnail timestamp for the foreground session.
+    dash_active_tex_at: Option<Instant>,
 }
 
 /// A live remote session parked in a background tab so multiple hosts stay
@@ -231,6 +236,9 @@ pub struct ParkedSession {
     pub file_mgr: FileManagerUi,
     pub show_file_transfer: bool,
     pub session_status: Option<String>,
+    /// Thumbnail texture for the six-tile dashboard, refreshed at a low rate.
+    pub thumb: Option<egui::TextureHandle>,
+    pub thumb_at: Option<Instant>,
 }
 
 /// Live video quality presets sent to the host via `MessageKind::QualitySet`.
@@ -1045,6 +1053,7 @@ impl ControllerUi {
             lan_peers: Vec::new(),
             lan_scan_rx: None,
             wol_mac: String::new(),
+            dash_active_tex_at: None,
         }
     }
 
@@ -2006,6 +2015,8 @@ impl ControllerUi {
             file_mgr: std::mem::take(&mut self.file_mgr),
             show_file_transfer: std::mem::take(&mut self.show_file_transfer),
             session_status: self.session_status.take(),
+            thumb: None,
+            thumb_at: None,
         };
         self.texture = None;
         self.last_rect = None;
@@ -2048,6 +2059,196 @@ impl ControllerUi {
             let dropped = self.parked_sessions.remove(idx);
             self.push_audit(&format!("closed background session {}", dropped.label));
         }
+    }
+
+    /// Build a thumbnail texture from a decoded RGBA frame, keeping it only when
+    /// the buffer matches the declared dimensions.
+    fn upload_thumb(
+        ctx: &egui::Context,
+        frame: &(u32, u32, Vec<u8>),
+    ) -> Option<egui::TextureHandle> {
+        let (w, h, px) = frame;
+        let (wu, hu) = (*w as usize, *h as usize);
+        if wu == 0 || hu == 0 {
+            return None;
+        }
+        let need = wu.saturating_mul(hu).saturating_mul(4);
+        if px.len() < need {
+            return None;
+        }
+        let img = egui::ColorImage::from_rgba_unmultiplied([wu, hu], &px[..need]);
+        Some(ctx.load_texture("tc-dashboard-tile", img, egui::TextureOptions::LINEAR))
+    }
+
+    /// One dashboard tile: label, status line, and the latest frame scaled down.
+    fn draw_tile(
+        ui: &mut egui::Ui,
+        width: f32,
+        label: &str,
+        status: &str,
+        tex: Option<&egui::TextureHandle>,
+        active: bool,
+    ) {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                let color = match status {
+                    "live" => egui::Color32::from_rgb(120, 200, 120),
+                    "disconnected" => egui::Color32::from_rgb(200, 120, 120),
+                    _ => egui::Color32::from_rgb(200, 170, 90),
+                };
+                ui.colored_label(color, "●");
+                ui.strong(label);
+                if active {
+                    ui.weak("(focused)");
+                }
+            });
+            ui.weak(status);
+            let h = width * 9.0 / 16.0;
+            if let Some(t) = tex {
+                let size = t.size_vec2();
+                let scale = (width / size.x).min(h / size.y);
+                ui.image((t.id(), size * scale));
+            } else {
+                ui.allocate_space(egui::vec2(width, h));
+                ui.weak("no frames yet");
+            }
+        });
+    }
+
+    /// Dashboard drains frames for every live session, including the
+    /// foreground one, so tiles stay current without entering Session.
+    fn drain_dashboard_frames(&mut self) {
+        self.drain_parked_tabs();
+        if self.session_active {
+            if let FrameSource::Live(live) = &mut self.source {
+                while let Ok(frame) = live.frames.try_recv() {
+                    self.last_remote = Some((frame.0, frame.1));
+                    self.last_frame = Some(frame);
+                }
+                while live.events.try_recv().is_ok() {}
+            }
+        }
+    }
+
+    /// Six-tile overview: foreground session plus parked tabs. Tiles refresh at
+    /// most every 250 ms so six 1080p uploads per frame never happen.
+    fn render_dashboard(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.drain_dashboard_frames();
+        let now = Instant::now();
+        let due = |at: Option<Instant>| {
+            at.map(|t| now.duration_since(t) >= std::time::Duration::from_millis(250))
+                .unwrap_or(true)
+        };
+
+        if due(self.dash_active_tex_at) {
+            if let Some(frame) = &self.last_frame {
+                if let Some(tex) = Self::upload_thumb(ctx, frame) {
+                    self.texture = Some(tex);
+                }
+            }
+            self.dash_active_tex_at = Some(now);
+        }
+        for parked in &mut self.parked_sessions {
+            if due(parked.thumb_at) {
+                if let Some(frame) = &parked.last_frame {
+                    if let Some(tex) = Self::upload_thumb(ctx, frame) {
+                        parked.thumb = Some(tex);
+                    }
+                }
+                parked.thumb_at = Some(now);
+            }
+        }
+
+        ui.heading("Dashboard");
+        let mut throttle = false;
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{} session(s); click a tile to focus it",
+                1 + self.parked_sessions.len()
+            ));
+            if ui
+                .button("Throttle background to Low")
+                .on_hover_text("Send QualitySet 15 fps / 1500 kbps to every session")
+                .clicked()
+            {
+                throttle = true;
+            }
+        });
+        if !self.session_active && self.parked_sessions.is_empty() {
+            ui.label("No live sessions. Connect from the Board or Tailnet page.");
+            return;
+        }
+
+        let mut focus: Option<Option<usize>> = None;
+        let avail = ui.available_width();
+        let cols = ((avail / 340.0).floor() as usize).clamp(1, 3);
+        let tile_w = ((avail - 12.0 * (cols as f32 - 1.0)) / cols as f32).max(220.0);
+
+        ui.horizontal_wrapped(|ui| {
+            // Foreground tile.
+            if self.session_active {
+                let (label, status) = (
+                    self.active_session_label.clone(),
+                    if self.live_dead {
+                        "disconnected".to_string()
+                    } else {
+                        "live".to_string()
+                    },
+                );
+                Self::draw_tile(ui, tile_w, &label, &status, self.texture.as_ref(), true);
+                if ui
+                    .add_sized([tile_w, 20.0], egui::Button::new(format!("Focus {label}")))
+                    .clicked()
+                {
+                    focus = Some(None);
+                }
+            }
+            for (i, p) in self.parked_sessions.iter().enumerate() {
+                let status = p.session_status.clone().unwrap_or_else(|| {
+                    if p.live_dead { "disconnected" } else { "live" }.to_string()
+                });
+                Self::draw_tile(ui, tile_w, &p.label, &status, p.thumb.as_ref(), false);
+                if ui
+                    .add_sized(
+                        [tile_w, 20.0],
+                        egui::Button::new(format!("Focus {}", p.label)),
+                    )
+                    .clicked()
+                {
+                    focus = Some(Some(i));
+                }
+            }
+        });
+
+        if throttle {
+            if let FrameSource::Live(live) = &self.source {
+                let _ = live.cmd.send(LiveCmd::SetQuality {
+                    fps: 15,
+                    bitrate_kbps: 1_500,
+                });
+            }
+            for p in &mut self.parked_sessions {
+                p.quality_preset = QualityPreset::Low;
+                if let FrameSource::Live(live) = &p.source {
+                    let _ = live.cmd.send(LiveCmd::SetQuality {
+                        fps: 15,
+                        bitrate_kbps: 1_500,
+                    });
+                }
+            }
+            self.push_audit("dashboard throttled all sessions to Low");
+        }
+
+        match focus {
+            Some(None) => self.section = AppSection::Session,
+            Some(Some(i)) => {
+                self.switch_to_parked(i);
+                self.section = AppSection::Session;
+            }
+            None => {}
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
     /// Drain incoming frames/events on background tabs so parked hosts never back up.
@@ -2208,7 +2409,10 @@ impl ControllerUi {
     /// is on the Board or Help tab). The channel is unbounded, so never
     /// letting it fill is what keeps background sessions cheap.
     fn drain_background_frames(&mut self) {
-        if self.session_active && self.section != AppSection::Session {
+        if self.session_active
+            && self.section != AppSection::Session
+            && self.section != AppSection::Dashboard
+        {
             if let FrameSource::Live(live) = &mut self.source {
                 while live.frames.try_recv().is_ok() {}
             }
@@ -3272,6 +3476,10 @@ impl eframe::App for ControllerUi {
                 AppSection::Help => {
                     render_help(ui, &mut self.help_topic);
                 }
+                AppSection::Dashboard => {
+                    let ctx = ui.ctx().clone();
+                    self.render_dashboard(ui, &ctx);
+                }
                 AppSection::Tailnet => {
                     self.render_tailnet(ui);
                 }
@@ -3750,6 +3958,14 @@ mod tests {
         assert!(!ui.onboarding_open);
         ui.start_session();
         assert!(ui.session_active);
+    }
+
+    #[test]
+    fn dashboard_thumb_validates_frame_size() {
+        let ctx = egui::Context::default();
+        assert!(ControllerUi::upload_thumb(&ctx, &(0, 0, Vec::new())).is_none());
+        assert!(ControllerUi::upload_thumb(&ctx, &(2, 2, vec![0u8; 8])).is_none());
+        assert!(ControllerUi::upload_thumb(&ctx, &(2, 2, vec![0u8; 16])).is_some());
     }
 
     #[test]

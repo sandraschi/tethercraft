@@ -104,9 +104,11 @@ A2. GUI tailnet page - DONE (2026-12-11)
   stranger (no key) and opens the normal dial prompt; host still decides.
   Peer ids come from `sanitize_peer_id` (hostname lowercased, IP fallback).
 
-A3. Dashboard grid
-- Tiles from parked sessions plus per-tile QualitySet policy and health
-  badges. Focused tile full rate, others throttled.
+A3. Dashboard grid - DONE (2026-12-11)
+- New `Dashboard` section: foreground session plus parked tabs as tiles,
+  thumbnails refreshed at most every 250 ms, one click focuses a tile,
+  "Throttle background to Low" sends `QualitySet` 15 fps / 1500 kbps to every
+  session. Six tiles fit at 2-3 columns depending on width.
 
 A4. Agent presence polish
 - Confirm the `agy` process name, add badges, optional status file.
