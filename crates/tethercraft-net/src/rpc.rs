@@ -208,8 +208,20 @@ pub fn file_put(
     remote: &str,
     data: &[u8],
 ) -> Result<(), TetherError> {
+    file_put_from(sess, req_id, remote, data, 0)
+}
+
+/// Resume-friendly upload: `start_offset` is where `data` begins in the file.
+/// The host keeps the prefix it already has and appends from there.
+pub fn file_put_from(
+    sess: &mut SessionStream,
+    req_id: u64,
+    remote: &str,
+    data: &[u8],
+    start_offset: u64,
+) -> Result<(), TetherError> {
     tethercraft_proto::validate_transfer_path(remote)?;
-    if data.len() as u64 > proto::MAX_TRANSFER_BYTES {
+    if data.len() as u64 + start_offset > proto::MAX_TRANSFER_BYTES {
         return Err(TetherError::Invalid(
             "file too large for transfer".to_string(),
         ));
@@ -217,7 +229,8 @@ pub fn file_put(
     let put = proto::FilePutReq {
         req_id,
         path: remote.to_string(),
-        total: data.len() as u64,
+        total: start_offset + data.len() as u64,
+        offset: start_offset,
     };
     sess.send_envelope(&Envelope::new(
         MessageKind::FilePut,
@@ -230,7 +243,7 @@ pub fn file_put(
         let last = end == data.len();
         let block = proto::FileBlockBin {
             req_id,
-            offset: offset as u64,
+            offset: start_offset + offset as u64,
             eof: last,
             data: data[offset..end].to_vec(),
         };

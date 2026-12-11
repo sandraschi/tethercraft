@@ -904,6 +904,7 @@ pub fn connect_live_pinned(
                                 req_id,
                                 path: remote,
                                 total,
+                                offset: 0,
                             };
                             if let Ok(p) = session::json_bytes(&start) {
                                 if cmd_sess

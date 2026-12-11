@@ -6,7 +6,7 @@ Implemented means proven end to end with a test or a measurement.
 
 ## Recently closed (evidence on main)
 
-- Data **compact file blocks and download resume** landed (2026-12-11): `MessageKind::FileBlockBin`/`FileChunkBin` carry raw bytes with postcard instead of hex JSON (block encoded size is under half the hex form, asserted by a proto test), and `FileReq.offset` lets a download resume from a byte offset with absolute block offsets. Host path is covered by `host::ops::tests::binary_chunks_roundtrip_through_host` (put two chunks, read back, resume from offset 6). Upload resume and streaming-to-disk remain open, so the transfer row stays Partial.
+- Data **compact file blocks and download resume** landed (2026-12-11): `MessageKind::FileBlockBin`/`FileChunkBin` carry raw bytes with postcard instead of hex JSON (block encoded size is under half the hex form, asserted by a proto test), and `FileReq.offset` lets a download resume from a byte offset with absolute block offsets. Host path is covered by `host::ops::tests::binary_chunks_roundtrip_through_host` (put two chunks, read back, resume from offset 6). Uploads now stream straight to disk with `FilePutReq.offset` resume (a resume offset larger than the bytes on disk is refused), proven in the same test by appending at offset 20. The two-pane file manager still lacks a resume button, so the row stays Partial.
 
 - Session **screenshot** is Implemented: CLI verb, RPC, MCP tool, GUI path, loopback-tested.
 - Access **audit log with controller attribution** is Implemented: every session and mutating action is logged; MCP tests assert it.
@@ -50,6 +50,7 @@ Implemented means proven end to end with a test or a measurement.
 | Data | clipboard text and images | 1 | Implemented |
 | Data | clipboard files (copy on one side, paste on the other) | 2 | Partial |
 | Data | file transfer manager: browse, upload, download, download resume, folders | 2 | Partial |
+
 | Data | audio from remote | 2 | Implemented |
 | Data | text chat, session notes | 2 | Implemented |
 | Data | voice call | 4 | Planned |

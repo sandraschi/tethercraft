@@ -335,6 +335,9 @@ enum FilesOp {
         peer: String,
         remote: String,
         local: String,
+        /// Resume a partial local file from its current length.
+        #[arg(long, default_value_t = false)]
+        resume: bool,
     },
     Put {
         peer: String,
@@ -1595,6 +1598,7 @@ fn run() -> Result<(), TetherError> {
                 peer,
                 remote,
                 local,
+                resume,
             } => {
                 if local.is_empty() {
                     return Err(TetherError::Invalid("local path required".to_string()));
@@ -1602,20 +1606,35 @@ fn run() -> Result<(), TetherError> {
                 let password = load_password(cli.password_file.as_deref())?;
                 let mut live = live_session(&peer, &password, cli.via.as_deref())?;
                 let req = live.next_req();
-                let data = tethercraft_net::rpc::file_get(&mut live.sess, req, &remote)?;
+                let have = if resume {
+                    std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0)
+                } else {
+                    0
+                };
+                let data = tethercraft_net::rpc::file_get_from(&mut live.sess, req, &remote, have)?;
                 if let Some(parent) = std::path::Path::new(&local).parent() {
                     if !parent.as_os_str().is_empty() {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| TetherError::Invalid(format!("local dir: {e}")))?;
                     }
                 }
-                std::fs::write(&local, &data)
-                    .map_err(|e| TetherError::Invalid(format!("local write: {e}")))?;
+                if have > 0 {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&local)
+                        .map_err(|e| TetherError::Invalid(format!("local open: {e}")))?;
+                    f.write_all(&data)
+                        .map_err(|e| TetherError::Invalid(format!("local append: {e}")))?;
+                } else {
+                    std::fs::write(&local, &data)
+                        .map_err(|e| TetherError::Invalid(format!("local write: {e}")))?;
+                }
                 let r = live.finish();
                 print_out(
                     cli.json,
-                    format!("got {} ({} bytes)", remote, data.len()),
-                    json!({"saved": local, "bytes": data.len()}),
+                    format!("got {} ({} bytes, resumed at {have})", remote, data.len()),
+                    json!({"saved": local, "bytes": data.len(), "resume_from": have}),
                 );
                 r
             }

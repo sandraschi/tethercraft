@@ -12,8 +12,92 @@ use tethercraft_proto as proto;
 
 use super::files::FileManager;
 
-/// In-progress upload from one controller: req_id -> (path, bytes so far).
-pub type Uploads = HashMap<u64, (String, Vec<u8>)>;
+/// One in-progress upload: the destination file is streamed to disk chunk by
+/// chunk, so a 256 MiB transfer never sits in RAM and a dropped session leaves
+/// a resumable partial file behind.
+pub struct Upload {
+    pub path: String,
+    pub file: std::fs::File,
+    pub written: u64,
+    pub total: u64,
+}
+
+/// In-progress uploads from controllers, keyed by request id.
+pub type Uploads = HashMap<u64, Upload>;
+
+/// Result of feeding one chunk to an in-progress upload.
+enum ChunkOutcome {
+    Pending,
+    Failed(String),
+    Done,
+}
+
+/// Write one chunk at its absolute offset. Chunks must arrive in order; the
+/// file is flushed and synced on `eof`, then the upload entry is removed.
+fn apply_chunk(
+    uploads: &mut Uploads,
+    req_id: u64,
+    offset: u64,
+    data: &[u8],
+    eof: bool,
+) -> ChunkOutcome {
+    use std::io::Write;
+    let Some(u) = uploads.get_mut(&req_id) else {
+        return ChunkOutcome::Failed("unknown upload".to_string());
+    };
+    if offset != u.written {
+        return ChunkOutcome::Failed(format!(
+            "out-of-order block: got {offset}, expected {}",
+            u.written
+        ));
+    }
+    if u.written.saturating_add(data.len() as u64) > proto::MAX_TRANSFER_BYTES {
+        return ChunkOutcome::Failed("file too large for transfer".to_string());
+    }
+    if let Err(e) = u.file.write_all(data) {
+        return ChunkOutcome::Failed(format!("write: {e}"));
+    }
+    u.written = u.written.saturating_add(data.len() as u64);
+    if !eof {
+        return ChunkOutcome::Pending;
+    }
+    if let Err(e) = u.file.flush() {
+        return ChunkOutcome::Failed(format!("flush: {e}"));
+    }
+    if let Err(e) = u.file.sync_all() {
+        return ChunkOutcome::Failed(format!("sync: {e}"));
+    }
+    uploads.remove(&req_id);
+    ChunkOutcome::Done
+}
+
+fn chunk_replies(
+    uploads: &mut Uploads,
+    req_id: u64,
+    offset: u64,
+    data: &[u8],
+    eof: bool,
+) -> Vec<(proto::MessageKind, Vec<u8>)> {
+    let mut out = Vec::new();
+    match apply_chunk(uploads, req_id, offset, data, eof) {
+        ChunkOutcome::Pending => {}
+        ChunkOutcome::Failed(e) => {
+            uploads.remove(&req_id);
+            if let Some(m) = reply(proto::MessageKind::FileDone, &ack(req_id, false, e)) {
+                out.push(m);
+            }
+        }
+        ChunkOutcome::Done => {
+            if let Some(m) = reply(
+                proto::MessageKind::FileDone,
+                &ack(req_id, true, String::new()),
+            ) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
 
 fn reply(
     kind: tethercraft_proto::MessageKind,
@@ -166,118 +250,99 @@ pub fn handle_file(
                         ) {
                             out.push(m);
                         }
-                    } else if fm.resolve(&r.path).is_err() {
-                        if let Some(m) =
-                            reply(K::FileDone, &ack(r.req_id, false, "bad path".to_string()))
-                        {
+                        return out;
+                    }
+                    let full = match fm.resolve(&r.path) {
+                        Ok(p) => p,
+                        Err(_) => {
+                            if let Some(m) =
+                                reply(K::FileDone, &ack(r.req_id, false, "bad path".to_string()))
+                            {
+                                out.push(m);
+                            }
+                            return out;
+                        }
+                    };
+                    // Resume: keep the prefix already on disk when it covers the
+                    // requested offset, otherwise refuse instead of writing a
+                    // file with a hole in it.
+                    let existing = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+                    if r.offset > 0 && existing < r.offset {
+                        let msg = format!(
+                            "resume refused: host has {existing} bytes, request starts at {}",
+                            r.offset
+                        );
+                        if let Some(m) = reply(K::FileDone, &ack(r.req_id, false, msg)) {
                             out.push(m);
                         }
-                    } else {
-                        uploads.insert(r.req_id, (r.path, Vec::new()));
+                        return out;
+                    }
+                    let opened = std::fs::OpenOptions::new()
+                        .create(true)
+                        .truncate(false)
+                        .write(true)
+                        .read(true)
+                        .open(&full)
+                        .and_then(|f| {
+                            f.set_len(r.offset)?;
+                            let mut f = f;
+                            std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(r.offset))?;
+                            Ok(f)
+                        });
+                    match opened {
+                        Ok(file) => {
+                            uploads.insert(
+                                r.req_id,
+                                Upload {
+                                    path: r.path,
+                                    file,
+                                    written: r.offset,
+                                    total: r.total,
+                                },
+                            );
+                        }
+                        Err(e) => {
+                            if let Some(m) =
+                                reply(K::FileDone, &ack(r.req_id, false, format!("open: {e}")))
+                            {
+                                out.push(m);
+                            }
+                        }
                     }
                 }
             }
         }
         K::FileChunk => {
             let b: Result<proto::FileBlock, _> = tethercraft_net::session::parse_json(payload);
-            match b {
-                Err(_) => {}
-                Ok(block) => {
-                    let done = match uploads.get_mut(&block.req_id) {
-                        None => None,
-                        Some((_, buf)) => {
-                            if block.offset as usize != buf.len() {
-                                Some(Err("out-of-order block".to_string()))
-                            } else if buf.len() as u64 + block.data_hex.len() as u64 / 2
-                                > proto::MAX_TRANSFER_BYTES
-                            {
-                                Some(Err("file too large for transfer".to_string()))
-                            } else {
-                                match hex::decode(&block.data_hex) {
-                                    Err(_) => Some(Err("bad block bytes".to_string())),
-                                    Ok(bytes) => {
-                                        buf.extend_from_slice(&bytes);
-                                        if block.eof {
-                                            Some(Ok(()))
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    };
-                    match done {
-                        None => {}
-                        Some(Err(e)) => {
-                            uploads.remove(&block.req_id);
-                            if let Some(m) = reply(K::FileDone, &ack(block.req_id, false, e)) {
-                                out.push(m);
-                            }
-                        }
-                        Some(Ok(())) => {
-                            if let Some((path, buf)) = uploads.remove(&block.req_id) {
-                                let saved = fm
-                                    .write_bytes(&path, &buf, false)
-                                    .map_err(|e| e.to_string());
-                                let (ok, err) = match saved {
-                                    Ok(_) => (true, String::new()),
-                                    Err(e) => (false, e),
-                                };
-                                if let Some(m) = reply(K::FileDone, &ack(block.req_id, ok, err)) {
-                                    out.push(m);
-                                }
-                            }
-                        }
+            if let Ok(block) = b {
+                if let Ok(bytes) = hex::decode(&block.data_hex) {
+                    out.extend(chunk_replies(
+                        uploads,
+                        block.req_id,
+                        block.offset,
+                        &bytes,
+                        block.eof,
+                    ));
+                } else {
+                    uploads.remove(&block.req_id);
+                    if let Some(m) = reply(
+                        K::FileDone,
+                        &ack(block.req_id, false, "bad block bytes".to_string()),
+                    ) {
+                        out.push(m);
                     }
                 }
             }
         }
         K::FileChunkBin => {
-            let block = match proto::FileBlockBin::decode(payload) {
-                Ok(b) => b,
-                Err(_) => return out,
-            };
-            let done = match uploads.get_mut(&block.req_id) {
-                None => None,
-                Some((_, buf)) => {
-                    if block.offset as usize != buf.len() {
-                        Some(Err("out-of-order block".to_string()))
-                    } else if buf.len() as u64 + block.data.len() as u64 > proto::MAX_TRANSFER_BYTES
-                    {
-                        Some(Err("file too large for transfer".to_string()))
-                    } else {
-                        buf.extend_from_slice(&block.data);
-                        if block.eof {
-                            Some(Ok(()))
-                        } else {
-                            None
-                        }
-                    }
-                }
-            };
-            match done {
-                None => {}
-                Some(Err(e)) => {
-                    uploads.remove(&block.req_id);
-                    if let Some(m) = reply(K::FileDone, &ack(block.req_id, false, e)) {
-                        out.push(m);
-                    }
-                }
-                Some(Ok(())) => {
-                    if let Some((path, buf)) = uploads.remove(&block.req_id) {
-                        let saved = fm
-                            .write_bytes(&path, &buf, false)
-                            .map_err(|e| e.to_string());
-                        let (ok, err) = match saved {
-                            Ok(_) => (true, String::new()),
-                            Err(e) => (false, e),
-                        };
-                        if let Some(m) = reply(K::FileDone, &ack(block.req_id, ok, err)) {
-                            out.push(m);
-                        }
-                    }
-                }
+            if let Ok(block) = proto::FileBlockBin::decode(payload) {
+                out.extend(chunk_replies(
+                    uploads,
+                    block.req_id,
+                    block.offset,
+                    &block.data,
+                    block.eof,
+                ));
             }
         }
         K::FileHash => {
@@ -552,6 +617,7 @@ mod tests {
             req_id: 7,
             path: "a.bin".to_string(),
             total: payload.len() as u64,
+            offset: 0,
         };
         let put_bytes = match tethercraft_net::session::json_bytes(&put) {
             Ok(b) => b,
@@ -638,6 +704,40 @@ mod tests {
             }
         }
         assert_eq!(tail, payload[6..].to_vec());
+
+        // Upload resume: a second put at offset 20 with eof must keep the
+        // existing prefix and append, not truncate the file.
+        let extra = b" + appended".to_vec();
+        let put2 = proto::FilePutReq {
+            req_id: 10,
+            path: "a.bin".to_string(),
+            total: (payload.len() + extra.len()) as u64,
+            offset: payload.len() as u64,
+        };
+        let put2_bytes = tethercraft_net::session::json_bytes(&put2).unwrap_or_default();
+        assert!(
+            handle_file(&fm, proto::MessageKind::FilePut, &put2_bytes, &mut uploads).is_empty()
+        );
+        let block = proto::FileBlockBin {
+            req_id: 10,
+            offset: payload.len() as u64,
+            eof: true,
+            data: extra.clone(),
+        };
+        let block_bytes = block.encode().unwrap_or_default();
+        let replies = handle_file(
+            &fm,
+            proto::MessageKind::FileChunkBin,
+            &block_bytes,
+            &mut uploads,
+        );
+        assert_eq!(replies.len(), 1);
+        let mut expect = payload.clone();
+        expect.extend_from_slice(&extra);
+        assert_eq!(
+            std::fs::read(root.join("a.bin")).unwrap_or_default(),
+            expect
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -39,7 +39,7 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `connect <peer> [--view-only] [--headless out.ppm]` | view | GUI window, or one frame headless |
 | `serve <peer> [--out f] [--frames n] [--input-probe]` | view | Headless capture run |
 | `screenshot <peer> --out f` | view | One PNG frame to a file |
-| `files ls|get|put|mv|rm|mkdir` | file | Paths are share-root-relative |
+| `files ls|get|put|mv|rm|mkdir` | file | Paths are share-root-relative; `get --resume` appends only the missing suffix of a partial local file |
 | `sync <peer> <local> <remote> [--direction] [--conflict] [--dry-run] [--delete --confirm]` | file | Content diff by SHA-256; deletes need both flags |
 | `exec <peer> -- <command>` | terminal | 30 s kill, 64 KiB output cap |
 | `chat <peer> <text>` | none (session) | Stored in the host session log |

@@ -42,8 +42,11 @@ with raw bytes, which is less than half the wire size of the hex-JSON
 `FileBlock`. The controller sends or receives all chunks in one burst and waits
 for `FileDone`, so the wire is pipelined rather than acknowledged per chunk.
 `FileReq.offset` resumes a download at an absolute byte offset; the host sends
-suffix blocks whose offsets match the file, and the receiver appends. Upload
-resume and streaming-to-disk (instead of a RAM buffer) are still open.
+suffix blocks whose offsets match the file, and the receiver appends. Uploads
+stream chunk by chunk straight to the destination file and keep the existing
+prefix when `FilePutReq.offset` is set, so a dropped upload resumes instead of
+restarting; the host refuses a resume offset larger than the bytes it has.
+`files get --resume` exposes download resume from the CLI.
 
 ## Video capture, zero-copy GPU encode, and audio pipeline
 ```

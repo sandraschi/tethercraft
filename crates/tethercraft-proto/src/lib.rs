@@ -169,6 +169,10 @@ pub struct FilePutReq {
     pub req_id: u64,
     pub path: String,
     pub total: u64,
+    /// Resume an upload at this absolute byte offset. The host keeps the
+    /// existing prefix when it already has at least this many bytes.
+    #[serde(default)]
+    pub offset: u64,
 }
 
 /// One chunk of a file in either direction. `eof` on an empty payload ends
