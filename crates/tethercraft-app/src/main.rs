@@ -2249,6 +2249,21 @@ fn run() -> Result<(), TetherError> {
                 quic_active,
                 stop.clone(),
             );
+            if let Some(server) = via.as_deref() {
+                let direct = tethercraft_net::session::local_direct_addrs(port);
+                match tethercraft_net::session::announce_host(
+                    server,
+                    &id,
+                    &id,
+                    &direct,
+                    stop.clone(),
+                ) {
+                    Ok(()) => {
+                        eprintln!("registered with rendezvous (direct: {})", direct.join(", "))
+                    }
+                    Err(e) => eprintln!("rendezvous register failed (relay still works): {e}"),
+                }
+            }
             let serve_all = move || {
                 if let Some(server) = via.as_deref() {
                     eprintln!("awaiting controller via relay {server} as {id}");

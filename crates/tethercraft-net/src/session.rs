@@ -1266,6 +1266,80 @@ pub fn auto_connect(
     ))
 }
 
+/// Dialable addrs for this host: loopback plus the LAN IP seen on the
+/// default route, each with `port`. Used for rendezvous `register` so
+/// controllers can try direct before relay. Never fails: worst case is
+/// loopback only.
+pub fn local_direct_addrs(port: u16) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let loopback = format!("127.0.0.1:{port}");
+    out.push(loopback);
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(local) = sock.local_addr() {
+                let ip = local.ip().to_string();
+                if !ip.starts_with("0.") {
+                    let cand = format!("{ip}:{port}");
+                    if !out.iter().any(|e| e == &cand) {
+                        out.push(cand);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Register this host with the rendezvous server and keep a heartbeat
+/// alive until `stop` is set. Failures are returned once for logging;
+/// the relay await loop still runs, direct just will not be fetched.
+pub fn announce_host(
+    server_addr: &str,
+    id: &str,
+    key_hex: &str,
+    direct: &[String],
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(), TetherError> {
+    if server_addr.trim().is_empty() || id.trim().is_empty() || key_hex.trim().is_empty() {
+        return Err(TetherError::Invalid(
+            "register needs server, id and key".to_string(),
+        ));
+    }
+    let reg = serde_json::json!({
+        "op": "register",
+        "id": id,
+        "key": key_hex,
+        "direct": direct,
+    });
+    let mut stream = dial(server_addr, Duration::from_secs(5))?;
+    send_json_line(&mut stream, &reg)?;
+    let resp = read_json_line(&mut stream)?;
+    if !resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(TetherError::Invalid(format!("register refused: {resp}")));
+    }
+    let server = server_addr.to_string();
+    let own = id.to_string();
+    std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_secs(60));
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut hb = match dial(&server, Duration::from_secs(5)) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let req = serde_json::json!({"op": "heartbeat", "id": own});
+            if send_json_line(&mut hb, &req).is_err() {
+                continue;
+            }
+            let _ = read_json_line(&mut hb);
+        }
+    });
+    Ok(())
+}
+
 pub fn run_headless_controller_count(
     addr: &str,
     password: &[u8],
@@ -1613,6 +1687,29 @@ mod tests {
             None,
             Duration::from_millis(100),
             "tethercraft-cli",
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn local_addrs_always_include_loopback() {
+        let addrs = local_direct_addrs(21120);
+        assert!(addrs.iter().any(|a| a == "127.0.0.1:21120"));
+        assert!(addrs.len() <= 8);
+        assert!(announce_host(
+            "127.0.0.1:1",
+            "id",
+            "key",
+            &addrs,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        )
+        .is_err());
+        assert!(announce_host(
+            "",
+            "id",
+            "key",
+            &addrs,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         )
         .is_err());
     }

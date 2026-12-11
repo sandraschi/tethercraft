@@ -1,4 +1,8 @@
-# NAT traversal plan - relay-first to direct-first (Phase A start)
+# NAT traversal plan - relay-first to direct-first (Phase A done)
+
+Landed: server `direct` addrs (A1), net `fetch` + `dial_first` + `auto_connect`
+(A2), app direct-first `live_session` + `route` verb (A3), host `register` +
+heartbeat in CLI and service (A4). Next is the two-machine proof, then Phase B.
 
 Goal: keep relay-first reliability, add direct-first attempts so LAN, Tailscale,
 and easy NATs skip the relay without changing trust or crypto. No display driver,

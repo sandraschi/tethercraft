@@ -456,6 +456,11 @@ pub fn run_host_service(
         println!("words: {words}");
     }
     if let Some(server) = params.via.as_deref() {
+        let direct = tethercraft_net::session::local_direct_addrs(params.port);
+        match tethercraft_net::session::announce_host(server, &id, &id, &direct, stop.clone()) {
+            Ok(()) => eprintln!("registered with rendezvous (direct: {})", direct.join(", ")),
+            Err(e) => eprintln!("rendezvous register failed (relay still works): {e}"),
+        }
         while !stop.load(Ordering::Relaxed) {
             match tethercraft_net::session::relay_await_cancel(server, &id, &stop) {
                 Ok(stream) => {
