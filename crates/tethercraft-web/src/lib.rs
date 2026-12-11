@@ -483,60 +483,131 @@ impl FrameWriter {
     }
 }
 
-/// Incremental frame reader for WebSocket binary chunks, which do not respect
-/// frame boundaries. Complete envelopes come out in order.
+/// Incremental sealed frame reader for WebSocket binary chunks, which do not
+/// respect frame boundaries. Complete envelopes come out in order.
 pub struct FrameReader {
-    cipher: ChaCha20Poly1305,
-    nonce: u64,
-    buf: Vec<u8>,
+    wire: WireBuffer,
+    sealed: SealedReader,
 }
 
 impl FrameReader {
     pub fn new(key: [u8; 32]) -> Self {
         Self {
-            cipher: ChaCha20Poly1305::new((&key).into()),
-            nonce: 0,
-            buf: Vec::new(),
+            wire: WireBuffer::new(),
+            sealed: SealedReader::new(key),
         }
     }
 
     /// Push one WebSocket binary chunk; returns every envelope completed by it.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Envelope>, TetherError> {
-        self.buf.extend_from_slice(chunk);
+        self.wire.push(chunk);
         let mut out = Vec::new();
-        loop {
-            if self.buf.len() < 4 {
-                break;
+        while let Some(step) = self.wire.next_body() {
+            match step {
+                Ok(body) => match self.sealed.open(&body) {
+                    Ok(env) => out.push(env),
+                    Err(e) => {
+                        if out.is_empty() {
+                            return Err(e);
+                        }
+                        // Keep what already decoded; the caller will see the
+                        // session fail on the next call.
+                        return Ok(out);
+                    }
+                },
+                Err(e) => {
+                    if out.is_empty() {
+                        return Err(e);
+                    }
+                    return Ok(out);
+                }
             }
-            let mut len_bytes = [0u8; 4];
-            len_bytes.copy_from_slice(&self.buf[..4]);
-            let len = u32::from_be_bytes(len_bytes) as usize;
-            if len == 0 || len > MAX_FRAME_BYTES {
-                return Err(TetherError::Invalid(format!("bad frame length {len}")));
-            }
-            if self.buf.len() < 4 + len {
-                break;
-            }
-            let ct = self.buf[4..4 + len].to_vec();
-            self.buf.drain(..4 + len);
-            let n = self.nonce;
-            self.nonce = self.nonce.wrapping_add(1);
-            let plain = open(&self.cipher, n, &ct)?;
-            out.push(Envelope::decode(&plain)?);
         }
         Ok(out)
     }
 
     /// Bytes buffered but not yet forming a complete frame.
     pub fn pending(&self) -> usize {
+        self.wire.pending()
+    }
+}
+
+/// Splits length-prefixed frames out of arbitrary WebSocket chunks without
+/// interpreting them. Framing and decryption are separate so the driver can
+/// switch from plain (handshake) to sealed (live) mid-chunk.
+pub struct WireBuffer {
+    buf: Vec<u8>,
+}
+
+impl Default for WireBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WireBuffer {
+    pub fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) {
+        self.buf.extend_from_slice(chunk);
+    }
+
+    /// Next complete frame body, `None` when more bytes are needed, or an
+    /// error for a length prefix outside the accepted bounds.
+    pub fn next_body(&mut self) -> Option<Result<Vec<u8>, TetherError>> {
+        if self.buf.len() < 4 {
+            return None;
+        }
+        let mut len_bytes = [0u8; 4];
+        len_bytes.copy_from_slice(&self.buf[..4]);
+        let len = u32::from_be_bytes(len_bytes) as usize;
+        if len == 0 || len > MAX_FRAME_BYTES {
+            let bad = len;
+            self.buf.clear();
+            return Some(Err(TetherError::Invalid(format!("bad frame length {bad}"))));
+        }
+        if self.buf.len() < 4 + len {
+            return None;
+        }
+        let body = self.buf[4..4 + len].to_vec();
+        self.buf.drain(..4 + len);
+        Some(Ok(body))
+    }
+
+    pub fn pending(&self) -> usize {
         self.buf.len()
     }
 }
 
-/// Incremental plain (pre-E2E) frame reader for the handshake phase. Same
-/// 4-byte prefix as [`FrameReader`], no cipher until key confirmation.
+/// Sealed frame opener: same nonce order as the native `SessionStream`.
+pub struct SealedReader {
+    cipher: ChaCha20Poly1305,
+    nonce: u64,
+}
+
+impl SealedReader {
+    pub fn new(key: [u8; 32]) -> Self {
+        Self {
+            cipher: ChaCha20Poly1305::new((&key).into()),
+            nonce: 0,
+        }
+    }
+
+    pub fn open(&mut self, body: &[u8]) -> Result<Envelope, TetherError> {
+        let n = self.nonce;
+        self.nonce = self.nonce.wrapping_add(1);
+        let plain = open(&self.cipher, n, body)?;
+        Envelope::decode(&plain)
+    }
+}
+
+/// Incremental plain (pre-E2E) frame reader. Kept for the handshake tests;
+/// live drivers use [`WireBuffer`] so a coalesced sealed frame is not decoded
+/// with the wrong stage.
 pub struct PlainReader {
-    buf: Vec<u8>,
+    wire: WireBuffer,
 }
 
 impl Default for PlainReader {
@@ -547,34 +618,22 @@ impl Default for PlainReader {
 
 impl PlainReader {
     pub fn new() -> Self {
-        Self { buf: Vec::new() }
+        Self {
+            wire: WireBuffer::new(),
+        }
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Envelope>, TetherError> {
-        self.buf.extend_from_slice(chunk);
+        self.wire.push(chunk);
         let mut out = Vec::new();
-        loop {
-            if self.buf.len() < 4 {
-                break;
-            }
-            let mut len_bytes = [0u8; 4];
-            len_bytes.copy_from_slice(&self.buf[..4]);
-            let len = u32::from_be_bytes(len_bytes) as usize;
-            if len == 0 || len > MAX_FRAME_BYTES {
-                return Err(TetherError::Invalid(format!("bad frame length {len}")));
-            }
-            if self.buf.len() < 4 + len {
-                break;
-            }
-            let body = self.buf[4..4 + len].to_vec();
-            self.buf.drain(..4 + len);
-            out.push(Envelope::decode(&body)?);
+        while let Some(step) = self.wire.next_body() {
+            out.push(Envelope::decode(&step?)?);
         }
         Ok(out)
     }
 
     pub fn pending(&self) -> usize {
-        self.buf.len()
+        self.wire.pending()
     }
 }
 

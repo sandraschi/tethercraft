@@ -18,8 +18,8 @@ use wasm_bindgen::JsCast;
 use web_sys::{BinaryType, MessageEvent, WebSocket};
 
 use crate::{
-    bridge_request_json, fingerprint_words, gateway_url, is_ok_reply, FrameReader, FrameWriter,
-    PlainReader, WebAuth, WebHandshake,
+    bridge_request_json, fingerprint_words, gateway_url, is_ok_reply, FrameWriter, SealedReader,
+    WebAuth, WebHandshake, WireBuffer,
 };
 use tethercraft_proto::{Envelope, MessageKind};
 
@@ -34,8 +34,8 @@ enum Phase {
 struct Driver {
     ws: Option<WebSocket>,
     handshake: Option<WebHandshake>,
-    plain: PlainReader,
-    reader: Option<FrameReader>,
+    wire: WireBuffer,
+    sealed: Option<SealedReader>,
     writer: Option<FrameWriter>,
     phase: Phase,
     auth: Option<WebAuth>,
@@ -52,8 +52,8 @@ impl Driver {
         Self {
             ws: None,
             handshake: None,
-            plain: PlainReader::new(),
-            reader: None,
+            wire: WireBuffer::new(),
+            sealed: None,
             writer: None,
             phase: Phase::AwaitOpen,
             auth: None,
@@ -147,30 +147,58 @@ impl Driver {
 
     fn on_binary(&mut self, data: &[u8]) {
         match self.phase {
-            Phase::Handshake => self.step_handshake(data),
-            Phase::Live => self.step_live(data),
+            Phase::Handshake | Phase::Live => self.pump(data),
             _ => {}
         }
     }
 
-    fn step_handshake(&mut self, data: &[u8]) {
-        let envs = match self.plain.push(data) {
-            Ok(e) => e,
-            Err(e) => {
-                self.fail(&format!("frame: {e}"));
-                return;
-            }
-        };
-        for env in envs {
-            let outcome = match self.drive_handshake(&env) {
-                Ok(o) => o,
+    /// Split frames first, then decode each with the stage that owns it. One
+    /// chunk may carry the plain proof and the sealed SessionStart, so the
+    /// stage switch must not drop the earlier frame.
+    fn pump(&mut self, data: &[u8]) {
+        self.wire.push(data);
+        while let Some(step) = self.wire.next_body() {
+            let body = match step {
+                Ok(b) => b,
                 Err(e) => {
-                    self.fail(&format!("handshake: {e}"));
+                    self.fail(&format!("frame: {e}"));
                     return;
                 }
             };
-            if let Some(bytes) = outcome {
-                self.send_binary(&bytes);
+            let env = match self.sealed.as_mut() {
+                Some(s) => match s.open(&body) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.fail(&format!("sealed frame: {e}"));
+                        return;
+                    }
+                },
+                None => match Envelope::decode(&body) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.fail(&format!("frame: {e}"));
+                        return;
+                    }
+                },
+            };
+            if self.sealed.is_some() {
+                if matches!(env.kind, MessageKind::SessionStart) {
+                    if let Err(e) = self.finish_handshake(&env) {
+                        self.fail(&e);
+                        return;
+                    }
+                } else {
+                    self.handle_live(&env);
+                }
+            } else {
+                match self.drive_handshake(&env) {
+                    Ok(Some(bytes)) => self.send_binary(&bytes),
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.fail(&format!("handshake: {e}"));
+                        return;
+                    }
+                }
             }
         }
     }
@@ -193,24 +221,7 @@ impl Driver {
             MessageKind::OtpProof => {
                 let keys = hs.accept_proof(&raw).map_err(|e| e.to_string())?;
                 self.writer = Some(FrameWriter::new(keys.send));
-                self.reader = Some(FrameReader::new(keys.recv));
-                Ok(None)
-            }
-            MessageKind::SessionStart => {
-                let auth = hs.accept_start(&raw).map_err(|e| e.to_string())?;
-                let words = fingerprint_words(&auth.host_key).join(" ");
-                publish("tc-words", &words);
-                let msg = if auth.first_contact {
-                    format!(
-                        "FIRST CONTACT with {}: verify these words out loud",
-                        auth.host_id
-                    )
-                } else {
-                    format!("connected to {} (pinned key verified)", auth.host_id)
-                };
-                self.auth = Some(auth);
-                self.phase = Phase::Live;
-                self.set_status(&msg);
+                self.sealed = Some(SealedReader::new(keys.recv));
                 Ok(None)
             }
             MessageKind::SessionEnd => {
@@ -221,33 +232,43 @@ impl Driver {
         }
     }
 
-    fn step_live(&mut self, data: &[u8]) {
-        let Some(reader) = self.reader.as_mut() else {
-            return;
+    fn finish_handshake(&mut self, env: &Envelope) -> Result<(), String> {
+        let hs = match self.handshake.as_mut() {
+            Some(h) => h,
+            None => return Err("handshake missing".to_string()),
         };
-        let envs = match reader.push(data) {
-            Ok(e) => e,
-            Err(e) => {
-                self.fail(&format!("sealed frame: {e}"));
-                return;
-            }
+        let raw = env.encode().map_err(|e| e.to_string())?;
+        let auth = hs.accept_start(&raw).map_err(|e| e.to_string())?;
+        let words = fingerprint_words(&auth.host_key).join(" ");
+        publish("tc-words", &words);
+        let msg = if auth.first_contact {
+            format!(
+                "FIRST CONTACT with {}: verify these words out loud",
+                auth.host_id
+            )
+        } else {
+            format!("connected to {} (pinned key verified)", auth.host_id)
         };
-        for env in envs {
-            match env.kind {
-                MessageKind::FrameH264 | MessageKind::Frame => {
-                    self.frames = self.frames.saturating_add(1);
-                    self.last_nal = env.payload;
-                    if self.frames % 30 == 1 {
-                        let s = format!("live: {} frames", self.frames);
-                        self.set_status(&s);
-                    }
+        self.auth = Some(auth);
+        self.phase = Phase::Live;
+        self.set_status(&msg);
+        Ok(())
+    }
+
+    fn handle_live(&mut self, env: &Envelope) {
+        match env.kind {
+            MessageKind::FrameH264 | MessageKind::Frame => {
+                self.frames = self.frames.saturating_add(1);
+                self.last_nal = env.payload.clone();
+                if self.frames % 30 == 1 {
+                    let s = format!("live: {} frames", self.frames);
+                    self.set_status(&s);
                 }
-                MessageKind::SessionEnd => {
-                    self.fail("host ended the session");
-                    return;
-                }
-                _ => {}
             }
+            MessageKind::SessionEnd => {
+                self.fail("host ended the session");
+            }
+            _ => {}
         }
     }
 

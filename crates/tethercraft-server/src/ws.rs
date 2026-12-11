@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 use std::time::Duration;
 
@@ -77,16 +77,12 @@ pub fn parse_bridge_request(text: &str) -> Result<(String, String), TetherError>
 }
 
 fn ws_send_text(
-    ws: &Arc<Mutex<tungstenite::WebSocket<TcpStream>>>,
+    ws: &mut tungstenite::WebSocket<TcpStream>,
     v: &serde_json::Value,
 ) -> Result<(), TetherError> {
     let s =
         serde_json::to_string(v).map_err(|e| TetherError::Invalid(format!("ws encode: {e}")))?;
-    let mut guard = ws
-        .lock()
-        .map_err(|_| TetherError::Invalid("ws lock poisoned".to_string()))?;
-    guard
-        .send(Message::Text(s))
+    ws.send(Message::Text(s))
         .map_err(|e| TetherError::Invalid(format!("ws send: {e}")))?;
     Ok(())
 }
@@ -126,6 +122,49 @@ fn controller_claim_via_tcp(
     Ok(claim)
 }
 
+fn write_all_retry(s: &mut TcpStream, data: &[u8]) -> bool {
+    let mut off = 0usize;
+    let mut spins = 0u32;
+    while off < data.len() {
+        match s.write(&data[off..]) {
+            Ok(0) => return false,
+            Ok(n) => {
+                off += n;
+                spins = 0;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                spins += 1;
+                if spins > 5_000 {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn ws_send_retry(ws: &mut tungstenite::WebSocket<TcpStream>, data: &[u8]) -> bool {
+    let mut spins = 0u32;
+    loop {
+        match ws.send(Message::Binary(data.to_vec())) {
+            Ok(()) => return true,
+            Err(tungstenite::Error::Io(e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                spins += 1;
+                if spins > 5_000 {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
 fn handle_ws(stream: TcpStream, relay_addr: String) {
     let mut ws = match accept(stream) {
         Ok(w) => w,
@@ -151,71 +190,70 @@ fn handle_ws(stream: TcpStream, relay_addr: String) {
             return;
         }
     };
-    let relay = match controller_claim_via_tcp(&relay_addr, &id, &to) {
+    let mut relay = match controller_claim_via_tcp(&relay_addr, &id, &to) {
         Ok(s) => s,
         Err(e) => {
             let _ = ws.send(Message::Text(format!(r#"{{"ok":false,"error":"{e}"}}"#)));
             return;
         }
     };
-    let ws_shared = Arc::new(Mutex::new(ws));
-    if ws_send_text(&ws_shared, &serde_json::json!({"ok": true})).is_err() {
+    if ws_send_text(&mut ws, &serde_json::json!({"ok": true})).is_err() {
         return;
     }
-    let relay_read = match relay.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let mut relay_write = relay;
-    let ws_reader = ws_shared.clone();
-    let tcp_pump = std::thread::spawn(move || {
-        let mut buf = vec![0u8; 32 * 1024];
-        let mut src = relay_read;
-        loop {
-            match src.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let msg = Message::Binary(buf[..n].to_vec());
-                    let mut guard = match ws_reader.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    if guard.send(msg).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let mut guard = match ws_reader.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        let _ = guard.close(None);
-    });
+
+    // Single-threaded nonblocking pump: the WebSocket cannot be shared across
+    // threads without splitting its frame state, so both directions are
+    // serviced from this loop. Bytes stay opaque; nothing is decoded.
+    if ws.get_mut().set_nonblocking(true).is_err() {
+        return;
+    }
+    if relay.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buf = vec![0u8; 32 * 1024];
+    let mut idle = 0u32;
     loop {
-        let msg = {
-            let mut guard = match ws_shared.lock() {
-                Ok(g) => g,
-                Err(_) => break,
-            };
-            guard.read()
-        };
-        match msg {
+        // WebSocket -> relay.
+        match ws.read() {
             Ok(Message::Binary(data)) => {
-                if relay_write.write_all(&data).is_err() {
-                    break;
-                }
-                if relay_write.flush().is_err() {
+                idle = 0;
+                if !write_all_retry(&mut relay, &data) {
                     break;
                 }
             }
             Ok(Message::Close(_)) => break,
-            Ok(_) => continue,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                idle += 1;
+            }
             Err(_) => break,
         }
+        // Relay -> WebSocket.
+        match relay.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                idle = 0;
+                if !ws_send_retry(&mut ws, &buf[..n]) {
+                    break;
+                }
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                idle += 1;
+            }
+            Err(_) => break,
+        }
+        if idle > 15_000 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = tcp_pump.join();
+    let _ = ws.close(None);
 }
 
 /// Serve plain WebSocket gateway until `stop` is set. `ws_listener` is the

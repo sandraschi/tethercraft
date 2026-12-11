@@ -13,3 +13,11 @@ tethercraft-core = { path = "../tethercraft-core" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ed25519-dalek = { workspace = true }
+tethercraft-core = { path = "../tethercraft-core" }
+tethercraft-net = { path = "../tethercraft-net" }
+tethercraft-proto = { path = "../tethercraft-proto" }
+tethercraft-web = { path = "../tethercraft-web" }
+tungstenite = "0.24"
