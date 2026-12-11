@@ -58,7 +58,7 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | Verb | Notes |
 |---|---|
 | `host [--port 21120] [--grants ...] [--fps] [--codec raw|h264] [--share DIR] [--pin-key] [--identity-file] [--fake-frames] [--allow-ip CIDR...] [--totp-secret-file FILE]` | Direct listen loop. `--via SERVER` awaits relay pairing instead; pre-handshake IP allowlist and optional TOTP 2FA on every handshake |
-| `server [--port 21126]` | Rendezvous + relay mailbox + bridge/claim pairing |
+| `server [--port 21126] [--ws-port 21127]` | Rendezvous + relay mailbox + bridge/claim pairing; the WebSocket gateway on `--ws-port` pipes browser sessions as opaque bytes (TLS via reverse proxy) |
 | `service install [--config]`, `start`, `stop`, `uninstall` | Windows SCM host (needs elevation) |
 | `gui` | Controller window (Board, Session, Help sections) |
 | `platform`, `update-check`, `recordings` | Local info verbs |

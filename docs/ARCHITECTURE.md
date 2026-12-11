@@ -21,6 +21,7 @@ MCP server.
 | `tethercraft-ffi` | L2 | C-ABI static library + `include/tethercraft_ffi.h` exposing `tethercraft-net` sessions to native iPadOS/iOS SwiftUI + `VideoToolbox` clients |
 | `tethercraft-app` | L2/L3 | Main binary: CLI verbs (incl. `discover`, `wake`, `totp`), headless controller, dual-stack TCP+QUIC host, server/service runners, and egui controller window (Board + `Scan LAN` + `Wake` + Address Book CRUD, Multi-Session Tabs, Session toolbar + RTT badge + `Quality` + `Mouse|Touch|Trackpad|Gaming` + OSK + `Auto Clip`/`Send Img`, ConPTY `Terminal` dock, two-pane File Manager, bidirectional Chat, Help) |
 | `tethercraft-probe` | L2 | Lean musl-compatible headless controller for cross-OS Linux -> Windows testing (no GUI/codec/capture/QUIC deps) |
+| `tethercraft-web` | L2 | Rust-only WASM browser controller v1: handshake state machine (SPAKE2 + Ed25519 pin + ChaCha20-Poly1305), frame reader/writer for the `21127` WebSocket gateway, TOFU words |
 
 ## Session crypto and transport flow
 
@@ -30,7 +31,8 @@ MCP server.
 4. **End-to-end ChaCha20-Poly1305 AEAD**: Immediately after `OtpProof` and before `SessionStart`, both sides derive independent directional 256-bit keys via SHA-256 bound to the SPAKE2 shared secret and both Ed25519 device public keys (`k_c2h`, `k_h2c`). Ordered control frames use sequential nonces (`[0,0,0,0] || seq`); unordered QUIC media lanes (datagrams and uni-streams) use mathematically disjoint explicit nonces (`b"MEDI" || seq`).
 5. **QUIC multi-lane demux**: Reliable bidirectional stream for handshake/input/files/clipboard/control; independent unidirectional streams for `FrameH264` video (zero head-of-line blocking against input/audio); unreliable QUIC datagrams (RFC 9221) for 4:1 IMA-ADPCM `AudioFrame` packets (`967 B <= MTU`).
 6. **Full-duplex split**: `SessionStream::clone_session()` shares directional `Arc<Mutex<DirCipher>>` state across the reader and writer threads on both host and controller so nonce reuse is structurally impossible.
-7. **NAT relay (`--via`)**: When direct dial is unavailable, host and controller pair via `tethercraft-server` using one-time claim tokens. Because E2E encryption runs inside `SessionStream`, the relay only pipes opaque ciphertext and cannot read or tamper with frames, input, files, or exec.
+7. **NAT relay (`--via`)**: When direct dial is unavailable, host and controller pair via `tethercraft-server` using one-time claim tokens. Because E2E encryption runs inside `SessionStream`, the relay only pipes opaque ciphertext and cannot read or tamper with frames, input, files, or exec. Controllers try direct candidates first (stored addr plus rendezvous-advertised listener addrs, 2 s each) and fall back to the relay; `route <peer>` shows the plan without opening a session.
+8. **WebSocket gateway (`21127`)**: Browsers cannot open raw TCP or QUIC. `tethercraft server --ws-port 21127` accepts a plain WebSocket, translates the browser to a normal controller over the local TCP relay, and pipes opaque bytes both ways after the bridge handshake. TLS is terminated by the operator's reverse proxy in v1. `tethercraft-web` (Rust/WASM) runs the same SPAKE2 + pin + ChaCha20-Poly1305 handshake and the same 4-byte length-prefixed frames.
 
 ## Video capture, zero-copy GPU encode, and audio pipeline
 

@@ -76,6 +76,16 @@ mobile browser tuning, file/terminal/tunnel over ws, public SaaS relay.
 - Host per-message permission checks + audit log, no trust in controller UI.
 - Gateway operator sees metadata only (IPs, timing, byte counts), never plaintext.
 
+## Status
+
+Landed 2026-12-11: gateway (`crates/tethercraft-server/src/ws.rs`, `--ws-port`
+default `21127`), `tethercraft-web` crate with the WASM-safe handshake state
+machine (`WebHandshake`), `FrameWriter`/`FrameReader` with split-chunk
+reassembly, and `fingerprint_words`. Builds for `wasm32-unknown-unknown`.
+
+Still to do for v1 UI: WebCodecs video, WebAudio, input events, TOFU screen,
+`localStorage` pin, JS glue, browser-vs-native bench.
+
 ## Approval needed before code
 
 - Default ws port `21127` ok?
