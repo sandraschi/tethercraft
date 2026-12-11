@@ -637,13 +637,118 @@ impl PlainReader {
     }
 }
 
-/// Live-session command surface for the browser UI (v1: input + chat only).
+/// Live input as the same envelope the native controller sends.
 pub fn input_envelope(event: &tethercraft_input::InputEvent) -> Result<Envelope, TetherError> {
     Ok(Envelope::new(
         MessageKind::InputEvent,
         [0u8; 32],
         json_bytes(event)?,
     ))
+}
+
+/// Windows virtual-key code for a browser `KeyboardEvent.code` value.
+/// Unmapped keys return `None` so the browser never guesses.
+pub fn vk_from_code(code: &str) -> Option<u32> {
+    let vk = match code {
+        "KeyA" => 0x41,
+        "KeyB" => 0x42,
+        "KeyC" => 0x43,
+        "KeyD" => 0x44,
+        "KeyE" => 0x45,
+        "KeyF" => 0x46,
+        "KeyG" => 0x47,
+        "KeyH" => 0x48,
+        "KeyI" => 0x49,
+        "KeyJ" => 0x4A,
+        "KeyK" => 0x4B,
+        "KeyL" => 0x4C,
+        "KeyM" => 0x4D,
+        "KeyN" => 0x4E,
+        "KeyO" => 0x4F,
+        "KeyP" => 0x50,
+        "KeyQ" => 0x51,
+        "KeyR" => 0x52,
+        "KeyS" => 0x53,
+        "KeyT" => 0x54,
+        "KeyU" => 0x55,
+        "KeyV" => 0x56,
+        "KeyW" => 0x57,
+        "KeyX" => 0x58,
+        "KeyY" => 0x59,
+        "KeyZ" => 0x5A,
+        "Digit0" => 0x30,
+        "Digit1" => 0x31,
+        "Digit2" => 0x32,
+        "Digit3" => 0x33,
+        "Digit4" => 0x34,
+        "Digit5" => 0x35,
+        "Digit6" => 0x36,
+        "Digit7" => 0x37,
+        "Digit8" => 0x38,
+        "Digit9" => 0x39,
+        "F1" => 0x70,
+        "F2" => 0x71,
+        "F3" => 0x72,
+        "F4" => 0x73,
+        "F5" => 0x74,
+        "F6" => 0x75,
+        "F7" => 0x76,
+        "F8" => 0x77,
+        "F9" => 0x78,
+        "F10" => 0x79,
+        "F11" => 0x7A,
+        "F12" => 0x7B,
+        "Enter" | "NumpadEnter" => 0x0D,
+        "Escape" => 0x1B,
+        "Tab" => 0x09,
+        "Backspace" => 0x08,
+        "Space" => 0x20,
+        "ArrowLeft" => 0x25,
+        "ArrowUp" => 0x26,
+        "ArrowRight" => 0x27,
+        "ArrowDown" => 0x28,
+        "Home" => 0x24,
+        "End" => 0x23,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "Insert" => 0x2D,
+        "Delete" => 0x2E,
+        "ShiftLeft" => 0xA0,
+        "ShiftRight" => 0xA1,
+        "ControlLeft" => 0xA2,
+        "ControlRight" => 0xA3,
+        "AltLeft" => 0xA4,
+        "AltRight" => 0xA5,
+        "MetaLeft" => 0x5B,
+        "MetaRight" => 0x5C,
+        "CapsLock" => 0x14,
+        "PrintScreen" => 0x2C,
+        "ScrollLock" => 0x91,
+        "Pause" => 0x13,
+        "Minus" => 0xBD,
+        "Equal" => 0xBB,
+        "BracketLeft" => 0xDB,
+        "BracketRight" => 0xDD,
+        "Backslash" => 0xDC,
+        "Semicolon" => 0xBA,
+        "Quote" => 0xDE,
+        "Backquote" => 0xC0,
+        "Comma" => 0xBC,
+        "Period" => 0xBE,
+        "Slash" => 0xBF,
+        _ => return None,
+    };
+    Some(vk)
+}
+
+/// Browser mouse button index to the host's 0 left / 1 right / 2 middle.
+pub fn host_button(browser_button: i16) -> Option<u8> {
+    match browser_button {
+        0 => Some(0),
+        1 => Some(2),
+        2 => Some(1),
+        _ => None,
+    }
 }
 
 pub fn chat_envelope(text: &str) -> Result<Envelope, TetherError> {
@@ -731,6 +836,20 @@ mod tests {
         .unwrap_or_default();
         let err = hs.accept_welcome(&welcome);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn vk_mapping_covers_common_keys() {
+        assert_eq!(vk_from_code("KeyA"), Some(0x41));
+        assert_eq!(vk_from_code("Digit7"), Some(0x37));
+        assert_eq!(vk_from_code("Enter"), Some(0x0D));
+        assert_eq!(vk_from_code("ArrowLeft"), Some(0x25));
+        assert_eq!(vk_from_code("ShiftLeft"), Some(0xA0));
+        assert_eq!(vk_from_code("UnknownKey"), None);
+        assert_eq!(host_button(0), Some(0));
+        assert_eq!(host_button(1), Some(2));
+        assert_eq!(host_button(2), Some(1));
+        assert_eq!(host_button(9), None);
     }
 
     #[test]

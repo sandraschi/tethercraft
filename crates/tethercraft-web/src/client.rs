@@ -15,12 +15,14 @@ use std::rc::Rc;
 use ed25519_dalek::SigningKey;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{BinaryType, MessageEvent, WebSocket};
+use web_sys::{BinaryType, CanvasRenderingContext2d, HtmlCanvasElement, MessageEvent, WebSocket};
 
 use crate::{
-    bridge_request_json, fingerprint_words, gateway_url, is_ok_reply, FrameWriter, SealedReader,
-    WebAuth, WebHandshake, WireBuffer,
+    bridge_request_json, chat_envelope, fingerprint_words, gateway_url, host_button,
+    input_envelope, is_ok_reply, vk_from_code, FrameWriter, SealedReader, WebAuth, WebHandshake,
+    WireBuffer,
 };
+use tethercraft_input::InputEvent;
 use tethercraft_proto::{Envelope, MessageKind};
 
 enum Phase {
@@ -40,11 +42,14 @@ struct Driver {
     phase: Phase,
     auth: Option<WebAuth>,
     frames: u32,
-    last_nal: Vec<u8>,
     status: String,
     peer: String,
     password: Vec<u8>,
     expected_key: Option<[u8; 32]>,
+    decoder: Option<JsValue>,
+    canvas: Option<HtmlCanvasElement>,
+    ctx: Option<CanvasRenderingContext2d>,
+    ts: i64,
 }
 
 impl Driver {
@@ -58,11 +63,14 @@ impl Driver {
             phase: Phase::AwaitOpen,
             auth: None,
             frames: 0,
-            last_nal: Vec::new(),
             status: "connecting".to_string(),
             peer,
             password,
             expected_key,
+            decoder: None,
+            canvas: None,
+            ctx: None,
+            ts: 0,
         }
     }
 
@@ -257,18 +265,178 @@ impl Driver {
 
     fn handle_live(&mut self, env: &Envelope) {
         match env.kind {
-            MessageKind::FrameH264 | MessageKind::Frame => {
+            MessageKind::FrameH264 => {
                 self.frames = self.frames.saturating_add(1);
-                self.last_nal = env.payload.clone();
+                self.decode_h264(&env.payload);
                 if self.frames % 30 == 1 {
                     let s = format!("live: {} frames", self.frames);
                     self.set_status(&s);
                 }
             }
+            MessageKind::Frame => {
+                // Raw RGBA fallback: width/height little-endian, then pixels.
+                self.frames = self.frames.saturating_add(1);
+                self.draw_rgba(&env.payload);
+            }
             MessageKind::SessionEnd => {
                 self.fail("host ended the session");
             }
             _ => {}
+        }
+    }
+
+    fn ensure_decoder(&mut self) -> bool {
+        if self.decoder.is_some() {
+            return true;
+        }
+        let Some(canvas) = self.canvas.clone() else {
+            return false;
+        };
+        let Some(ctx) = self.ctx.clone() else {
+            return false;
+        };
+        let global = js_sys::global();
+        let ctor = match js_sys::Reflect::get(&global, &JsValue::from_str("VideoDecoder"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+        {
+            Some(f) => f,
+            None => return false,
+        };
+        let draw_canvas = canvas.clone();
+        let draw_ctx = ctx.clone();
+        let output = Closure::<dyn FnMut(JsValue)>::new(move |frame: JsValue| {
+            let w = js_sys::Reflect::get(&frame, &JsValue::from_str("displayWidth"))
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as u32;
+            let h = js_sys::Reflect::get(&frame, &JsValue::from_str("displayHeight"))
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as u32;
+            if w > 0 && h > 0 && (draw_canvas.width() != w || draw_canvas.height() != h) {
+                draw_canvas.set_width(w);
+                draw_canvas.set_height(h);
+            }
+            let this: &JsValue = draw_ctx.as_ref();
+            if let Ok(f) = js_sys::Reflect::get(this, &JsValue::from_str("drawImage"))
+                .and_then(|v| v.dyn_into::<js_sys::Function>())
+            {
+                let _ = f.call3(this, &frame, &JsValue::from(0), &JsValue::from(0));
+            }
+            if let Ok(close) = js_sys::Reflect::get(&frame, &JsValue::from_str("close"))
+                .and_then(|v| v.dyn_into::<js_sys::Function>())
+            {
+                let _ = close.call0(&frame);
+            }
+        });
+        let err = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
+            publish("tc-status", &format!("decoder error: {e:?}"));
+        });
+        let init = js_sys::Object::new();
+        if js_sys::Reflect::set(&init, &JsValue::from_str("output"), output.as_ref()).is_err() {
+            return false;
+        }
+        if js_sys::Reflect::set(&init, &JsValue::from_str("error"), err.as_ref()).is_err() {
+            return false;
+        }
+        let args = js_sys::Array::of1(&init);
+        let decoder = match js_sys::Reflect::construct(&ctor, &args) {
+            Ok(d) => d,
+            Err(_) => return false,
+        };
+        let cfg = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(
+            &cfg,
+            &JsValue::from_str("codec"),
+            &JsValue::from_str("avc1.42E01E"),
+        );
+        let _ = js_sys::Reflect::set(
+            &cfg,
+            &JsValue::from_str("optimizeForLatency"),
+            &JsValue::TRUE,
+        );
+        let configure = match js_sys::Reflect::get(&decoder, &JsValue::from_str("configure"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+        {
+            Some(f) => f,
+            None => return false,
+        };
+        if configure.call1(&decoder, &cfg).is_err() {
+            return false;
+        }
+        output.forget();
+        err.forget();
+        self.decoder = Some(decoder);
+        true
+    }
+
+    fn decode_h264(&mut self, payload: &[u8]) {
+        if payload.is_empty() || !self.ensure_decoder() {
+            return;
+        }
+        let global = js_sys::global();
+        let ctor = match js_sys::Reflect::get(&global, &JsValue::from_str("EncodedVideoChunk"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+        {
+            Some(f) => f,
+            None => return,
+        };
+        let init = js_sys::Object::new();
+        let ty = if is_keyframe(payload) { "key" } else { "delta" };
+        let _ = js_sys::Reflect::set(&init, &JsValue::from_str("type"), &JsValue::from_str(ty));
+        self.ts = self.ts.wrapping_add(33_000);
+        let _ = js_sys::Reflect::set(
+            &init,
+            &JsValue::from_str("timestamp"),
+            &JsValue::from_f64(self.ts as f64),
+        );
+        let arr = js_sys::Uint8Array::from(payload);
+        let _ = js_sys::Reflect::set(&init, &JsValue::from_str("data"), arr.as_ref());
+        let args = js_sys::Array::of1(&init);
+        let chunk = match js_sys::Reflect::construct(&ctor, &args) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let Some(decoder) = self.decoder.as_ref() else {
+            return;
+        };
+        if let Ok(decode) = js_sys::Reflect::get(decoder, &JsValue::from_str("decode"))
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        {
+            let _ = decode.call1(decoder, &chunk);
+        }
+    }
+
+    fn draw_rgba(&mut self, _payload: &[u8]) {
+        // Raw RGBA frames are accepted by the protocol; v1 renders H.264 only.
+    }
+
+    fn send_input(&mut self, ev: InputEvent) {
+        let env = match input_envelope(&ev) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let Some(w) = self.writer.as_mut() else {
+            return;
+        };
+        if let Ok(frame) = w.frame(&env) {
+            self.send_binary(&frame);
+        }
+    }
+
+    fn send_chat(&mut self, text: &str) {
+        let env = match chat_envelope(text) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let Some(w) = self.writer.as_mut() else {
+            return;
+        };
+        if let Ok(frame) = w.frame(&env) {
+            self.send_binary(&frame);
         }
     }
 
@@ -293,6 +461,37 @@ fn publish(id: &str, text: &str) {
     }
 }
 
+/// True when the first NAL in an Annex-B payload is an IDR slice. The host
+/// sends one access unit per `FrameH264` message.
+fn is_keyframe(payload: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i + 3 < payload.len() {
+        if payload[i] == 0 && payload[i + 1] == 0 {
+            let header_at = if payload[i + 2] == 1 {
+                i + 3
+            } else if payload[i + 2] == 0 && payload[i + 3] == 1 {
+                i + 4
+            } else {
+                i += 1;
+                continue;
+            };
+            if header_at < payload.len() {
+                return payload[header_at] & 0x1F == 5;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
+/// for Rust memory.
 fn random4() -> [u8; 4] {
     let mut b = [0u8; 4];
     let _ = getrandom::getrandom(&mut b);
@@ -303,6 +502,140 @@ fn new_signing_key() -> Result<SigningKey, String> {
     let mut seed = [0u8; 32];
     getrandom::getrandom(&mut seed).map_err(|e| format!("rng: {e}"))?;
     Ok(SigningKey::from_bytes(&seed))
+}
+
+/// Attach the canvas and input listeners. Returns false when the page has no
+/// `tc-screen` canvas, in which case the session still runs headless.
+fn attach_ui(driver: &Rc<RefCell<Driver>>) -> bool {
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    let Some(doc) = win.document() else {
+        return false;
+    };
+    let Some(el) = doc.get_element_by_id("tc-screen") else {
+        return false;
+    };
+    let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>() else {
+        return false;
+    };
+    let Ok(Some(ctx_obj)) = canvas.get_context("2d") else {
+        return false;
+    };
+    let Ok(ctx) = ctx_obj.dyn_into::<CanvasRenderingContext2d>() else {
+        return false;
+    };
+    if let Ok(mut d) = driver.try_borrow_mut() {
+        d.canvas = Some(canvas.clone());
+        d.ctx = Some(ctx);
+    }
+
+    // Mouse move.
+    let d_move = driver.clone();
+    let c_move = canvas.clone();
+    let on_move = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+        if let Ok(mut d) = d_move.try_borrow_mut() {
+            let (x, y) = map_coords(&c_move, &ev);
+            d.send_input(InputEvent::MouseMove { x, y });
+        }
+    });
+    let _ = canvas.add_event_listener_with_callback("mousemove", on_move.as_ref().unchecked_ref());
+    on_move.forget();
+
+    // Mouse button (down only: the host injects a full click).
+    let d_btn = driver.clone();
+    let on_down = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+        let Some(button) = host_button(ev.button()) else {
+            return;
+        };
+        if let Ok(mut d) = d_btn.try_borrow_mut() {
+            d.send_input(InputEvent::MouseClick { button });
+        }
+    });
+    let _ = canvas.add_event_listener_with_callback("mousedown", on_down.as_ref().unchecked_ref());
+    on_down.forget();
+
+    // Wheel.
+    let d_wheel = driver.clone();
+    let on_wheel =
+        Closure::<dyn FnMut(web_sys::WheelEvent)>::new(move |ev: web_sys::WheelEvent| {
+            ev.prevent_default();
+            let dy = -((ev.delta_y() / 100.0) as i32);
+            let dx = -((ev.delta_x() / 100.0) as i32);
+            if let Ok(mut d) = d_wheel.try_borrow_mut() {
+                d.send_input(InputEvent::MouseScroll { dx, dy });
+            }
+        });
+    let _ = canvas.add_event_listener_with_callback("wheel", on_wheel.as_ref().unchecked_ref());
+    on_wheel.forget();
+
+    // Keyboard.
+    let d_key = driver.clone();
+    let on_key =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+            let Some(code) = vk_from_code(&ev.code()) else {
+                return;
+            };
+            ev.prevent_default();
+            if let Ok(mut d) = d_key.try_borrow_mut() {
+                d.send_input(InputEvent::Key { code, down: true });
+            }
+        });
+    let _ = doc.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
+    on_key.forget();
+
+    let d_keyup = driver.clone();
+    let on_keyup =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+            let Some(code) = vk_from_code(&ev.code()) else {
+                return;
+            };
+            ev.prevent_default();
+            if let Ok(mut d) = d_keyup.try_borrow_mut() {
+                d.send_input(InputEvent::Key { code, down: false });
+            }
+        });
+    let _ = doc.add_event_listener_with_callback("keyup", on_keyup.as_ref().unchecked_ref());
+    on_keyup.forget();
+
+    // Optional chat box: Enter sends the text, then clears the field.
+    if let Some(chat_el) = doc.get_element_by_id("tc-chat") {
+        if let Ok(input) = chat_el.dyn_into::<web_sys::HtmlInputElement>() {
+            let d_chat = driver.clone();
+            let field = input.clone();
+            let on_chat = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
+                move |ev: web_sys::KeyboardEvent| {
+                    if ev.key() != "Enter" {
+                        return;
+                    }
+                    ev.prevent_default();
+                    let text = field.value();
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    if let Ok(mut d) = d_chat.try_borrow_mut() {
+                        d.send_chat(&text);
+                    }
+                    field.set_value("");
+                },
+            );
+            let _ =
+                input.add_event_listener_with_callback("keydown", on_chat.as_ref().unchecked_ref());
+            on_chat.forget();
+        }
+    }
+    true
+}
+
+/// Map a pointer event from CSS pixels to the streamed frame's pixel grid.
+fn map_coords(canvas: &HtmlCanvasElement, ev: &web_sys::MouseEvent) -> (i32, i32) {
+    let css_w = canvas.client_width().max(1) as f64;
+    let css_h = canvas.client_height().max(1) as f64;
+    let scale_x = canvas.width() as f64 / css_w;
+    let scale_y = canvas.height() as f64 / css_h;
+    let x = (ev.offset_x() as f64 * scale_x).round() as i32;
+    let y = (ev.offset_y() as f64 * scale_y).round() as i32;
+    (x, y)
 }
 
 fn parse_hex_key(s: &str) -> Option<[u8; 32]> {
@@ -389,5 +722,6 @@ pub fn web_connect(
     if let Ok(mut d) = driver.try_borrow_mut() {
         d.ws = Some(ws);
     }
+    attach_ui(&driver);
     Ok(())
 }

@@ -7,13 +7,17 @@
   body { background: #0b0f14; color: #d7e0ea; font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 18px; }
   h1 { font-size: 16px; margin: 0 0 10px; color: #8fb8d8; }
   #tc-status { color: #9fd39f; min-height: 1.5em; }
-  #tc-words { color: #ffd479; font-weight: 600; letter-spacing: .04em; }
+  #tc-words { color: #ffd479; font-weight: 600; letter-spacing: .04em; margin-bottom: 10px; }
+  #tc-screen { width: 100%; max-width: 1280px; background: #000; border: 1px solid #22303d; border-radius: 6px; }
 </style>
 </head>
 <body>
 <h1>TetherCraft web (v1)</h1>
 <div id="tc-status">idle</div>
 <div id="tc-words"></div>
+<canvas id="tc-screen" width="960" height="540" tabindex="0"></canvas>
+<input id="tc-chat" type="text" placeholder="chat: type and press Enter"
+       style="width:100%;max-width:1280px;margin-top:8px;padding:8px;background:#131a22;color:#d7e0ea;border:1px solid #22303d;border-radius:6px;" />
 <script type="module">
   import init, { web_connect } from "./pkg/tethercraft_web.js";
   await init();
