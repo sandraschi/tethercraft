@@ -1,0 +1,272 @@
+//! WebSocket gateway for browsers (v1).
+//!
+//! Browsers cannot open raw TCP to `21120` or QUIC-UDP, so this listener
+//! accepts plain WebSocket on `--ws-port` (default `21127`, plain `ws://`
+//! behind a reverse proxy that terminates TLS) and translates to the existing
+//! TCP relay as a normal controller client. The gateway never parses session
+//! payloads: after the bridge handshake it pipes opaque bytes both ways,
+//! same threat model as `bridge_pair` (item 9). E2E stays inside
+//! `SessionStream` on host and browser.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::Duration;
+
+use tethercraft_core::TetherError;
+use tungstenite::{accept, Message};
+
+/// Default WebSocket gateway port (next free above relay `21126`).
+pub const DEFAULT_WS_PORT: u16 = 21127;
+
+fn tcp_send_json(stream: &mut TcpStream, v: &serde_json::Value) -> Result<(), TetherError> {
+    let mut s = serde_json::to_string(v)
+        .map_err(|e| TetherError::Invalid(format!("ws relay encode: {e}")))?;
+    s.push('\n');
+    stream
+        .write_all(s.as_bytes())
+        .map_err(|e| TetherError::Invalid(format!("ws relay write: {e}")))?;
+    stream
+        .flush()
+        .map_err(|e| TetherError::Invalid(format!("ws relay flush: {e}")))?;
+    Ok(())
+}
+
+fn tcp_read_json(stream: &mut TcpStream) -> Result<serde_json::Value, TetherError> {
+    let dup = stream
+        .try_clone()
+        .map_err(|e| TetherError::Invalid(format!("ws relay clone: {e}")))?;
+    let mut reader = BufReader::new(dup);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| TetherError::Invalid(format!("ws relay read: {e}")))?;
+    if line.trim().is_empty() {
+        return Err(TetherError::Invalid("ws relay closed".to_string()));
+    }
+    serde_json::from_str(line.trim())
+        .map_err(|e| TetherError::Invalid(format!("ws relay json: {e}")))
+}
+
+/// Accept `{"id","to"}` or `{"op":"bridge","id","to"}`. Returns `(id, to)`.
+pub fn parse_bridge_request(text: &str) -> Result<(String, String), TetherError> {
+    let v: serde_json::Value = serde_json::from_str(text)
+        .map_err(|_| TetherError::Invalid("bad bridge json".to_string()))?;
+    let id = v
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let to = v
+        .get("to")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if id.is_empty() || to.is_empty() {
+        return Err(TetherError::Invalid("bridge needs id and to".to_string()));
+    }
+    if id.len() > 128 || to.len() > 128 {
+        return Err(TetherError::Invalid("bridge id too long".to_string()));
+    }
+    Ok((id, to))
+}
+
+fn ws_send_text(
+    ws: &Arc<Mutex<tungstenite::WebSocket<TcpStream>>>,
+    v: &serde_json::Value,
+) -> Result<(), TetherError> {
+    let s =
+        serde_json::to_string(v).map_err(|e| TetherError::Invalid(format!("ws encode: {e}")))?;
+    let mut guard = ws
+        .lock()
+        .map_err(|_| TetherError::Invalid("ws lock poisoned".to_string()))?;
+    guard
+        .send(Message::Text(s))
+        .map_err(|e| TetherError::Invalid(format!("ws send: {e}")))?;
+    Ok(())
+}
+
+fn controller_claim_via_tcp(
+    relay_addr: &str,
+    id: &str,
+    to: &str,
+) -> Result<TcpStream, TetherError> {
+    let mut ctl = TcpStream::connect(relay_addr)
+        .map_err(|e| TetherError::Invalid(format!("ws relay dial: {e}")))?;
+    let _ = ctl.set_read_timeout(Some(Duration::from_secs(10)));
+    tcp_send_json(
+        &mut ctl,
+        &serde_json::json!({"op": "bridge", "id": id, "to": to}),
+    )?;
+    let resp = tcp_read_json(&mut ctl)?;
+    let token = resp
+        .get("token")
+        .and_then(|v| v.as_str())
+        .filter(|_| resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+        .ok_or_else(|| TetherError::Invalid("ws relay refused bridge".to_string()))?
+        .to_string();
+    drop(ctl);
+    let mut claim = TcpStream::connect(relay_addr)
+        .map_err(|e| TetherError::Invalid(format!("ws claim dial: {e}")))?;
+    let _ = claim.set_read_timeout(Some(Duration::from_secs(10)));
+    tcp_send_json(
+        &mut claim,
+        &serde_json::json!({"op": "claim", "token": token, "role": "a"}),
+    )?;
+    let back = tcp_read_json(&mut claim)?;
+    if !back.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(TetherError::Invalid(format!("ws claim failed: {back}")));
+    }
+    let _ = claim.set_read_timeout(None);
+    Ok(claim)
+}
+
+fn handle_ws(stream: TcpStream, relay_addr: String) {
+    let mut ws = match accept(stream) {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+    let first = match ws.read() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    let text = match first {
+        Message::Text(t) => t.to_string(),
+        _ => {
+            let _ = ws.send(Message::Text(
+                r#"{"ok":false,"error":"bridge json first"}"#.to_string(),
+            ));
+            return;
+        }
+    };
+    let (id, to) = match parse_bridge_request(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = ws.send(Message::Text(format!(r#"{{"ok":false,"error":"{e}"}}"#)));
+            return;
+        }
+    };
+    let relay = match controller_claim_via_tcp(&relay_addr, &id, &to) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = ws.send(Message::Text(format!(r#"{{"ok":false,"error":"{e}"}}"#)));
+            return;
+        }
+    };
+    let ws_shared = Arc::new(Mutex::new(ws));
+    if ws_send_text(&ws_shared, &serde_json::json!({"ok": true})).is_err() {
+        return;
+    }
+    let relay_read = match relay.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let mut relay_write = relay;
+    let ws_reader = ws_shared.clone();
+    let tcp_pump = std::thread::spawn(move || {
+        let mut buf = vec![0u8; 32 * 1024];
+        let mut src = relay_read;
+        loop {
+            match src.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let msg = Message::Binary(buf[..n].to_vec());
+                    let mut guard = match ws_reader.lock() {
+                        Ok(g) => g,
+                        Err(_) => break,
+                    };
+                    if guard.send(msg).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut guard = match ws_reader.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let _ = guard.close(None);
+    });
+    loop {
+        let msg = {
+            let mut guard = match ws_shared.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            guard.read()
+        };
+        match msg {
+            Ok(Message::Binary(data)) => {
+                if relay_write.write_all(&data).is_err() {
+                    break;
+                }
+                if relay_write.flush().is_err() {
+                    break;
+                }
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+    let _ = tcp_pump.join();
+}
+
+/// Serve plain WebSocket gateway until `stop` is set. `ws_listener` is the
+/// already-bound `--ws-port` socket, `relay_addr` is `127.0.0.1:<main port>`.
+pub fn serve_ws(
+    ws_listener: TcpListener,
+    relay_addr: String,
+    stop: Arc<AtomicBool>,
+) -> Result<(), TetherError> {
+    ws_listener
+        .set_nonblocking(true)
+        .map_err(|e| TetherError::Invalid(format!("ws nonblocking: {e}")))?;
+    while !stop.load(Ordering::Relaxed) {
+        match ws_listener.accept() {
+            Ok((stream, _)) => {
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
+                let relay = relay_addr.clone();
+                std::thread::spawn(move || handle_ws(stream, relay));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                return Err(TetherError::Invalid(format!("ws accept: {e}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_request_parses_both_shapes() {
+        let (id, to) = parse_bridge_request(r#"{"id":"a","to":"b"}"#).unwrap_or_default();
+        assert!(id == "a" && to == "b");
+        let (id2, to2) =
+            parse_bridge_request(r#"{"op":"bridge","id":"x","to":"y"}"#).unwrap_or_default();
+        assert!(id2 == "x" && to2 == "y");
+        assert!(parse_bridge_request(r#"{"id":"","to":"b"}"#).is_err());
+        assert!(parse_bridge_request("not json").is_err());
+    }
+
+    #[test]
+    fn ws_serve_exits_when_stopped() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(131));
+        let stop = Arc::new(AtomicBool::new(true));
+        assert!(serve_ws(listener, "127.0.0.1:1".to_string(), stop).is_ok());
+    }
+}

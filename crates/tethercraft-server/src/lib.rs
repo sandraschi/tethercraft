@@ -3,8 +3,10 @@
 //! Newline-delimited JSON over TCP. Rendezvous (register, heartbeat, lookup)
 //! and relay mailbox routing are real and tested over loopback. The relay
 //! only ever sees opaque hex bytes (threat model item 9): it never parses
-//! session payloads. WAN hole punching, IPv6 paths beyond dual-stack bind,
-//! and WebSocket transports are later steps.
+//! session payloads. WAN hole punching and IPv6 paths beyond dual-stack bind
+//! are later steps. WebSocket gateway lives in `ws` (same opaque pipe).
+
+pub mod ws;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

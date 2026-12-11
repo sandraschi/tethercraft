@@ -178,6 +178,8 @@ enum Cmd {
     Server {
         #[arg(long, default_value_t = 21126)]
         port: u16,
+        #[arg(long, default_value_t = 21127)]
+        ws_port: u16,
     },
     Host {
         #[arg(long, default_value_t = 21120)]
@@ -2068,14 +2070,21 @@ fn run() -> Result<(), TetherError> {
             Ok(())
         }
         Cmd::Gui => run_gui(peer_list(), None, None),
-        Cmd::Server { port } => {
+        Cmd::Server { port, ws_port } => {
             let listener = std::net::TcpListener::bind(format!("0.0.0.0:{port}"))
                 .map_err(|e| TetherError::Invalid(format!("bind: {e}")))?;
+            let ws_listener = std::net::TcpListener::bind(format!("0.0.0.0:{ws_port}"))
+                .map_err(|e| TetherError::Invalid(format!("ws bind: {e}")))?;
             print_out(
                 cli.json,
-                format!("rendezvous+relay on 0.0.0.0:{port}"),
-                json!({"port": port}),
+                format!("rendezvous+relay on 0.0.0.0:{port}, ws gateway on 0.0.0.0:{ws_port}"),
+                json!({"port": port, "ws_port": ws_port}),
             );
+            let relay_addr = format!("127.0.0.1:{port}");
+            std::thread::spawn(move || {
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let _ = tethercraft_server::ws::serve_ws(ws_listener, relay_addr, stop);
+            });
             tethercraft_server::serve(
                 listener,
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
