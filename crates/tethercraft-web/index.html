@@ -3,9 +3,28 @@
 <head>
 <meta charset="utf-8">
 <title>TetherCraft Web</title>
+<style>
+  body { background: #0b0f14; color: #d7e0ea; font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 18px; }
+  h1 { font-size: 16px; margin: 0 0 10px; color: #8fb8d8; }
+  #tc-status { color: #9fd39f; min-height: 1.5em; }
+  #tc-words { color: #ffd479; font-weight: 600; letter-spacing: .04em; }
+</style>
 </head>
 <body>
-<p>TetherCraft web v1 scaffold. Build with trunk or wasm-pack, connect to wss://server/ws.</p>
-<script type="module">import init from "./tethercraft_web.js"; init();</script>
+<h1>TetherCraft web (v1)</h1>
+<div id="tc-status">idle</div>
+<div id="tc-words"></div>
+<script type="module">
+  import init, { web_connect } from "./pkg/tethercraft_web.js";
+  await init();
+  const params = new URLSearchParams(location.search);
+  const server = params.get("server") || "";
+  const peer = params.get("peer") || "";
+  if (server && peer) {
+    const password = prompt("Session password") || "";
+    const pin = localStorage.getItem("tc-pin:" + peer) || "";
+    await web_connect(server, peer, password, pin);
+  }
+</script>
 </body>
 </html>

@@ -533,6 +533,74 @@ impl FrameReader {
     }
 }
 
+/// Incremental plain (pre-E2E) frame reader for the handshake phase. Same
+/// 4-byte prefix as [`FrameReader`], no cipher until key confirmation.
+pub struct PlainReader {
+    buf: Vec<u8>,
+}
+
+impl Default for PlainReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PlainReader {
+    pub fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Envelope>, TetherError> {
+        self.buf.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        loop {
+            if self.buf.len() < 4 {
+                break;
+            }
+            let mut len_bytes = [0u8; 4];
+            len_bytes.copy_from_slice(&self.buf[..4]);
+            let len = u32::from_be_bytes(len_bytes) as usize;
+            if len == 0 || len > MAX_FRAME_BYTES {
+                return Err(TetherError::Invalid(format!("bad frame length {len}")));
+            }
+            if self.buf.len() < 4 + len {
+                break;
+            }
+            let body = self.buf[4..4 + len].to_vec();
+            self.buf.drain(..4 + len);
+            out.push(Envelope::decode(&body)?);
+        }
+        Ok(out)
+    }
+
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+}
+
+/// Live-session command surface for the browser UI (v1: input + chat only).
+pub fn input_envelope(event: &tethercraft_input::InputEvent) -> Result<Envelope, TetherError> {
+    Ok(Envelope::new(
+        MessageKind::InputEvent,
+        [0u8; 32],
+        json_bytes(event)?,
+    ))
+}
+
+pub fn chat_envelope(text: &str) -> Result<Envelope, TetherError> {
+    if text.trim().is_empty() {
+        return Err(TetherError::Invalid("empty chat".to_string()));
+    }
+    if text.len() > 4096 {
+        return Err(TetherError::Invalid("chat too long".to_string()));
+    }
+    Ok(Envelope::new(
+        MessageKind::ChatMsg,
+        [0u8; 32],
+        text.as_bytes().to_vec(),
+    ))
+}
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -541,6 +609,9 @@ use wasm_bindgen::prelude::*;
 pub fn web_gateway_url(server: &str) -> String {
     gateway_url(server).unwrap_or_default()
 }
+
+#[cfg(target_arch = "wasm32")]
+pub mod client;
 
 #[cfg(test)]
 mod tests {

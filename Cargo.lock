@@ -4034,15 +4034,18 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
+ "js-sys",
  "serde",
  "serde_json",
  "sha2",
  "spake2",
  "tethercraft-core",
+ "tethercraft-input",
  "tethercraft-net",
  "tethercraft-proto",
  "thiserror 2.0.21",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
