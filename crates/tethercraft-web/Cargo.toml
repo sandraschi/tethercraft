@@ -23,5 +23,8 @@ tethercraft-proto = { path = "../tethercraft-proto" }
 getrandom = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2"
 
+[dev-dependencies]
+tethercraft-net = { path = "../tethercraft-net" }
+
 [lints]
 workspace = true

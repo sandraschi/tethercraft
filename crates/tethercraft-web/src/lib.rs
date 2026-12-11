@@ -620,4 +620,133 @@ mod tests {
             assert!(got.payload == b"hello");
         }
     }
+
+    fn plain_write(s: &mut std::net::TcpStream, env: &Envelope) -> Result<(), TetherError> {
+        use std::io::Write;
+        let bytes = env.encode()?;
+        s.write_all(&(bytes.len() as u32).to_be_bytes())
+            .map_err(|e| TetherError::Invalid(format!("write: {e}")))?;
+        s.write_all(&bytes)
+            .map_err(|e| TetherError::Invalid(format!("write: {e}")))?;
+        s.flush()
+            .map_err(|e| TetherError::Invalid(format!("flush: {e}")))?;
+        Ok(())
+    }
+
+    fn plain_read(s: &mut std::net::TcpStream) -> Result<Envelope, TetherError> {
+        use std::io::Read;
+        let mut len_bytes = [0u8; 4];
+        s.read_exact(&mut len_bytes)
+            .map_err(|e| TetherError::Invalid(format!("read: {e}")))?;
+        let len = u32::from_be_bytes(len_bytes) as usize;
+        let mut buf = vec![0u8; len];
+        s.read_exact(&mut buf)
+            .map_err(|e| TetherError::Invalid(format!("read: {e}")))?;
+        Envelope::decode(&buf)
+    }
+
+    /// The browser state machine must complete a real handshake against the
+    /// native host code, including pin check, PAKE, and E2E `SessionStart`.
+    #[test]
+    fn web_handshake_interops_with_native_host() {
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(151));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let host_key = SigningKey::from_bytes(&[42u8; 32]);
+        let host_pub = host_key.verifying_key().to_bytes();
+        let host_thread = std::thread::spawn(move || {
+            let (sock, _) = listener
+                .accept()
+                .unwrap_or_else(|_| std::process::exit(152));
+            let mut stream = tethercraft_net::session::SessionStream::new(sock)
+                .unwrap_or_else(|_| std::process::exit(153));
+            let mut limiter = tethercraft_net::LoginRateLimiter::new(5, 60);
+            tethercraft_net::session::host_handshake(
+                &mut stream,
+                &host_key,
+                tethercraft_net::session::HostHandshake {
+                    my_id: "host-web",
+                    password: b"pw-web",
+                    peer_label: "browser",
+                    fps: 12,
+                    grants: vec![tethercraft_core::Permission::Keyboard],
+                    approve: None,
+                },
+                &mut limiter,
+            )
+        });
+
+        let mut sock = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+            .unwrap_or_else(|_| std::process::exit(154));
+        let _ = sock.set_read_timeout(Some(Duration::from_secs(10)));
+
+        let mut hs = WebHandshake::new(
+            "browser-1",
+            SigningKey::from_bytes(&[7u8; 32]),
+            b"pw-web",
+            Some(host_pub),
+        )
+        .unwrap_or_else(|_| std::process::exit(155));
+
+        let hello = hs.hello().unwrap_or_default();
+        let hello_env = Envelope::decode(&hello).unwrap_or_else(|_| std::process::exit(156));
+        plain_write(&mut sock, &hello_env).unwrap_or_else(|_| std::process::exit(157));
+
+        let welcome = plain_read(&mut sock).unwrap_or_else(|_| std::process::exit(158));
+        let pake_a = hs
+            .accept_welcome(&welcome.encode().unwrap_or_default())
+            .unwrap_or_else(|_| std::process::exit(159));
+        let pake_env = Envelope::decode(&pake_a).unwrap_or_else(|_| std::process::exit(160));
+        plain_write(&mut sock, &pake_env).unwrap_or_else(|_| std::process::exit(161));
+
+        let pake_b = plain_read(&mut sock).unwrap_or_else(|_| std::process::exit(162));
+        let proof = hs
+            .accept_pake(&pake_b.encode().unwrap_or_default())
+            .unwrap_or_else(|_| std::process::exit(163));
+        let proof_env = Envelope::decode(&proof).unwrap_or_else(|_| std::process::exit(164));
+        plain_write(&mut sock, &proof_env).unwrap_or_else(|_| std::process::exit(165));
+
+        let host_proof = plain_read(&mut sock).unwrap_or_else(|_| std::process::exit(166));
+        let keys = hs
+            .accept_proof(&host_proof.encode().unwrap_or_default())
+            .unwrap_or_else(|_| std::process::exit(167));
+
+        // SessionStart is sent after the host enables E2E, so read it sealed.
+        let mut reader = FrameReader::new(keys.recv);
+        let mut start_env = None;
+        for _ in 0..3 {
+            let mut len_bytes = [0u8; 4];
+            use std::io::Read;
+            if sock.read_exact(&mut len_bytes).is_err() {
+                break;
+            }
+            let len = u32::from_be_bytes(len_bytes) as usize;
+            let mut ct = vec![0u8; len];
+            if sock.read_exact(&mut ct).is_err() {
+                break;
+            }
+            let mut framed = Vec::new();
+            framed.extend_from_slice(&len_bytes);
+            framed.extend_from_slice(&ct);
+            if let Ok(mut envs) = reader.push(&framed) {
+                if let Some(e) = envs.pop() {
+                    start_env = Some(e);
+                    break;
+                }
+            }
+        }
+        let start = start_env.unwrap_or_else(|| std::process::exit(168));
+        let auth = hs
+            .accept_start(&start.encode().unwrap_or_default())
+            .unwrap_or_else(|_| std::process::exit(169));
+        assert!(auth.host_id == "host-web");
+        assert!(hs.is_done());
+        assert!(auth.fps == 12);
+        assert!(auth.grants == vec![tethercraft_core::Permission::Keyboard]);
+        assert!(auth.host_key == host_pub);
+        assert!(!auth.first_contact);
+        let _ = host_thread.join();
+    }
 }

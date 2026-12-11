@@ -4039,6 +4039,7 @@ dependencies = [
  "sha2",
  "spake2",
  "tethercraft-core",
+ "tethercraft-net",
  "tethercraft-proto",
  "thiserror 2.0.21",
  "wasm-bindgen",
