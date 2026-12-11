@@ -80,11 +80,15 @@ mobile browser tuning, file/terminal/tunnel over ws, public SaaS relay.
 
 Landed 2026-12-11: gateway (`crates/tethercraft-server/src/ws.rs`, `--ws-port`
 default `21127`), `tethercraft-web` crate with the WASM-safe handshake state
-machine (`WebHandshake`), `FrameWriter`/`FrameReader` with split-chunk
-reassembly, and `fingerprint_words`. Builds for `wasm32-unknown-unknown`.
+machine (`WebHandshake`), `WireBuffer`/`SealedReader` framing, the Rust
+WebSocket client driver (web-sys, no handwritten app JS), WebCodecs H.264
+decode to a canvas, input (mouse, wheel, keyboard with VK mapping), and chat.
+Build with `cargo run -p xtask -- web` (release wasm -> `crates/tethercraft-web/pkg`,
+gitignored), then serve `crates/tethercraft-web` and open
+`index.html?server=HOST:21127&peer=HOST_ID`.
 
-Still to do for v1 UI: WebCodecs video, WebAudio, input events, TOFU screen,
-`localStorage` pin, JS glue, browser-vs-native bench.
+Still to do: `localStorage` pin write-back after first contact, WebAudio,
+browser-vs-native bench in `BENCH.md`, optional raw-RGBA rendering.
 
 ## Approval needed before code
 

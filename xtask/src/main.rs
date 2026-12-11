@@ -23,6 +23,7 @@ commands:
   assets          check that every icon/image/asset is attributed in ATTRIBUTION.md
   layers          enforce downward crate dependency layering (no egui/eframe in core/store/mcp)
   wasm            cargo check --target wasm32-unknown-unknown for wasm-safe crates
+  web             build the browser controller (wasm-bindgen --target web into crates/tethercraft-web/pkg)
   deny            cargo deny check against deny.toml (22-SPDX allowlist)
   version [...]   show or set [workspace.package] version (`cargo xtask version [set X.Y.Z]`)
   ico <out> <png> pack square PNGs (<= 256 px) into a Windows .ico
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
         Some("assets") => cmd_assets(&root()),
         Some("layers") => cmd_layers(),
         Some("wasm") => cmd_wasm(),
+        Some("web") => cmd_web(),
         Some("deny") => cmd_deny(),
         Some("version") => cmd_version(&root(), &rest),
         Some("ico") => cmd_ico(&rest),
@@ -217,6 +219,72 @@ pub fn cmd_layers() -> Result<(), String> {
             violations.join("\n  ")
         ))
     }
+}
+
+/// Build the browser controller: release wasm plus `wasm-bindgen --target web`
+/// output in `crates/tethercraft-web/pkg`. Static hosting only; TLS and the
+/// WebSocket upgrade are the operator's reverse proxy.
+pub fn cmd_web() -> Result<(), String> {
+    let installed = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown"))
+        .unwrap_or(false);
+    if !installed {
+        return Err(
+            "wasm32-unknown-unknown target not installed (`rustup target add wasm32-unknown-unknown`)"
+                .into(),
+        );
+    }
+    let bindgen = std::env::var("WASM_BINDGEN").unwrap_or_else(|_| "wasm-bindgen".into());
+    let has_bindgen = Command::new(&bindgen)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !has_bindgen {
+        return Err(format!(
+            "wasm-bindgen CLI not found (`{bindgen}`); install it with `cargo install wasm-bindgen-cli --version 0.2.130`"
+        ));
+    }
+    run(
+        {
+            let mut c = cargo();
+            c.args([
+                "build",
+                "-p",
+                "tethercraft-web",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--release",
+            ]);
+            c
+        },
+        "cargo build -p tethercraft-web --target wasm32-unknown-unknown --release",
+    )?;
+    let wasm = root().join("target/wasm32-unknown-unknown/release/tethercraft_web.wasm");
+    if !wasm.exists() {
+        return Err(format!("expected artifact missing: {}", wasm.display()));
+    }
+    let out_dir = root().join("crates/tethercraft-web/pkg");
+    let mut bind = Command::new(&bindgen);
+    bind.current_dir(root()).args([
+        "--target",
+        "web",
+        "--out-dir",
+        out_dir.to_string_lossy().as_ref(),
+        "--out-name",
+        "tethercraft_web",
+        wasm.to_string_lossy().as_ref(),
+    ]);
+    run(bind, "wasm-bindgen --target web")?;
+    println!(
+        "web: built {}\nserve crates/tethercraft-web with any static server and open\n  index.html?server=HOST:21127&peer=HOST_ID",
+        out_dir.display()
+    );
+    Ok(())
 }
 
 pub fn cmd_wasm() -> Result<(), String> {
