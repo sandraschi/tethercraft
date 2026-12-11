@@ -22,6 +22,7 @@ mod service;
 mod session_helper;
 mod siren;
 mod skin;
+mod tailnet;
 mod ui;
 
 #[derive(Parser)]
@@ -102,6 +103,13 @@ enum Cmd {
     /// plus rendezvous candidates when --via is set, then direct or relay.
     Route {
         peer: String,
+    },
+    /// List Tailscale peers and whether the TetherCraft port answers on each.
+    Tailnet {
+        #[arg(long, default_value_t = 21120)]
+        port: u16,
+        #[arg(long, default_value_t = 400)]
+        timeout_ms: u64,
     },
     /// Generate or verify RFC 6238 TOTP (2FA) secrets and 6-digit codes.
     Totp {
@@ -861,6 +869,21 @@ fn live_session(
     Ok(LiveSession { sess, req: 0 })
 }
 
+/// Tailscale CLI path: env override, then PATH, then the default install
+/// location on Windows.
+fn tailscale_bin() -> String {
+    if let Ok(p) = std::env::var("TAILSCALE_BIN") {
+        if !p.trim().is_empty() {
+            return p;
+        }
+    }
+    let default = "C:\\Program Files\\Tailscale\\tailscale.exe";
+    if std::path::Path::new(default).exists() {
+        return default.to_string();
+    }
+    "tailscale".to_string()
+}
+
 fn store_path() -> String {
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
@@ -1444,6 +1467,57 @@ fn run() -> Result<(), TetherError> {
                 format!("route for {peer}: {plan} ({via_note})"),
                 json!({"peer": peer, "candidates": cands, "via": via_note}),
             );
+            Ok(())
+        }
+        Cmd::Tailnet { port, timeout_ms } => {
+            let out = std::process::Command::new(tailscale_bin())
+                .args(["status", "--json"])
+                .output()
+                .map_err(|e| {
+                    TetherError::Invalid(format!(
+                        "tailscale CLI not found ({e}); install Tailscale or put it on PATH"
+                    ))
+                })?;
+            if !out.status.success() {
+                return Err(TetherError::Invalid(format!(
+                    "tailscale status failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )));
+            }
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            let mut peers = tailnet::parse_status(&text)?;
+            let timeout = std::time::Duration::from_millis(timeout_ms.clamp(100, 5_000));
+            tailnet::probe_peers(&mut peers, port, timeout);
+            if cli.json {
+                let rows: Vec<serde_json::Value> = peers
+                    .iter()
+                    .map(|p| {
+                        json!({
+                            "host": p.host,
+                            "dns_name": p.dns_name,
+                            "ip": p.ip,
+                            "online": p.online,
+                            "os": p.os,
+                            "tethercraft": p.tethercraft,
+                        })
+                    })
+                    .collect();
+                println!("{}", json!({"port": port, "peers": rows}));
+            } else if peers.is_empty() {
+                println!("tailnet: no peers (logged in? try `tailscale up`)");
+            } else {
+                println!(
+                    "{:<20} {:<16} {:<8} {:<10} os",
+                    "host", "ip", "state", "port"
+                );
+                for p in &peers {
+                    let state = if p.online { "online" } else { "offline" };
+                    println!(
+                        "{:<20} {:<16} {:<8} {:<10} {}",
+                        p.host, p.ip, state, p.tethercraft, p.os
+                    );
+                }
+            }
             Ok(())
         }
         Cmd::Totp { op } => {
@@ -2763,6 +2837,16 @@ mod config_tests {
         assert!(Cli::try_parse_from(["tethercraft", "config", "import", "b.json"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "config", "import"]).is_ok());
         assert!(Cli::try_parse_from(["tethercraft", "route", "goliath"]).is_ok());
+        assert!(Cli::try_parse_from(["tethercraft", "tailnet"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "tethercraft",
+            "tailnet",
+            "--port",
+            "21120",
+            "--timeout-ms",
+            "300"
+        ])
+        .is_ok());
     }
 
     #[test]
