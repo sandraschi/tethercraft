@@ -32,14 +32,16 @@ pub const OUTGOING_ONLY_SECS: i64 = 24 * 60 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSection {
     Board,
+    Tailnet,
     Session,
     Settings,
     Help,
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 4] = [
+    pub const ALL: [AppSection; 5] = [
         AppSection::Board,
+        AppSection::Tailnet,
         AppSection::Session,
         AppSection::Settings,
         AppSection::Help,
@@ -48,9 +50,62 @@ impl AppSection {
     pub fn title(self) -> &'static str {
         match self {
             AppSection::Board => "Board",
+            AppSection::Tailnet => "Tailnet",
             AppSection::Session => "Session",
             AppSection::Settings => "Settings",
             AppSection::Help => "Help",
+        }
+    }
+}
+
+/// Stable peer id for a tailnet row: hostname lowercased with non-alphanumeric
+/// runs collapsed to '-', falling back to the IP when the hostname is empty.
+pub fn sanitize_peer_id(host: &str, ip: &str) -> String {
+    let mut out = String::new();
+    for ch in host.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if !trimmed.is_empty() {
+        return trimmed;
+    }
+    let ip_id: String = ip
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let collapsed = ip_id
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("tailnet-{collapsed}")
+}
+
+/// Tailnet page state: peers, background scan, and the one-click connect box.
+pub struct TailnetState {
+    pub peers: Vec<crate::tailnet::TailPeer>,
+    pub scanning: bool,
+    pub error: Option<String>,
+    pub filter: String,
+    pub port: u16,
+    pub rx: Option<mpsc::Receiver<Result<Vec<crate::tailnet::TailPeer>, String>>>,
+    pub scanned_once: bool,
+}
+
+impl Default for TailnetState {
+    fn default() -> Self {
+        Self {
+            peers: Vec::new(),
+            scanning: false,
+            error: None,
+            filter: String::new(),
+            port: 21120,
+            rx: None,
+            scanned_once: false,
         }
     }
 }
@@ -90,6 +145,7 @@ pub struct DialPrompt {
 
 pub struct ControllerUi {
     pub board: BoardState,
+    pub tailnet: TailnetState,
     pub selected: Option<String>,
     pub section: AppSection,
     pub help_topic: HelpTopic,
@@ -922,6 +978,7 @@ impl ControllerUi {
         let llm_instructions = settings.llm_instructions.clone();
         Self {
             board: BoardState::new(peers),
+            tailnet: TailnetState::default(),
             selected: None,
             section: AppSection::Board,
             help_topic: HelpTopic::QuickStart,
@@ -1030,6 +1087,170 @@ impl ControllerUi {
             None => {
                 self.push_audit(&format!("cannot dial unknown peer {peer_id}"));
             }
+        }
+    }
+
+    /// Start a background tailnet scan (Tailscale CLI plus port probes).
+    pub fn start_tailnet_scan(&mut self, ctx: &egui::Context) {
+        if self.tailnet.scanning {
+            return;
+        }
+        let port = self.tailnet.port;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let res = crate::tailnet::scan(port, std::time::Duration::from_millis(400))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        self.tailnet.rx = Some(rx);
+        self.tailnet.scanning = true;
+        self.tailnet.error = None;
+        ctx.request_repaint();
+    }
+
+    fn poll_tailnet(&mut self, ctx: &egui::Context) {
+        let outcome = match self.tailnet.rx.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint();
+                    None
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("tailnet scan thread died".to_string()))
+                }
+            },
+            None => None,
+        };
+        if let Some(res) = outcome {
+            self.tailnet.rx = None;
+            self.tailnet.scanning = false;
+            self.tailnet.scanned_once = true;
+            match res {
+                Ok(peers) => self.tailnet.peers = peers,
+                Err(e) => self.tailnet.error = Some(e),
+            }
+        }
+    }
+
+    /// One click from the Tailnet page: add the machine as a stranger (no key,
+    /// so first contact is TOFU) and open the normal dial prompt. The host
+    /// still decides whether to accept; nothing connects silently.
+    pub fn connect_tailnet(&mut self, host: &str, ip: &str, port: u16) {
+        if self.onboarding_open || ip.trim().is_empty() {
+            return;
+        }
+        let id = sanitize_peer_id(host, ip);
+        let addr = format!("{}:{}", ip.trim(), port);
+        let known = self.board.cards.iter().any(|c| c.id == id);
+        if !known {
+            if let Some(cb) = &self.on_book {
+                let alias = if host.trim().is_empty() {
+                    ip.to_string()
+                } else {
+                    host.to_string()
+                };
+                if let Err(e) = cb(BookAction::Upsert {
+                    id: id.clone(),
+                    alias: Some(alias),
+                    addr: Some(addr.clone()),
+                    key_hex: String::new(),
+                }) {
+                    self.push_audit(&format!("tailnet add {id} failed: {e}"));
+                    return;
+                }
+            }
+            self.board.cards.push(PeerCard {
+                id: id.clone(),
+                alias: host.to_string(),
+                addr: Some(addr.clone()),
+                has_key: false,
+                tier: "stranger".to_string(),
+                tags: String::new(),
+                favorite: false,
+            });
+            self.push_audit(&format!(
+                "tailnet added {id} at {addr} (stranger, TOFU on connect)"
+            ));
+        }
+        self.request_connect(&id);
+    }
+
+    fn render_tailnet(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Tailnet");
+        ui.label(
+            "Machines in your Tailscale network. 'open' means something answers on the \
+             TetherCraft port; only a session proves identity.",
+        );
+        let mut connect: Option<(String, String, u16)> = None;
+        let mut refresh = false;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.tailnet.scanning, egui::Button::new("Rescan"))
+                .clicked()
+            {
+                refresh = true;
+            }
+            ui.label(format!("port {}", self.tailnet.port));
+            ui.text_edit_singleline(&mut self.tailnet.filter);
+            if self.tailnet.scanning {
+                ui.spinner();
+                ui.label("scanning...");
+            }
+        });
+        if let Some(e) = &self.tailnet.error {
+            ui.colored_label(egui::Color32::from_rgb(220, 120, 120), e);
+        }
+        if self.tailnet.peers.is_empty() && !self.tailnet.scanning {
+            ui.label(if self.tailnet.scanned_once {
+                "no peers found"
+            } else {
+                "rescan to list this tailnet"
+            });
+        }
+        let filter = self.tailnet.filter.to_lowercase();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::Grid::new("tailnet_grid")
+                .striped(true)
+                .num_columns(5)
+                .spacing([18.0, 6.0])
+                .show(ui, |ui| {
+                    ui.strong("host");
+                    ui.strong("ip");
+                    ui.strong("state");
+                    ui.strong("tethercraft");
+                    ui.strong("");
+                    ui.end_row();
+                    for p in &self.tailnet.peers {
+                        let hay = format!("{} {} {}", p.host, p.ip, p.os).to_lowercase();
+                        if !filter.is_empty() && !hay.contains(&filter) {
+                            continue;
+                        }
+                        ui.label(&p.host);
+                        ui.label(&p.ip);
+                        ui.label(if p.online { "online" } else { "offline" });
+                        let color = match p.tethercraft.as_str() {
+                            "open" => egui::Color32::from_rgb(120, 200, 120),
+                            "closed" | "timeout" => egui::Color32::from_rgb(200, 160, 90),
+                            _ => egui::Color32::GRAY,
+                        };
+                        ui.colored_label(color, &p.tethercraft);
+                        if ui
+                            .add_enabled(p.online, egui::Button::new("Connect").small())
+                            .clicked()
+                        {
+                            connect = Some((p.host.clone(), p.ip.clone(), self.tailnet.port));
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        if refresh {
+            let ctx = ui.ctx().clone();
+            self.start_tailnet_scan(&ctx);
+        }
+        if let Some((host, ip, port)) = connect {
+            self.connect_tailnet(&host, &ip, port);
         }
     }
 
@@ -2832,6 +3053,7 @@ impl eframe::App for ControllerUi {
         });
 
         self.poll_dial_result(ctx);
+        self.poll_tailnet(ctx);
         self.poll_llm(ctx);
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
             self.show_section(AppSection::Settings);
@@ -3049,6 +3271,9 @@ impl eframe::App for ControllerUi {
             match self.section {
                 AppSection::Help => {
                     render_help(ui, &mut self.help_topic);
+                }
+                AppSection::Tailnet => {
+                    self.render_tailnet(ui);
                 }
                 AppSection::Settings => {
                     self.render_settings(ui);
@@ -3525,6 +3750,14 @@ mod tests {
         assert!(!ui.onboarding_open);
         ui.start_session();
         assert!(ui.session_active);
+    }
+
+    #[test]
+    fn tailnet_peer_ids_are_stable_and_safe() {
+        assert_eq!(sanitize_peer_id("Win11-VM", "100.1.2.3"), "win11-vm");
+        assert_eq!(sanitize_peer_id("  Desk Top  ", "100.1.2.3"), "desk-top");
+        assert_eq!(sanitize_peer_id("", "100.1.2.3"), "tailnet-100-1-2-3");
+        assert_eq!(sanitize_peer_id("   ", "fd7a::1"), "tailnet-fd7a-1");
     }
 
     #[test]

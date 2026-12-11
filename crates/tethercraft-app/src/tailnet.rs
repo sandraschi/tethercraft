@@ -119,6 +119,28 @@ pub fn probe_peers(peers: &mut [TailPeer], port: u16, timeout: Duration) {
     }
 }
 
+/// Run `tailscale status --json`, parse, and probe. Blocking: call from a
+/// background thread in the GUI. Returns the CLI's stderr text on failure.
+pub fn scan(port: u16, timeout: Duration) -> Result<Vec<TailPeer>, TetherError> {
+    let out = std::process::Command::new(crate::tailscale_bin())
+        .args(["status", "--json"])
+        .output()
+        .map_err(|e| {
+            TetherError::Invalid(format!(
+                "tailscale CLI not found ({e}); install Tailscale or put it on PATH"
+            ))
+        })?;
+    if !out.status.success() {
+        return Err(TetherError::Invalid(format!(
+            "tailscale status failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let mut peers = parse_status(&String::from_utf8_lossy(&out.stdout))?;
+    probe_peers(&mut peers, port, timeout);
+    Ok(peers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

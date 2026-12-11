@@ -93,14 +93,16 @@ Therefore:
 
 ## 4. Implementation slices
 
-A1. `tethercraft tailnet [--port 21120] [--json]`
-- New `src/tailnet.rs`: run `tailscale status --json`, parse peers, probe
-  port concurrently, print table or JSON. Unit tests use a fixture JSON and
-  a loopback listener; no Tailscale needed in CI.
+A1. `tethercraft tailnet [--port 21120] [--json]` - DONE (2026-12-11)
+- `src/tailnet.rs`: run `tailscale status --json`, parse peers (`Peer` and
+  `Peers` shapes), skip funnel ingress nodes, probe the port, print table or
+  JSON. Unit tests use fixtures and a loopback listener.
 
-A2. GUI tailnet page
-- New sidebar entry; table with status column and Connect button; uses A1
-  logic in-process (not by shelling the CLI again).
+A2. GUI tailnet page - DONE (2026-12-11)
+- New `Tailnet` section: Rescan (background thread, no UI stall), filter,
+  honest status column, Connect per row. Connect adds the machine as a
+  stranger (no key) and opens the normal dial prompt; host still decides.
+  Peer ids come from `sanitize_peer_id` (hostname lowercased, IP fallback).
 
 A3. Dashboard grid
 - Tiles from parked sessions plus per-tile QualitySet policy and health
