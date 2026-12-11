@@ -41,6 +41,7 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         | MessageKind::FileGet
         | MessageKind::FilePut
         | MessageKind::FileChunk
+        | MessageKind::FileChunkBin
         | MessageKind::FileDone
         | MessageKind::FileMv
         | MessageKind::FileMkdir
@@ -65,6 +66,7 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         | MessageKind::FrameH264
         | MessageKind::FileListResp
         | MessageKind::FileBlock
+        | MessageKind::FileBlockBin
         | MessageKind::ExecDone
         | MessageKind::PowerAck
         | MessageKind::TunnelAck

@@ -83,6 +83,7 @@ pub fn file_list(
     let req = proto::FileReq {
         req_id,
         path: path.to_string(),
+        offset: 0,
     };
     let env = rpc(sess, MessageKind::FileList, &json_bytes(&req)?)?;
     expect_kind(&env, MessageKind::FileListResp, "file list")?;
@@ -99,10 +100,22 @@ pub fn file_get(
     req_id: u64,
     remote: &str,
 ) -> Result<Vec<u8>, TetherError> {
+    file_get_from(sess, req_id, remote, 0)
+}
+
+/// Resume-friendly download from `start_offset`. The returned bytes are only
+/// the suffix; the caller appends them to the part it already has.
+pub fn file_get_from(
+    sess: &mut SessionStream,
+    req_id: u64,
+    remote: &str,
+    start_offset: u64,
+) -> Result<Vec<u8>, TetherError> {
     tethercraft_proto::validate_transfer_path(remote)?;
     let req = proto::FileReq {
         req_id,
         path: remote.to_string(),
+        offset: start_offset,
     };
     sess.send_envelope(&Envelope::new(
         MessageKind::FileGet,
@@ -111,7 +124,7 @@ pub fn file_get(
     ))?;
     let deadline = Instant::now() + RPC_BUDGET;
     let mut out = Vec::new();
-    let mut offset = 0u64;
+    let mut offset = start_offset;
     loop {
         if Instant::now() > deadline {
             return Err(TetherError::Invalid(
@@ -141,6 +154,25 @@ pub fn file_get(
                     )));
                 }
                 break;
+            }
+            MessageKind::FileBlockBin => {
+                let b = proto::FileBlockBin::decode(&env.payload)?;
+                if b.req_id != req_id {
+                    continue;
+                }
+                if b.offset != offset {
+                    return Err(TetherError::Invalid("out-of-order file block".to_string()));
+                }
+                if out.len() as u64 + b.data.len() as u64 > proto::MAX_TRANSFER_BYTES {
+                    return Err(TetherError::Invalid(
+                        "file too large for transfer".to_string(),
+                    ));
+                }
+                offset += b.data.len() as u64;
+                out.extend_from_slice(&b.data);
+                if b.eof {
+                    break;
+                }
             }
             MessageKind::FileBlock => {
                 let b: FileBlock = parse_json(&env.payload)?;
@@ -196,16 +228,16 @@ pub fn file_put(
     loop {
         let end = (offset + proto::FILE_BLOCK_BYTES).min(data.len());
         let last = end == data.len();
-        let block = FileBlock {
+        let block = proto::FileBlockBin {
             req_id,
             offset: offset as u64,
-            data_hex: hex::encode(&data[offset..end]),
             eof: last,
+            data: data[offset..end].to_vec(),
         };
         sess.send_envelope(&Envelope::new(
-            MessageKind::FileBlock,
+            MessageKind::FileChunkBin,
             [0u8; 32],
-            json_bytes(&block)?,
+            block.encode()?,
         ))?;
         offset = end;
         if last {
@@ -237,6 +269,7 @@ pub fn file_simple(
     let req = proto::FileReq {
         req_id,
         path: path.to_string(),
+        offset: 0,
     };
     let env = rpc(sess, kind, &json_bytes(&req)?)?;
     expect_kind(&env, MessageKind::FileDone, "file op")?;

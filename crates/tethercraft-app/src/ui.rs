@@ -863,8 +863,11 @@ pub fn connect_live_pinned(
                         map.insert(req_id, dir.clone());
                     }
                     let path = if dir.is_empty() { ".".to_string() } else { dir };
-                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
-                    {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
+                        req_id,
+                        path,
+                        offset: 0,
+                    }) {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::FileList, my_pub, p))
                             .is_err()
@@ -880,6 +883,7 @@ pub fn connect_live_pinned(
                     if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
                         req_id,
                         path: remote,
+                        offset: 0,
                     }) {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::FileGet, my_pub, p))
@@ -988,8 +992,11 @@ pub fn connect_live_pinned(
                     }
                 }
                 LiveCmd::FileMkdir(path) => {
-                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
-                    {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
+                        req_id,
+                        path,
+                        offset: 0,
+                    }) {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::FileMkdir, my_pub, p))
                             .is_err()
@@ -999,8 +1006,11 @@ pub fn connect_live_pinned(
                     }
                 }
                 LiveCmd::FileDelete(path) => {
-                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq { req_id, path })
-                    {
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
+                        req_id,
+                        path,
+                        offset: 0,
+                    }) {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::FileRm, my_pub, p))
                             .is_err()

@@ -6,6 +6,8 @@ Implemented means proven end to end with a test or a measurement.
 
 ## Recently closed (evidence on main)
 
+- Data **compact file blocks and download resume** landed (2026-12-11): `MessageKind::FileBlockBin`/`FileChunkBin` carry raw bytes with postcard instead of hex JSON (block encoded size is under half the hex form, asserted by a proto test), and `FileReq.offset` lets a download resume from a byte offset with absolute block offsets. Host path is covered by `host::ops::tests::binary_chunks_roundtrip_through_host` (put two chunks, read back, resume from offset 6). Upload resume and streaming-to-disk remain open, so the transfer row stays Partial.
+
 - Session **screenshot** is Implemented: CLI verb, RPC, MCP tool, GUI path, loopback-tested.
 - Access **audit log with controller attribution** is Implemented: every session and mutating action is logged; MCP tests assert it.
 - Net **direct LAN** is Implemented: Goliath to Ubuntu 24.04 VirtualBox guest over NAT, handshake plus 10 H.264 frames plus input probe, words identical both ends (`docs/BENCH.md`). Tailscale/WireGuard addresses specifically are still untested, so the row stays Partial.
@@ -47,7 +49,7 @@ Implemented means proven end to end with a test or a measurement.
 | Video | privacy mode incl. multi-monitor; macOS privacy mode | 4 | Partial |
 | Data | clipboard text and images | 1 | Implemented |
 | Data | clipboard files (copy on one side, paste on the other) | 2 | Partial |
-| Data | file transfer manager: browse, upload, download, resume, folders | 2 | Implemented |
+| Data | file transfer manager: browse, upload, download, download resume, folders | 2 | Partial |
 | Data | audio from remote | 2 | Implemented |
 | Data | text chat, session notes | 2 | Implemented |
 | Data | voice call | 4 | Planned |

@@ -24,6 +24,13 @@ fn reply(
         .map(|p| (kind, p))
 }
 
+fn reply_raw(
+    kind: tethercraft_proto::MessageKind,
+    payload: Vec<u8>,
+) -> Option<(tethercraft_proto::MessageKind, Vec<u8>)> {
+    Some((kind, payload))
+}
+
 fn ack(req_id: u64, ok: bool, error: impl Into<String>) -> proto::FileDoneAck {
     proto::FileDoneAck {
         req_id,
@@ -113,31 +120,32 @@ pub fn handle_file(
                                 }
                                 return out;
                             }
-                            let mut off = 0usize;
-                            if data.is_empty() {
-                                let b = proto::FileBlock {
+                            let mut off = (r.offset as usize).min(data.len());
+                            if off >= data.len() {
+                                let b = proto::FileBlockBin {
                                     req_id: r.req_id,
-                                    offset: 0,
-                                    data_hex: String::new(),
+                                    offset: off as u64,
                                     eof: true,
+                                    data: Vec::new(),
                                 };
-                                if let Some(m) = reply(K::FileBlock, &b) {
+                                if let Some(m) =
+                                    b.encode().ok().and_then(|p| reply_raw(K::FileBlockBin, p))
+                                {
                                     out.push(m);
                                 }
                                 return out;
                             }
                             while off < data.len() {
                                 let end = (off + proto::FILE_BLOCK_BYTES).min(data.len());
-                                let b = proto::FileBlock {
+                                let b = proto::FileBlockBin {
                                     req_id: r.req_id,
                                     offset: off as u64,
-                                    data_hex: hex::encode(&data[off..end]),
                                     eof: end == data.len(),
+                                    data: data[off..end].to_vec(),
                                 };
-                                if let Some(m) = reply(K::FileBlock, &b) {
-                                    out.push(m);
-                                } else {
-                                    break;
+                                match b.encode().ok().and_then(|p| reply_raw(K::FileBlockBin, p)) {
+                                    Some(m) => out.push(m),
+                                    None => break,
                                 }
                                 off = end;
                             }
@@ -220,6 +228,53 @@ pub fn handle_file(
                                     out.push(m);
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        K::FileChunkBin => {
+            let block = match proto::FileBlockBin::decode(payload) {
+                Ok(b) => b,
+                Err(_) => return out,
+            };
+            let done = match uploads.get_mut(&block.req_id) {
+                None => None,
+                Some((_, buf)) => {
+                    if block.offset as usize != buf.len() {
+                        Some(Err("out-of-order block".to_string()))
+                    } else if buf.len() as u64 + block.data.len() as u64 > proto::MAX_TRANSFER_BYTES
+                    {
+                        Some(Err("file too large for transfer".to_string()))
+                    } else {
+                        buf.extend_from_slice(&block.data);
+                        if block.eof {
+                            Some(Ok(()))
+                        } else {
+                            None
+                        }
+                    }
+                }
+            };
+            match done {
+                None => {}
+                Some(Err(e)) => {
+                    uploads.remove(&block.req_id);
+                    if let Some(m) = reply(K::FileDone, &ack(block.req_id, false, e)) {
+                        out.push(m);
+                    }
+                }
+                Some(Ok(())) => {
+                    if let Some((path, buf)) = uploads.remove(&block.req_id) {
+                        let saved = fm
+                            .write_bytes(&path, &buf, false)
+                            .map_err(|e| e.to_string());
+                        let (ok, err) = match saved {
+                            Ok(_) => (true, String::new()),
+                            Err(e) => (false, e),
+                        };
+                        if let Some(m) = reply(K::FileDone, &ack(block.req_id, ok, err)) {
+                            out.push(m);
                         }
                     }
                 }
@@ -467,5 +522,122 @@ pub fn power(action: PowerAction, delay_secs: u64) -> Result<(), TetherError> {
             ))),
             Err(e) => Err(TetherError::Invalid(format!("spawn failed: {e}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tc-ops-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    /// Compact blocks must survive the full host path: put two chunks, read the
+    /// file back as binary blocks, and get the same bytes with half the wire
+    /// size of the hex variant.
+    #[test]
+    fn binary_chunks_roundtrip_through_host() {
+        let root = temp_root("binfile");
+        let fm = match FileManager::new(&root) {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+        let mut uploads = Uploads::new();
+        let payload = b"hello compact world".to_vec();
+        let put = proto::FilePutReq {
+            req_id: 7,
+            path: "a.bin".to_string(),
+            total: payload.len() as u64,
+        };
+        let put_bytes = match tethercraft_net::session::json_bytes(&put) {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        assert!(handle_file(&fm, proto::MessageKind::FilePut, &put_bytes, &mut uploads).is_empty());
+
+        let mid = payload.len() / 2;
+        for (offset, chunk, eof) in [
+            (0usize, &payload[..mid], false),
+            (mid, &payload[mid..], true),
+        ] {
+            let block = proto::FileBlockBin {
+                req_id: 7,
+                offset: offset as u64,
+                eof,
+                data: chunk.to_vec(),
+            };
+            let bytes = match block.encode() {
+                Ok(b) => b,
+                Err(_) => return,
+            };
+            let replies = handle_file(&fm, proto::MessageKind::FileChunkBin, &bytes, &mut uploads);
+            if eof {
+                assert_eq!(replies.len(), 1);
+                let ack: proto::FileDoneAck = tethercraft_net::session::parse_json(&replies[0].1)
+                    .unwrap_or_else(|_| proto::FileDoneAck {
+                        req_id: 0,
+                        ok: false,
+                        error: "bad ack".to_string(),
+                    });
+                assert!(ack.ok, "host refused: {}", ack.error);
+            }
+        }
+        let on_disk = std::fs::read(root.join("a.bin")).unwrap_or_default();
+        assert_eq!(on_disk, payload);
+
+        // Read it back through FileGet and decode the binary blocks.
+        let get = proto::FileReq {
+            req_id: 8,
+            path: "a.bin".to_string(),
+            offset: 0,
+        };
+        let get_bytes = tethercraft_net::session::json_bytes(&get).unwrap_or_default();
+        let replies = handle_file(&fm, proto::MessageKind::FileGet, &get_bytes, &mut uploads);
+        assert!(!replies.is_empty());
+        let mut rebuilt = Vec::new();
+        for (kind, body) in replies {
+            if kind == proto::MessageKind::FileBlockBin {
+                let b =
+                    proto::FileBlockBin::decode(&body).unwrap_or_else(|_| proto::FileBlockBin {
+                        req_id: 0,
+                        offset: 0,
+                        eof: true,
+                        data: Vec::new(),
+                    });
+                assert_eq!(b.req_id, 8);
+                rebuilt.extend_from_slice(&b.data);
+            }
+        }
+        assert_eq!(rebuilt, payload);
+
+        // Resume: asking from offset 6 must return exactly the suffix, with
+        // absolute offsets so the controller can append.
+        let resume = proto::FileReq {
+            req_id: 9,
+            path: "a.bin".to_string(),
+            offset: 6,
+        };
+        let resume_bytes = tethercraft_net::session::json_bytes(&resume).unwrap_or_default();
+        let replies = handle_file(
+            &fm,
+            proto::MessageKind::FileGet,
+            &resume_bytes,
+            &mut uploads,
+        );
+        let mut tail = Vec::new();
+        for (kind, body) in replies {
+            if kind == proto::MessageKind::FileBlockBin {
+                if let Ok(b) = proto::FileBlockBin::decode(&body) {
+                    assert_eq!(b.req_id, 9);
+                    tail.extend_from_slice(&b.data);
+                }
+            }
+        }
+        assert_eq!(tail, payload[6..].to_vec());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

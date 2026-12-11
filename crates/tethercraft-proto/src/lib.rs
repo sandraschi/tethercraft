@@ -40,6 +40,8 @@ pub enum MessageKind {
     FileGet,
     FilePut,
     FileChunk,
+    /// Compact binary upload chunk (postcard, raw bytes).
+    FileChunkBin,
     FileDone,
     FileMv,
     FileMkdir,
@@ -48,6 +50,8 @@ pub enum MessageKind {
     FileHashResp,
     FileListResp,
     FileBlock,
+    /// Compact binary variant of `FileBlock` (postcard, raw bytes, no hex).
+    FileBlockBin,
     ExecDone,
     Restart,
     Shutdown,
@@ -155,6 +159,9 @@ pub fn validate_transfer_path(path: &str) -> Result<(), TetherError> {
 pub struct FileReq {
     pub req_id: u64,
     pub path: String,
+    /// Resume downloads from this byte offset. Old peers omit it (= 0).
+    #[serde(default)]
+    pub offset: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +179,26 @@ pub struct FileBlock {
     pub offset: u64,
     pub data_hex: String,
     pub eof: bool,
+}
+
+/// Compact block: same fields, raw bytes, postcard-encoded. Halves the bytes
+/// on the wire compared to `FileBlock` (hex) and avoids JSON escaping.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileBlockBin {
+    pub req_id: u64,
+    pub offset: u64,
+    pub eof: bool,
+    pub data: Vec<u8>,
+}
+
+impl FileBlockBin {
+    pub fn encode(&self) -> Result<Vec<u8>, TetherError> {
+        postcard::to_stdvec(self).map_err(|e| TetherError::Invalid(format!("block encode: {e}")))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, TetherError> {
+        postcard::from_bytes(bytes).map_err(|e| TetherError::Invalid(format!("block decode: {e}")))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,6 +468,29 @@ mod tests {
         assert!(validate_transfer_path("/etc/passwd").is_err());
         assert!(validate_transfer_path("a/../../b").is_err());
         assert!(validate_transfer_path("").is_err());
+    }
+
+    #[test]
+    fn binary_block_is_much_smaller_than_hex() {
+        let data = vec![0xABu8; 60 * 1024];
+        let bin = FileBlockBin {
+            req_id: 1,
+            offset: 0,
+            eof: true,
+            data: data.clone(),
+        }
+        .encode()
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX);
+        let hex_json = serde_json::to_vec(&FileBlock {
+            req_id: 1,
+            offset: 0,
+            data_hex: data.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            eof: true,
+        })
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX);
+        assert!(bin < hex_json / 2, "bin {bin} vs hex {hex_json}");
     }
 
     #[test]

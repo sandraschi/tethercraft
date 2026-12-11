@@ -34,8 +34,18 @@ MCP server.
 7. **NAT relay (`--via`)**: When direct dial is unavailable, host and controller pair via `tethercraft-server` using one-time claim tokens. Because E2E encryption runs inside `SessionStream`, the relay only pipes opaque ciphertext and cannot read or tamper with frames, input, files, or exec. Controllers try direct candidates first (stored addr plus rendezvous-advertised listener addrs, 2 s each) and fall back to the relay; `route <peer>` shows the plan without opening a session.
 8. **WebSocket gateway (`21127`)**: Browsers cannot open raw TCP or QUIC. `tethercraft server --ws-port 21127` accepts a plain WebSocket, translates the browser to a normal controller over the local TCP relay, and pipes opaque bytes both ways after the bridge handshake. TLS is terminated by the operator's reverse proxy in v1. `tethercraft-web` (Rust/WASM) runs the same SPAKE2 + pin + ChaCha20-Poly1305 handshake and the same 4-byte length-prefixed frames.
 
-## Video capture, zero-copy GPU encode, and audio pipeline
+## File transfer
 
+Whole files move as length-prefixed chunks. v1 of the compact path uses
+`FileBlockBin`/`FileChunkBin`: postcard-encoded `{req_id, offset, eof, data}`
+with raw bytes, which is less than half the wire size of the hex-JSON
+`FileBlock`. The controller sends or receives all chunks in one burst and waits
+for `FileDone`, so the wire is pipelined rather than acknowledged per chunk.
+`FileReq.offset` resumes a download at an absolute byte offset; the host sends
+suffix blocks whose offsets match the file, and the receiver appends. Upload
+resume and streaming-to-disk (instead of a RAM buffer) are still open.
+
+## Video capture, zero-copy GPU encode, and audio pipeline
 ```
 Zero-copy GPU fast path (Windows live H.264 + hardware MFT):
   WGC (OS compositor, ID3D11Texture2D BGRA8 in VRAM)
