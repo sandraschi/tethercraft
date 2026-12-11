@@ -61,6 +61,15 @@ impl AppSection {
     }
 }
 
+/// Badge text for a dashboard tile: the running watched apps, or "none".
+pub fn agent_badges(running: &[String]) -> String {
+    if running.is_empty() {
+        "none".to_string()
+    } else {
+        running.join(", ")
+    }
+}
+
 /// Stable peer id for a tailnet row: hostname lowercased with non-alphanumeric
 /// runs collapsed to '-', falling back to the IP when the hostname is empty.
 pub fn sanitize_peer_id(host: &str, ip: &str) -> String {
@@ -220,6 +229,10 @@ pub struct ControllerUi {
     pub wol_mac: String,
     /// Dashboard thumbnail timestamp for the foreground session.
     dash_active_tex_at: Option<Instant>,
+    /// Watched apps running on the foreground host, and when we asked.
+    pub health: Vec<String>,
+    health_at: Option<Instant>,
+    health_watch: Vec<String>,
 }
 
 /// A live remote session parked in a background tab so multiple hosts stay
@@ -242,6 +255,8 @@ pub struct ParkedSession {
     /// Thumbnail texture for the six-tile dashboard, refreshed at a low rate.
     pub thumb: Option<egui::TextureHandle>,
     pub thumb_at: Option<Instant>,
+    /// Watched apps currently running on that host (agy, opencode, ...).
+    pub health: Vec<String>,
 }
 
 /// Live video quality presets sent to the host via `MessageKind::QualitySet`.
@@ -361,18 +376,34 @@ pub struct PeerModal {
 pub enum LiveCmd {
     ListMonitors,
     SelectMonitor(u32),
-    SetQuality { fps: u8, bitrate_kbps: u32 },
+    SetQuality {
+        fps: u8,
+        bitrate_kbps: u32,
+    },
     ClipboardGet,
     ClipboardSet(String),
     ClipboardSendImage(Vec<u8>),
     FileList(String),
-    FileDownload { remote: String, local_dest: PathBuf },
-    FileUpload { local_src: PathBuf, remote: String },
+    FileDownload {
+        remote: String,
+        local_dest: PathBuf,
+    },
+    FileUpload {
+        local_src: PathBuf,
+        remote: String,
+    },
     FileMkdir(String),
     FileDelete(String),
-    TermOpen { cols: u16, rows: u16 },
+    TermOpen {
+        cols: u16,
+        rows: u16,
+    },
     TermSend(Vec<u8>),
     TermClose,
+    /// Ask the host which watched apps are running (agy, opencode, ...).
+    Health {
+        watch: Vec<String>,
+    },
 }
 
 /// Asynchronous control replies from the live host back to the GUI.
@@ -380,6 +411,8 @@ pub enum LiveCmd {
 pub enum LiveEvent {
     Monitors(tethercraft_proto::MonitorListResp),
     MonitorSelected(u32),
+    /// Names of watched apps currently running on the host.
+    Health(Vec<String>),
     Clipboard(String),
     FileListed {
         dir: String,
@@ -527,6 +560,19 @@ pub fn connect_live_pinned(
                     }
                     #[cfg(not(windows))]
                     let _ = &audio_muted_rx;
+                }
+                MessageKind::HealthResp => {
+                    if let Ok(report) =
+                        session::parse_json::<tethercraft_proto::HealthReport>(&env.payload)
+                    {
+                        let running = report
+                            .apps
+                            .iter()
+                            .filter(|a| a.running)
+                            .map(|a| a.name.clone())
+                            .collect::<Vec<_>>();
+                        let _ = ev_tx.send(LiveEvent::Health(running));
+                    }
                 }
                 MessageKind::MonitorListResp => {
                     if let Ok(resp) =
@@ -762,6 +808,20 @@ pub fn connect_live_pinned(
                     {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::QualitySet, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::Health { watch } => {
+                    let req = tethercraft_proto::HealthReq {
+                        req_id,
+                        watch: watch.clone(),
+                    };
+                    if let Ok(p) = session::json_bytes(&req) {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::HealthReq, my_pub, p))
                             .is_err()
                         {
                             break;
@@ -1059,6 +1119,15 @@ impl ControllerUi {
             lan_scan_rx: None,
             wol_mac: String::new(),
             dash_active_tex_at: None,
+            health: Vec::new(),
+            health_at: None,
+            health_watch: vec![
+                "agy".to_string(),
+                "opencode".to_string(),
+                "antigravity".to_string(),
+                "cursor".to_string(),
+                "ollama".to_string(),
+            ],
         }
     }
 
@@ -1459,6 +1528,9 @@ impl ControllerUi {
                 LiveEvent::Monitors(resp) => {
                     self.active_monitor = resp.active_id;
                     self.remote_monitors = resp.monitors;
+                }
+                LiveEvent::Health(names) => {
+                    self.health = names;
                 }
                 LiveEvent::MonitorSelected(id) => {
                     self.active_monitor = id;
@@ -2022,6 +2094,7 @@ impl ControllerUi {
             session_status: self.session_status.take(),
             thumb: None,
             thumb_at: None,
+            health: Vec::new(),
         };
         self.texture = None;
         self.last_rect = None;
@@ -2085,12 +2158,13 @@ impl ControllerUi {
         Some(ctx.load_texture("tc-dashboard-tile", img, egui::TextureOptions::LINEAR))
     }
 
-    /// One dashboard tile: label, status line, and the latest frame scaled down.
+    /// One dashboard tile: label, status line, agent badges, latest frame.
     fn draw_tile(
         ui: &mut egui::Ui,
         width: f32,
         label: &str,
         status: &str,
+        badges: &str,
         tex: Option<&egui::TextureHandle>,
         active: bool,
     ) {
@@ -2109,6 +2183,7 @@ impl ControllerUi {
                 }
             });
             ui.weak(status);
+            ui.weak(format!("agents: {badges}"));
             let h = width * 9.0 / 16.0;
             if let Some(t) = tex {
                 let size = t.size_vec2();
@@ -2153,6 +2228,28 @@ impl ControllerUi {
                 }
             }
             self.dash_active_tex_at = Some(now);
+        }
+
+        // Agent presence: ask every visible host at most every 20 s.
+        let due_health = self
+            .health_at
+            .map(|t| now.duration_since(t) >= std::time::Duration::from_secs(20))
+            .unwrap_or(true);
+        if due_health {
+            let watch = self.health_watch.clone();
+            if let FrameSource::Live(live) = &self.source {
+                let _ = live.cmd.send(LiveCmd::Health {
+                    watch: watch.clone(),
+                });
+            }
+            for p in &self.parked_sessions {
+                if let FrameSource::Live(live) = &p.source {
+                    let _ = live.cmd.send(LiveCmd::Health {
+                        watch: watch.clone(),
+                    });
+                }
+            }
+            self.health_at = Some(now);
         }
         for parked in &mut self.parked_sessions {
             if due(parked.thumb_at) {
@@ -2201,7 +2298,16 @@ impl ControllerUi {
                         "live".to_string()
                     },
                 );
-                Self::draw_tile(ui, tile_w, &label, &status, self.texture.as_ref(), true);
+                let badges = agent_badges(&self.health);
+                Self::draw_tile(
+                    ui,
+                    tile_w,
+                    &label,
+                    &status,
+                    &badges,
+                    self.texture.as_ref(),
+                    true,
+                );
                 if ui
                     .add_sized([tile_w, 20.0], egui::Button::new(format!("Focus {label}")))
                     .clicked()
@@ -2213,7 +2319,16 @@ impl ControllerUi {
                 let status = p.session_status.clone().unwrap_or_else(|| {
                     if p.live_dead { "disconnected" } else { "live" }.to_string()
                 });
-                Self::draw_tile(ui, tile_w, &p.label, &status, p.thumb.as_ref(), false);
+                let badges = agent_badges(&p.health);
+                Self::draw_tile(
+                    ui,
+                    tile_w,
+                    &p.label,
+                    &status,
+                    &badges,
+                    p.thumb.as_ref(),
+                    false,
+                );
                 if ui
                     .add_sized(
                         [tile_w, 20.0],
@@ -2264,7 +2379,11 @@ impl ControllerUi {
                     parked.last_remote = Some((frame.0, frame.1));
                     parked.last_frame = Some(frame);
                 }
-                while live.events.try_recv().is_ok() {}
+                while let Ok(ev) = live.events.try_recv() {
+                    if let LiveEvent::Health(names) = ev {
+                        parked.health = names;
+                    }
+                }
             }
         }
     }
@@ -4059,6 +4178,15 @@ mod tests {
         assert!(!ui.onboarding_open);
         ui.start_session();
         assert!(ui.session_active);
+    }
+
+    #[test]
+    fn agent_badges_render_none_or_names() {
+        assert_eq!(agent_badges(&[]), "none");
+        assert_eq!(
+            agent_badges(&["agy".to_string(), "opencode".to_string()]),
+            "agy, opencode"
+        );
     }
 
     #[test]
