@@ -313,6 +313,25 @@ impl PointerState {
 }
 
 /// Touch-friendly On-Screen Keyboard (OSK) with sticky modifiers and tablet macros.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OskLayout {
+    #[default]
+    Us,
+    /// German QWERTZ: y/z swapped, umlauts on the punctuation keys.
+    De,
+}
+
+impl OskLayout {
+    pub const ALL: [OskLayout; 2] = [OskLayout::Us, OskLayout::De];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OskLayout::Us => "US",
+            OskLayout::De => "DE",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct OnScreenKeyboard {
     pub shift: bool,
@@ -320,13 +339,54 @@ pub struct OnScreenKeyboard {
     pub alt: bool,
     pub win: bool,
     pub show_fn: bool,
+    pub layout: OskLayout,
 }
 
+#[derive(Clone, Copy)]
 struct KeyCap {
     normal: &'static str,
     shifted: &'static str,
     vk: u16,
     width: f32,
+}
+
+/// Rows for the selected layout. German relabels the punctuation caps and
+/// swaps y/z; the virtual-key codes are the same physical keys Windows uses
+/// for a German layout, so the host keyboard layout must match.
+fn rows_for(layout: OskLayout) -> [Vec<KeyCap>; 4] {
+    let mut nums = ROW_NUMS.to_vec();
+    let mut qwerty = ROW_QWERTY.to_vec();
+    let mut home = ROW_HOME.to_vec();
+    let mut bottom = ROW_BOTTOM.to_vec();
+    if layout == OskLayout::De {
+        // QWERTZ swaps the physical y and z keys; they sit on different rows,
+        // so each cap keeps its position and changes character and VK.
+        if let Some(k) = qwerty.iter_mut().find(|k| k.vk == 0x59) {
+            k.normal = "z";
+            k.shifted = "Z";
+            k.vk = 0x5A;
+        }
+        if let Some(k) = bottom.iter_mut().find(|k| k.vk == 0x5A) {
+            k.normal = "y";
+            k.shifted = "Y";
+            k.vk = 0x59;
+        }
+        relabel(&mut nums, 0xBD, "\u{df}", "?");
+        relabel(&mut nums, 0xBB, "\u{b4}", "`");
+        relabel(&mut home, 0xBA, "\u{f6}", "\u{d6}");
+        relabel(&mut home, 0xDE, "\u{e4}", "\u{c4}");
+        relabel(&mut home, 0xDB, "\u{fc}", "\u{dc}");
+        relabel(&mut home, 0xDD, "+", "*");
+        relabel(&mut home, 0xDC, "#", "'");
+    }
+    [nums, qwerty, home, bottom]
+}
+
+fn relabel(row: &mut [KeyCap], vk: u16, normal: &'static str, shifted: &'static str) {
+    if let Some(k) = row.iter_mut().find(|k| k.vk == vk) {
+        k.normal = normal;
+        k.shifted = shifted;
+    }
 }
 
 const ROW_NUMS: &[KeyCap] = &[
@@ -711,6 +771,16 @@ impl OnScreenKeyboard {
                     self.show_fn = !self.show_fn;
                 }
                 ui.separator();
+                for layout in OskLayout::ALL {
+                    if ui
+                        .selectable_label(self.layout == layout, layout.label())
+                        .on_hover_text("Match the host's keyboard layout")
+                        .clicked()
+                    {
+                        self.layout = layout;
+                    }
+                }
+                ui.separator();
                 if ui.small_button("Ctrl+C").clicked() {
                     out.extend(Self::press_combo(&[VK_CONTROL], 0x43));
                 }
@@ -769,8 +839,9 @@ impl OnScreenKeyboard {
                 });
             }
 
-            // Number + QWERTY + Home rows.
-            for row in [ROW_NUMS, ROW_QWERTY, ROW_HOME] {
+            // Number + QWERTY + Home rows for the selected layout.
+            let rows = rows_for(self.layout);
+            for row in rows.iter().take(3) {
                 ui.horizontal(|ui| {
                     for k in row {
                         let lbl = if self.shift { k.shifted } else { k.normal };
@@ -790,7 +861,7 @@ impl OnScreenKeyboard {
                 if ui.add_sized([54.0, key_h], shift_btn).clicked() {
                     self.shift = !self.shift;
                 }
-                for k in ROW_BOTTOM {
+                for k in &rows[3] {
                     let lbl = if self.shift { k.shifted } else { k.normal };
                     if ui
                         .add_sized([k.width, key_h], egui::Button::new(lbl))
@@ -855,6 +926,22 @@ impl OnScreenKeyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn de_layout_swaps_y_and_z_and_relabels_umlauts() {
+        let us = rows_for(OskLayout::Us);
+        let de = rows_for(OskLayout::De);
+        // The cap printed "y" on a US board sits where German boards print z.
+        let us_y_idx = us[1].iter().position(|k| k.normal == "y").unwrap_or(9);
+        assert_eq!(us[1][us_y_idx].vk, 0x59);
+        assert_eq!(de[1][us_y_idx].normal, "z");
+        assert_eq!(de[1][us_y_idx].vk, 0x5A);
+        // And the bottom-row z becomes y.
+        let de_z = de[3].iter().find(|k| k.normal == "y").map(|k| k.vk);
+        assert_eq!(de_z, Some(0x59));
+        let o = de[2].iter().find(|k| k.vk == 0xBA).map(|k| k.normal);
+        assert_eq!(o, Some("\u{f6}"));
+    }
 
     #[test]
     fn sticky_modifiers_wrap_and_auto_release() {
