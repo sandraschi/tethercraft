@@ -61,6 +61,48 @@ impl AppSection {
     }
 }
 
+/// Pending downloads: req_id -> (destination, bytes so far).
+pub type PendingGets =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, (PathBuf, Vec<u8>)>>>;
+
+/// Append one download block to its pending buffer and write the file on eof.
+fn finish_block(
+    pending: &PendingGets,
+    ev_tx: &mpsc::Sender<LiveEvent>,
+    req_id: u64,
+    chunk: &[u8],
+    eof: bool,
+) {
+    let finished = match pending.lock() {
+        Ok(mut map) => {
+            if let Some((_, buf)) = map.get_mut(&req_id) {
+                if buf.len() as u64 + chunk.len() as u64 <= tethercraft_proto::MAX_TRANSFER_BYTES {
+                    buf.extend_from_slice(chunk);
+                }
+            }
+            if eof {
+                map.remove(&req_id)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    };
+    if let Some((dest, bytes)) = finished {
+        let res = match std::fs::write(&dest, &bytes) {
+            Ok(()) => LiveEvent::FileDone {
+                ok: true,
+                message: format!("downloaded {} ({} bytes)", dest.display(), bytes.len()),
+            },
+            Err(e) => LiveEvent::FileDone {
+                ok: false,
+                message: format!("save failed: {e}"),
+            },
+        };
+        let _ = ev_tx.send(res);
+    }
+}
+
 /// Badge text for a dashboard tile: the running watched apps, or "none".
 pub fn agent_badges(running: &[String]) -> String {
     if running.is_empty() {
@@ -388,6 +430,11 @@ pub enum LiveCmd {
         remote: String,
         local_dest: PathBuf,
     },
+    /// Download only the suffix missing from an existing local file.
+    FileDownloadResume {
+        remote: String,
+        local_dest: PathBuf,
+    },
     FileUpload {
         local_src: PathBuf,
         remote: String,
@@ -632,37 +679,14 @@ pub fn connect_live_pinned(
                     if let Ok(blk) =
                         session::parse_json::<tethercraft_proto::FileBlock>(&env.payload)
                     {
-                        let finished = if let Ok(mut map) = pending_gets_rx.lock() {
-                            if let Some((_, buf)) = map.get_mut(&blk.req_id) {
-                                if let Ok(chunk) = hex::decode(&blk.data_hex) {
-                                    buf.extend_from_slice(&chunk);
-                                }
-                            }
-                            if blk.eof {
-                                map.remove(&blk.req_id)
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-                        if let Some((dest, bytes)) = finished {
-                            let res = match std::fs::write(&dest, &bytes) {
-                                Ok(()) => LiveEvent::FileDone {
-                                    ok: true,
-                                    message: format!(
-                                        "downloaded {} ({} bytes)",
-                                        dest.display(),
-                                        bytes.len()
-                                    ),
-                                },
-                                Err(e) => LiveEvent::FileDone {
-                                    ok: false,
-                                    message: format!("save failed: {e}"),
-                                },
-                            };
-                            let _ = ev_tx.send(res);
+                        if let Ok(chunk) = hex::decode(&blk.data_hex) {
+                            finish_block(&pending_gets_rx, &ev_tx, blk.req_id, &chunk, blk.eof);
                         }
+                    }
+                }
+                MessageKind::FileBlockBin => {
+                    if let Ok(blk) = tethercraft_proto::FileBlockBin::decode(&env.payload) {
+                        finish_block(&pending_gets_rx, &ev_tx, blk.req_id, &blk.data, blk.eof);
                     }
                 }
                 MessageKind::FileDone => {
@@ -884,6 +908,26 @@ pub fn connect_live_pinned(
                         req_id,
                         path: remote,
                         offset: 0,
+                    }) {
+                        if cmd_sess
+                            .send_envelope(&Envelope::new(MessageKind::FileGet, my_pub, p))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                LiveCmd::FileDownloadResume { remote, local_dest } => {
+                    // Keep the bytes already on disk, ask only for the suffix.
+                    let have = std::fs::read(&local_dest).unwrap_or_default();
+                    let offset = have.len() as u64;
+                    if let Ok(mut map) = pending_gets.lock() {
+                        map.insert(req_id, (local_dest, have));
+                    }
+                    if let Ok(p) = session::json_bytes(&tethercraft_proto::FileReq {
+                        req_id,
+                        path: remote,
+                        offset,
                     }) {
                         if cmd_sess
                             .send_envelope(&Envelope::new(MessageKind::FileGet, my_pub, p))
@@ -4055,6 +4099,9 @@ impl eframe::App for ControllerUi {
                         FileUiAction::ListRemote(d) => LiveCmd::FileList(d),
                         FileUiAction::Download { remote, local_dest } => {
                             LiveCmd::FileDownload { remote, local_dest }
+                        }
+                        FileUiAction::ResumeDownload { remote, local_dest } => {
+                            LiveCmd::FileDownloadResume { remote, local_dest }
                         }
                         FileUiAction::Upload { local_src, remote } => {
                             LiveCmd::FileUpload { local_src, remote }

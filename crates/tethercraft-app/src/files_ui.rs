@@ -12,8 +12,19 @@ use tethercraft_proto::DirEntry;
 #[derive(Debug, Clone)]
 pub enum FileUiAction {
     ListRemote(String),
-    Download { remote: String, local_dest: PathBuf },
-    Upload { local_src: PathBuf, remote: String },
+    Download {
+        remote: String,
+        local_dest: PathBuf,
+    },
+    /// Append only the missing suffix of a partial local file.
+    ResumeDownload {
+        remote: String,
+        local_dest: PathBuf,
+    },
+    Upload {
+        local_src: PathBuf,
+        remote: String,
+    },
     Mkdir(String),
     Delete(String),
 }
@@ -182,8 +193,22 @@ impl FileManagerUi {
                                                 actions.push(FileUiAction::ListRemote(full_remote));
                                             }
                                         } else {
-                                            if ui.small_button("<- Get").clicked() {
+                                            if ui
+                                                .small_button("<- Get")
+                                                .on_hover_text("Download the whole file, replacing any local copy")
+                                                .clicked()
+                                            {
                                                 actions.push(FileUiAction::Download {
+                                                    remote: full_remote.clone(),
+                                                    local_dest: self.local_dir.join(&entry.name),
+                                                });
+                                            }
+                                            if ui
+                                                .small_button("Resume")
+                                                .on_hover_text("Keep the local partial file and fetch only the missing bytes")
+                                                .clicked()
+                                            {
+                                                actions.push(FileUiAction::ResumeDownload {
                                                     remote: full_remote.clone(),
                                                     local_dest: self.local_dir.join(&entry.name),
                                                 });
