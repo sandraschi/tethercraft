@@ -74,6 +74,9 @@ pub fn inject_event(ev: &InputEvent) -> Result<(), TetherError> {
             };
             e.raw(vk, dir).map_err(fail)?;
         }
+        InputEvent::Text(s) => {
+            e.text(s).map_err(fail)?;
+        }
         InputEvent::TouchTap { x, y } => {
             e.move_mouse(*x, *y, Coordinate::Abs).map_err(fail)?;
             click(&mut e, 0)?;

@@ -20,14 +20,42 @@ pub struct GamepadState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum InputEvent {
-    MouseMove { x: i32, y: i32 },
-    MouseDelta { dx: i32, dy: i32 },
-    MouseClick { button: u8 },
-    MouseScroll { dx: i32, dy: i32 },
-    Key { code: u32, down: bool },
-    TouchTap { x: i32, y: i32 },
-    TouchHold { x: i32, y: i32 },
-    TouchSwipe { x0: i32, y0: i32, x1: i32, y1: i32 },
+    MouseMove {
+        x: i32,
+        y: i32,
+    },
+    MouseDelta {
+        dx: i32,
+        dy: i32,
+    },
+    MouseClick {
+        button: u8,
+    },
+    MouseScroll {
+        dx: i32,
+        dy: i32,
+    },
+    Key {
+        code: u32,
+        down: bool,
+    },
+    /// Literal text for characters a VK cannot express (accents, IME-free
+    /// unicode). Host injects it as text, not as a key chord.
+    Text(String),
+    TouchTap {
+        x: i32,
+        y: i32,
+    },
+    TouchHold {
+        x: i32,
+        y: i32,
+    },
+    TouchSwipe {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+    },
     Gamepad(GamepadState),
 }
 
@@ -60,6 +88,19 @@ pub fn validate(ev: &InputEvent) -> Result<(), TetherError> {
         InputEvent::Key { code, .. } => {
             if *code > 0x2FF {
                 return Err(TetherError::Invalid("bad key code".to_string()));
+            }
+            Ok(())
+        }
+        InputEvent::Text(s) => {
+            if s.is_empty() || s.len() > 256 {
+                return Err(TetherError::Invalid(
+                    "text must be 1..=256 bytes".to_string(),
+                ));
+            }
+            if s.chars().any(|c| c.is_control()) {
+                return Err(TetherError::Invalid(
+                    "text must not contain control characters".to_string(),
+                ));
             }
             Ok(())
         }

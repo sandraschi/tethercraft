@@ -340,6 +340,84 @@ pub struct OnScreenKeyboard {
     pub win: bool,
     pub show_fn: bool,
     pub layout: OskLayout,
+    /// Current unfinished word, and words this session already used.
+    typed: String,
+    words: Vec<String>,
+    /// Long-press accent popup: (base letter, where to draw it).
+    accent: Option<(char, egui::Pos2)>,
+    press_at: Option<Instant>,
+    /// Set when a long press fired, so the release does not also type the base key.
+    suppress_click: bool,
+}
+
+impl OnScreenKeyboard {
+    /// Record a typed character; space, enter and punctuation commit the word.
+    fn note_char(&mut self, s: &str) {
+        for ch in s.chars() {
+            if ch.is_alphabetic() || ch == '\'' || ch == '-' {
+                self.typed.push(ch);
+            } else {
+                self.commit_word();
+            }
+        }
+        if self.typed.chars().count() > 32 {
+            self.typed.clear();
+        }
+    }
+
+    fn commit_word(&mut self) {
+        let w = self.typed.trim().to_string();
+        self.typed.clear();
+        if w.chars().count() < 2 {
+            return;
+        }
+        if self.words.iter().any(|x| x == &w) {
+            return;
+        }
+        self.words.push(w);
+        if self.words.len() > 200 {
+            self.words.remove(0);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn typed_is_empty(&self) -> bool {
+        self.typed.is_empty()
+    }
+
+    /// Prefix completions from words seen in this session only. No model, no
+    /// dictionary, no data leaving the machine.
+    pub fn suggestions(&self) -> Vec<String> {
+        let p = self.typed.as_str();
+        if p.chars().count() < 2 {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = self
+            .words
+            .iter()
+            .filter(|w| w.len() > p.len() && w.starts_with(p) && w != &p)
+            .cloned()
+            .collect();
+        out.sort_by_key(|w| w.len());
+        out.dedup();
+        out.truncate(3);
+        out
+    }
+}
+
+/// Accent variants offered on long press for a base letter.
+pub fn accent_variants(c: char) -> &'static [&'static str] {
+    match c.to_ascii_lowercase() {
+        'a' => &["\u{e1}", "\u{e0}", "\u{e4}", "\u{e2}", "\u{e3}", "\u{e5}"],
+        'e' => &["\u{e9}", "\u{e8}", "\u{eb}", "\u{ea}"],
+        'i' => &["\u{ed}", "\u{ec}", "\u{ef}", "\u{ee}"],
+        'o' => &["\u{f3}", "\u{f2}", "\u{f6}", "\u{f4}", "\u{f5}"],
+        'u' => &["\u{fa}", "\u{f9}", "\u{fc}", "\u{fb}"],
+        'n' => &["\u{f1}"],
+        'c' => &["\u{e7}"],
+        's' => &["\u{df}"],
+        _ => &[],
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -699,6 +777,9 @@ impl OnScreenKeyboard {
     /// Emit `Key` events for `vk` wrapped with any latched sticky modifiers,
     /// then automatically unlatch the modifiers.
     pub fn press_key(&mut self, vk: u16) -> Vec<InputEvent> {
+        if vk == VK_SPACE || vk == VK_RETURN {
+            self.commit_word();
+        }
         let mut mods = Vec::new();
         if self.ctrl {
             mods.push(VK_CONTROL);
@@ -841,15 +922,84 @@ impl OnScreenKeyboard {
 
             // Number + QWERTY + Home rows for the selected layout.
             let rows = rows_for(self.layout);
+            let mut accent_pick: Option<char> = None;
             for row in rows.iter().take(3) {
                 ui.horizontal(|ui| {
                     for k in row {
                         let lbl = if self.shift { k.shifted } else { k.normal };
-                        if ui
-                            .add_sized([k.width, key_h], egui::Button::new(lbl))
-                            .clicked()
-                        {
-                            out.extend(self.press_key(k.vk));
+                        let resp = ui.add_sized([k.width, key_h], egui::Button::new(lbl));
+                        if resp.clicked() {
+                            if self.suppress_click {
+                                self.suppress_click = false;
+                            } else {
+                                out.extend(self.press_key(k.vk));
+                                self.note_char(if self.shift { k.shifted } else { k.normal });
+                            }
+                        }
+                        // Long press on a letter offers accents once.
+                        if resp.is_pointer_button_down_on() {
+                            let started = *self.press_at.get_or_insert_with(Instant::now);
+                            if !self.suppress_click
+                                && started.elapsed() >= LONG_PRESS_DURATION
+                                && self.accent.is_none()
+                            {
+                                let base = k.normal.chars().next().unwrap_or('a');
+                                if !accent_variants(base).is_empty() {
+                                    if let Some(pos) = resp.interact_pointer_pos() {
+                                        self.accent = Some((base, pos));
+                                        self.suppress_click = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            if !ui.input(|i| i.pointer.any_down()) {
+                self.press_at = None;
+            }
+            if let Some((base, pos)) = self.accent {
+                egui::Area::new(egui::Id::new("osk_accents"))
+                    .fixed_pos(pos)
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for v in accent_variants(base) {
+                                    if ui.button(*v).clicked() {
+                                        accent_pick = Some(v.chars().next().unwrap_or(base));
+                                    }
+                                }
+                                if ui.small_button("x").clicked() {
+                                    accent_pick = None;
+                                    self.accent = None;
+                                }
+                            });
+                        });
+                    });
+            }
+            if let Some(ch) = accent_pick {
+                let mut s = String::new();
+                s.push(ch);
+                out.push(InputEvent::Text(s.clone()));
+                self.note_char(&s);
+                self.accent = None;
+                self.suppress_click = false;
+            }
+
+            // Session-local prefix completion: words you already typed here.
+            let prefix = self.typed.clone();
+            let sugg = self.suggestions();
+            if !sugg.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.small("predict:");
+                    for s in sugg {
+                        if ui.small_button(&s).clicked() {
+                            if let Some(suffix) = s.strip_prefix(&prefix) {
+                                out.push(InputEvent::Text(suffix.to_string()));
+                                self.note_char(suffix);
+                                self.commit_word();
+                            }
                         }
                     }
                 });
@@ -941,6 +1091,31 @@ mod tests {
         assert_eq!(de_z, Some(0x59));
         let o = de[2].iter().find(|k| k.vk == 0xBA).map(|k| k.normal);
         assert_eq!(o, Some("\u{f6}"));
+    }
+
+    #[test]
+    fn predictive_uses_only_session_words() {
+        let mut osk = OnScreenKeyboard::default();
+        for ch in ["r", "e", "m", "o", "t", "e"] {
+            osk.note_char(ch);
+        }
+        osk.commit_word();
+        for ch in ["r", "e", "m", "o"] {
+            osk.note_char(ch);
+        }
+        let s = osk.suggestions();
+        assert_eq!(s, vec!["remote".to_string()]);
+        assert!(osk.suggestions().len() <= 3);
+        // Punctuation and space commit the word.
+        osk.note_char(" ");
+        assert!(osk.suggestions().is_empty() || osk.typed_is_empty());
+    }
+
+    #[test]
+    fn accents_exist_for_vowels_only() {
+        assert!(!accent_variants('a').is_empty());
+        assert!(accent_variants('x').is_empty());
+        assert_eq!(accent_variants('s'), &["\u{df}"]);
     }
 
     #[test]
