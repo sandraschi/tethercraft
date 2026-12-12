@@ -27,6 +27,9 @@ Verifies SHA256, installs per-user (PATH + Start Menu), and prints the host quic
 
 ## 60-second tour (two ends on one machine)
 
+First start `tethercraft` once with no arguments and answer the safety question in the window. A PC
+that has not answered it does not host, from the window, the command line or the service.
+
 ```powershell
 # terminal 1: host with synthetic frames (no GPU needed)
 tethercraft host --port 21120 --password-file pw.txt --grants keyboard --fake-frames

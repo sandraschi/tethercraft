@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Security:
+
+- The `host` verb no longer hosts on a PC where the onboarding safety question was never answered,
+  or during the 24 hour outgoing-only window. Up to 0.16.0 only the window asked the question, so
+  `tethercraft host ...` typed or pasted into a terminal started hosting without the warning.
+  The window, the `host` verb and the service now share one decision
+  (`core::Onboarding::hosting_block`); sessions are refused by the same gate. The question can
+  only be answered in the window.
+- Tests that start the real binary on an empty profile (`tethercraft-app/tests/onboarding_gate.rs`).
+- Added `SECURITY.md` and the missing `LICENSE-APACHE` (the workspace was already declared
+  `MIT OR Apache-2.0`).
+- `docs/THREAT_MODEL.md`: item 10 now says fuzzing is not in place yet; items 11 and 13 name the
+  shipped-path tests.
+
 ## 0.16.0 - 2026-12-12
 
 Changes since v0.15.0 (commit subjects, newest first):

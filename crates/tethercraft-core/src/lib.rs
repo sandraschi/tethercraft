@@ -298,6 +298,50 @@ impl Onboarding {
         }
         Ok(())
     }
+
+    /// The one hosting decision for window, command line and service: why this
+    /// PC may not host right now, or `None` when it may. Every host entry point
+    /// asks here, so no path can host around the R1 question.
+    pub fn hosting_block(&self, now: DateTime<Utc>) -> Option<HostingBlock> {
+        if self.assert_consumer_gate().is_err() {
+            return Some(HostingBlock::Unanswered);
+        }
+        if self.is_outgoing_only(now) {
+            return Some(HostingBlock::OutgoingOnly);
+        }
+        None
+    }
+}
+
+/// Why hosting is closed (R1, R7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostingBlock {
+    /// The onboarding question was never answered on this PC.
+    Unanswered,
+    /// It was answered with yes or not sure less than 24 hours ago.
+    OutgoingOnly,
+}
+
+impl HostingBlock {
+    /// Short machine-readable reason for audit lines.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unanswered => "onboarding-unanswered",
+            Self::OutgoingOnly => "outgoing-only",
+        }
+    }
+
+    /// What to tell the person at the keyboard.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unanswered => {
+                "hosting is closed until the safety question is answered. Open the TetherCraft window (start tethercraft with no arguments) and answer it there; it cannot be answered from the command line"
+            }
+            Self::OutgoingOnly => {
+                "hosting is closed: this PC is in its 24 hour outgoing-only window, which started when the safety question was answered with yes or not sure"
+            }
+        }
+    }
 }
 
 /// One audit event. Every agent and human action lands here.
@@ -532,6 +576,27 @@ mod tests {
         o.answer(false, now);
         assert!(!o.is_outgoing_only(now + chrono::Duration::hours(1)));
         assert!(o.assert_consumer_gate().is_ok());
+    }
+
+    #[test]
+    fn hosting_block_covers_unanswered_then_window_then_open() {
+        let now = t0();
+        let mut o = Onboarding::fresh_consumer();
+        assert!(o.hosting_block(now) == Some(HostingBlock::Unanswered));
+        o.answer(true, now);
+        assert!(
+            o.hosting_block(now + chrono::Duration::hours(1)) == Some(HostingBlock::OutgoingOnly)
+        );
+        assert!(o.hosting_block(now + chrono::Duration::hours(25)).is_none());
+        let mut calm = Onboarding::fresh_consumer();
+        calm.answer(false, now);
+        assert!(calm.hosting_block(now).is_none());
+        assert!(HostingBlock::Unanswered
+            .message()
+            .contains("safety question"));
+        assert!(HostingBlock::OutgoingOnly
+            .message()
+            .contains("outgoing-only"));
     }
 
     #[test]

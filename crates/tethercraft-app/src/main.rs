@@ -2216,6 +2216,15 @@ fn run() -> Result<(), TetherError> {
             no_ui,
             secrets_stdin,
         } => {
+            // R1 / R7: refuse before anything is bound. The service helper
+            // (`--secrets-stdin`) is not refused here, so the service does not
+            // restart-loop; its sessions are refused by the same gate in
+            // `serve_session` until the question is answered.
+            if !secrets_stdin {
+                if let Some(block) = hosting_block() {
+                    return Err(TetherError::Denied(block.message().to_string()));
+                }
+            }
             let allowlist = tethercraft_net::allowlist::IpAllowlist::parse(&allow_ip)?;
             let totp_secret = match totp_secret_file {
                 Some(path) => {
@@ -2326,7 +2335,7 @@ fn run() -> Result<(), TetherError> {
                 fps,
                 fake_frames,
                 outgoing_only: false,
-                outgoing_gate: Some(current_outgoing_only),
+                outgoing_gate: Some(hosting_closed),
                 stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 codec: codec.clone(),
                 pin_key: pin_key.clone(),
@@ -2700,11 +2709,39 @@ fn promote_step(
         },
     }
 }
-/// Live R1 state for the host accept path: true while the persisted onboarding
-/// answer says someone is pressuring the user (24 h outgoing-only window).
-/// Re-read on every incoming session so a new answer applies immediately.
-fn current_outgoing_only() -> bool {
-    read_onboarding().0
+/// R1 / R7, the one hosting decision: why this PC may not host right now, from
+/// the persisted onboarding answer. A missing or unreadable marker counts as
+/// never answered. `tethercraft_core::Onboarding` decides; the window, the
+/// `host` verb and the service all ask here.
+fn hosting_block() -> Option<tethercraft_core::HostingBlock> {
+    let text = std::fs::read_to_string(onboarding_marker_path()).ok();
+    hosting_block_from_marker(text.as_deref(), chrono::Utc::now())
+}
+
+/// The decision behind [`hosting_block`], on the marker text alone.
+fn hosting_block_from_marker(
+    text: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<tethercraft_core::HostingBlock> {
+    let marker = text.and_then(ui::parse_marker);
+    let state = match marker {
+        Some(m) => tethercraft_core::Onboarding {
+            answered: m.answered,
+            flagged: m.flagged,
+            outgoing_only_until: m.until,
+            build_is_consumer: true,
+        },
+        None => tethercraft_core::Onboarding::fresh_consumer(),
+    };
+    state.hosting_block(now)
+}
+
+/// Live gate for the host accept path: true while hosting is closed, either
+/// because the onboarding question was never answered or because the 24 h
+/// outgoing-only window is running. Re-read on every incoming session so a new
+/// answer applies immediately.
+fn hosting_closed() -> bool {
+    hosting_block().is_some()
 }
 
 fn open_store() -> Result<tethercraft_store::Store, TetherError> {
@@ -2729,6 +2766,30 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosting_is_closed_without_a_valid_answer() {
+        use tethercraft_core::HostingBlock;
+        let now = chrono::Utc::now();
+        let soon = (now + chrono::Duration::hours(23)).to_rfc3339();
+        let past = (now - chrono::Duration::hours(1)).to_rfc3339();
+        assert!(hosting_block_from_marker(None, now) == Some(HostingBlock::Unanswered));
+        assert!(hosting_block_from_marker(Some("junk"), now) == Some(HostingBlock::Unanswered));
+        assert!(
+            hosting_block_from_marker(Some("answered=0\nflagged=0\nuntil=-\n"), now)
+                == Some(HostingBlock::Unanswered)
+        );
+        assert!(
+            hosting_block_from_marker(Some(&format!("answered=1\nflagged=1\nuntil={soon}\n")), now)
+                == Some(HostingBlock::OutgoingOnly)
+        );
+        assert!(hosting_block_from_marker(
+            Some(&format!("answered=1\nflagged=1\nuntil={past}\n")),
+            now
+        )
+        .is_none());
+        assert!(hosting_block_from_marker(Some("answered=1\nflagged=0\nuntil=-\n"), now).is_none());
+    }
 
     #[test]
     fn mapping_parses() {
