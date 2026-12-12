@@ -76,6 +76,7 @@ fn ws_client_reaches_host_session() {
                 fps: 9,
                 grants: vec![tethercraft_core::Permission::Keyboard],
                 approve: None,
+                keyboard_layout: None,
             },
             &mut limiter,
         );

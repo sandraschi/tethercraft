@@ -922,6 +922,7 @@ mod tests {
                     fps: 12,
                     grants: vec![tethercraft_core::Permission::Keyboard],
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )

@@ -603,6 +603,9 @@ pub struct ProofPayload {
 pub struct StartPayload {
     pub grants: Vec<tethercraft_core::Permission>,
     pub fps: u8,
+    /// Host keyboard layout tag, e.g. "de" or "en-us"; absent on old hosts.
+    #[serde(default)]
+    pub keyboard_layout: Option<String>,
 }
 
 pub fn json_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, TetherError> {
@@ -647,6 +650,8 @@ pub struct ControllerAuth {
     pub host_key: [u8; 32],
     pub grants: Vec<tethercraft_core::Permission>,
     pub fps: u8,
+    /// Host keyboard layout tag, when the host reports one.
+    pub keyboard_layout: Option<String>,
 }
 
 pub fn controller_handshake(
@@ -764,6 +769,7 @@ pub fn controller_handshake_with_totp(
         host_key: host_key.to_bytes(),
         grants: start.grants,
         fps: start.fps,
+        keyboard_layout: start.keyboard_layout,
     })
 }
 
@@ -788,6 +794,8 @@ pub struct HostHandshake<'a> {
     /// This is where the host's accept prompt, blocklist and pin checks live, so
     /// the controller is never admitted to frame mode before the local user says yes.
     pub approve: Option<&'a ApproveFn<'a>>,
+    /// Host keyboard layout tag reported at session start (e.g. "de").
+    pub keyboard_layout: Option<String>,
 }
 
 pub fn host_handshake(
@@ -813,7 +821,9 @@ pub fn host_handshake_with_totp(
         fps,
         grants,
         approve,
+        keyboard_layout,
     } = hs;
+    let hs_layout = keyboard_layout.clone();
     if my_id.is_empty() {
         return Err(TetherError::Invalid("device id required".to_string()));
     }
@@ -915,7 +925,11 @@ pub fn host_handshake_with_totp(
     stream.send_envelope(&Envelope::new(
         MessageKind::SessionStart,
         my_pub,
-        json_bytes(&StartPayload { grants, fps })?,
+        json_bytes(&StartPayload {
+            grants,
+            fps,
+            keyboard_layout: hs_layout.clone(),
+        })?,
     ))?;
     Ok(HostAuth {
         peer_id: hello.id,
@@ -1550,6 +1564,7 @@ mod tests {
                     fps: 10,
                     grants: vec![tethercraft_core::Permission::Keyboard],
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )
@@ -1561,6 +1576,7 @@ mod tests {
                 host_key: [0u8; 32],
                 grants: Vec::new(),
                 fps: 0,
+                keyboard_layout: None,
             },
         );
         let host_auth = handle
@@ -1590,6 +1606,7 @@ mod tests {
                     fps: 10,
                     grants: Vec::new(),
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )
@@ -1619,6 +1636,7 @@ mod tests {
                     fps: 10,
                     grants: Vec::new(),
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )
@@ -1791,6 +1809,7 @@ mod tests {
                     fps: 10,
                     grants: Vec::new(),
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )?;
@@ -1849,6 +1868,7 @@ mod tests {
                     fps: 30,
                     grants: Vec::new(),
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )?;
@@ -1944,6 +1964,7 @@ mod tests {
                     fps: 30,
                     grants: vec![],
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut lim,
                 Some(&sec1),
@@ -1972,6 +1993,7 @@ mod tests {
                     fps: 30,
                     grants: vec![],
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut lim,
                 Some(&sec2),

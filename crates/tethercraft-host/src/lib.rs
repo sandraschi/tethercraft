@@ -12,6 +12,7 @@ pub mod gamepad;
 pub mod gpu_pump;
 pub mod health;
 pub mod inject;
+pub mod layout;
 pub mod ops;
 pub mod printer;
 pub mod privacy;

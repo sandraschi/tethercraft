@@ -73,6 +73,10 @@ as a fallback.
   keys are the Windows physical-key codes, so choose the layout the host is
   actually using; on a US host, DE sends the same physical keys a German
   keyboard would.
+- The host reports its foreground keyboard layout in `SessionStart`, so
+  connecting preselects US or DE automatically (`de`, `de-at`, `de-ch`,
+  `en-us`, `en-gb`); an unknown tag leaves your last choice alone, and the
+  picker always overrides.
 
 ## Chat: session text plus local LLM
 

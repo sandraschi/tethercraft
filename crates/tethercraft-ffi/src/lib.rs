@@ -410,6 +410,7 @@ mod tests {
                     fps: 60,
                     grants: Vec::new(),
                     approve: None,
+                    keyboard_layout: None,
                 },
                 &mut limiter,
             )?;

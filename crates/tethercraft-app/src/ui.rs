@@ -503,6 +503,8 @@ pub struct LiveSource {
     pub rtt_us: Arc<std::sync::atomic::AtomicU32>,
     pub view_only: bool,
     pub greeting: String,
+    /// Host keyboard layout tag from `SessionStart`, if the host sent one.
+    pub keyboard_layout: Option<String>,
 }
 
 pub fn clamp_zoom(z: f32) -> f32 {
@@ -1092,6 +1094,7 @@ pub fn connect_live_pinned(
             auth.host_id,
             if is_quic { "QUIC" } else { "TCP" }
         ),
+        keyboard_layout: auth.keyboard_layout.clone(),
     };
     let key = auth.host_key;
     Ok((live, key, words))
@@ -2654,6 +2657,17 @@ impl ControllerUi {
 
     pub fn set_live(&mut self, live: LiveSource) {
         self.push_audit(&live.greeting.clone());
+        // Preselect the OSK layout the host reports; the user can still
+        // override it, and an unknown tag leaves the current choice alone.
+        match live.keyboard_layout.as_deref() {
+            Some("de") | Some("de-at") | Some("de-ch") => {
+                self.osk.layout = crate::osk::OskLayout::De;
+            }
+            Some("en-us") | Some("en-gb") => {
+                self.osk.layout = crate::osk::OskLayout::Us;
+            }
+            _ => {}
+        }
         self.source = FrameSource::Live(live);
         self.texture = None;
         self.live_dead = false;

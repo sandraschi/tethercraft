@@ -780,6 +780,7 @@ pub fn serve_session(
             fps: cfg.fps,
             grants: cfg.grants.clone(),
             approve: Some(&gate),
+            keyboard_layout: Some(crate::layout::keyboard_layout_hint()),
         },
         &mut limiter,
         cfg.totp_secret.as_deref(),
