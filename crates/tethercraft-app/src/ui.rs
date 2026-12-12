@@ -459,6 +459,15 @@ pub enum LiveCmd {
     },
 }
 
+/// Label of the sidebar toggle wherever it appears (menu, top bar).
+pub const SIDEBAR_TOGGLE_LABEL: &str = "Peers sidebar (Ctrl+B)";
+
+/// Suffix on a chat line of ours once the host confirmed it.
+const CHAT_DELIVERED: &str = "  [delivered]";
+/// Shown once per window when the host answers without a panel.
+const CHAT_UNATTENDED: &str =
+    "host: no host panel is open there, so nobody can read or answer this chat";
+
 /// Asynchronous control replies from the live host back to the GUI.
 #[derive(Debug, Clone)]
 pub enum LiveEvent {
@@ -482,6 +491,11 @@ pub enum LiveEvent {
     },
     TermOutput(String),
     Chat(String),
+    /// The host confirmed one chat line; `attended` says whether a host panel
+    /// is open, so a person can read it.
+    ChatAck {
+        attended: bool,
+    },
     Notice(String),
 }
 
@@ -716,6 +730,10 @@ pub fn connect_live_pinned(
                     if !text.is_empty() {
                         let _ = ev_tx.send(LiveEvent::Chat(text));
                     }
+                }
+                MessageKind::ChatAck => {
+                    let attended = env.payload.first().is_some_and(|b| *b == 1);
+                    let _ = ev_tx.send(LiveEvent::ChatAck { attended });
                 }
                 MessageKind::TermData => {
                     if let Ok(msg) =
@@ -1647,6 +1665,9 @@ impl ControllerUi {
                         self.chat_log.remove(0);
                     }
                     self.push_audit("chat received from host");
+                }
+                LiveEvent::ChatAck { attended } => {
+                    self.on_chat_ack(attended);
                 }
                 LiveEvent::Notice(msg) => {
                     self.session_status = Some(msg.clone());
@@ -2699,6 +2720,32 @@ impl ControllerUi {
         }
     }
 
+    /// Record one line this side sent, waiting for the host's receipt.
+    pub fn note_chat_sent(&mut self, text: &str) {
+        self.push_chat(format!("you: {text}"));
+    }
+
+    /// The host confirmed one chat line. `attended` is false when the host
+    /// runs without a panel, so nobody there can read or answer.
+    pub fn on_chat_ack(&mut self, attended: bool) {
+        let oldest_open = self
+            .chat_log
+            .iter_mut()
+            .find(|l| l.starts_with("you: ") && !l.ends_with(CHAT_DELIVERED));
+        let Some(line) = oldest_open else {
+            return;
+        };
+        line.push_str(CHAT_DELIVERED);
+        if !attended && !self.chat_log.iter().any(|l| l == CHAT_UNATTENDED) {
+            self.push_chat(CHAT_UNATTENDED.to_string());
+        }
+    }
+
+    /// The one place the peers sidebar is shown or hidden.
+    pub fn toggle_sidebar(&mut self) {
+        self.show_sidebar = !self.show_sidebar;
+    }
+
     fn push_chat(&mut self, line: String) {
         self.chat_log.push(line);
         if self.chat_log.len() > 200 {
@@ -2708,8 +2755,8 @@ impl ControllerUi {
     }
 
     /// Send one chat line over the live session. Local echo is recorded
-    /// immediately; the host stores it in the session log (there is no
-    /// host-to-controller chat stream, so no remote echo arrives).
+    /// immediately; the host answers each line with a receipt (see
+    /// `on_chat_ack`), and a person at the host panel can reply.
     pub fn send_chat(&mut self) {
         let text = self.chat_input.trim().to_string();
         if text.is_empty() {
@@ -2721,7 +2768,7 @@ impl ControllerUi {
         };
         self.chat_input.clear();
         if sent {
-            self.push_chat(format!("you: {text}"));
+            self.note_chat_sent(&text);
             self.push_audit("chat sent");
         } else {
             self.push_chat("not sent: no live writable session".to_string());
@@ -2842,12 +2889,12 @@ impl ControllerUi {
         });
     }
 
-    /// Session chat dock: local history plus a send box. The host stores
-    /// lines in its session log; there is no host-to-controller chat
-    /// stream, so remote replies do not appear here.
+    /// Session chat dock: history plus a send box. Our lines are marked
+    /// delivered when the host confirms them; replies typed at the host
+    /// panel appear as `remote:` lines.
     fn render_chat(&mut self, ui: &mut egui::Ui) {
         ui.heading("Session chat");
-        ui.small("Sent lines go to the host session log. Replies are not streamed back.");
+        ui.small("Lines are marked [delivered] when the host confirms them. Replies come from the person at the host panel.");
         ui.separator();
         egui::ScrollArea::vertical()
             .id_salt("chat_log")
@@ -3138,10 +3185,11 @@ impl ControllerUi {
                     }
                     ui.separator();
                     if ui
-                        .selectable_label(self.show_sidebar, "Peer sidebar")
+                        .selectable_label(self.show_sidebar, SIDEBAR_TOGGLE_LABEL)
                         .clicked()
                     {
-                        self.show_sidebar = !self.show_sidebar;
+                        self.toggle_sidebar();
+                        ui.close();
                     }
                     if ui.selectable_label(self.show_audit, "Audit log").clicked() {
                         self.show_audit = !self.show_audit;
@@ -3190,10 +3238,11 @@ impl ControllerUi {
                 });
                 ui.menu_button("Window", |ui| {
                     if ui
-                        .selectable_label(self.show_sidebar, "Peers sidebar")
+                        .selectable_label(self.show_sidebar, SIDEBAR_TOGGLE_LABEL)
                         .clicked()
                     {
-                        self.show_sidebar = !self.show_sidebar;
+                        self.toggle_sidebar();
+                        ui.close();
                     }
                     if ui.selectable_label(self.show_audit, "Audit log").clicked() {
                         self.show_audit = !self.show_audit;
@@ -3631,9 +3680,10 @@ impl eframe::App for ControllerUi {
                     ui.separator();
                     if ui
                         .add(egui::Button::selectable(self.show_sidebar, "Sidebar"))
+                        .on_hover_text(SIDEBAR_TOGGLE_LABEL)
                         .clicked()
                     {
-                        self.show_sidebar = !self.show_sidebar;
+                        self.toggle_sidebar();
                     }
                     if ui
                         .add(egui::Button::selectable(self.show_chat, "Chat"))
@@ -3661,8 +3711,12 @@ impl eframe::App for ControllerUi {
             if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
                 self.show_section(AppSection::Settings);
             }
-            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B)) {
-                self.show_sidebar = !self.show_sidebar;
+            // Not while a text field has the keyboard: Ctrl+B there belongs to
+            // the person typing.
+            if !ctx.wants_keyboard_input()
+                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B))
+            {
+                self.toggle_sidebar();
             }
 
             if self.outgoing_only {
@@ -4464,6 +4518,51 @@ mod tests {
         assert!(ui.show_audit);
         assert!(ControllerUi::screenshot_name(1) == "tether-shot-1.ppm");
         assert!(ControllerUi::screenshot_name(42) == "tether-shot-42.ppm");
+    }
+
+    #[test]
+    fn chat_receipt_marks_the_oldest_unconfirmed_line() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.note_chat_sent("first");
+        ui.note_chat_sent("second");
+        assert!(ui.chat_log == vec!["you: first".to_string(), "you: second".to_string()]);
+        ui.on_chat_ack(true);
+        assert!(ui.chat_log[0] == "you: first  [delivered]");
+        assert!(ui.chat_log[1] == "you: second");
+        ui.on_chat_ack(true);
+        assert!(ui.chat_log[1] == "you: second  [delivered]");
+        // A stray receipt changes nothing.
+        ui.on_chat_ack(true);
+        assert!(ui.chat_log.len() == 2);
+    }
+
+    #[test]
+    fn chat_receipt_from_a_host_without_a_panel_says_so_once() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.note_chat_sent("anyone there");
+        ui.on_chat_ack(false);
+        assert!(ui.chat_log[0] == "you: anyone there  [delivered]");
+        assert!(ui.chat_log.len() == 2);
+        assert!(ui.chat_log[1].contains("no host panel"));
+        ui.note_chat_sent("hello");
+        ui.on_chat_ack(false);
+        let notices = ui
+            .chat_log
+            .iter()
+            .filter(|l| l.contains("no host panel"))
+            .count();
+        assert!(notices == 1);
+    }
+
+    #[test]
+    fn sidebar_toggle_has_one_implementation() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        assert!(ui.show_sidebar);
+        ui.toggle_sidebar();
+        assert!(!ui.show_sidebar);
+        ui.toggle_sidebar();
+        assert!(ui.show_sidebar);
+        assert!(SIDEBAR_TOGGLE_LABEL.contains("Ctrl+B"));
     }
 
     #[test]

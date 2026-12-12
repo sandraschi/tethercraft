@@ -1211,6 +1211,14 @@ pub fn serve_session(
                         let text = String::from_utf8_lossy(&env.payload).to_string();
                         if chat.post(&auth.peer_id, &text, now).is_ok() {
                             audit(store, &auth.peer_id, "chat", "ok");
+                            // Receipt: the line arrived, and whether a person
+                            // can read it (a host panel is open) or not.
+                            let attended = cfg.events.is_some();
+                            let _ = sess.send_envelope(&Envelope::new(
+                                MessageKind::ChatAck,
+                                my_pub,
+                                vec![u8::from(attended)],
+                            ));
                             if let Some(tx) = &cfg.events {
                                 let _ = tx.send(HostEvent::ChatMsg {
                                     from: auth.peer_id.clone(),
@@ -2615,6 +2623,132 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.is_ok(), "client failed: {result:?}");
         assert!(report.is_ok());
+    }
+
+    /// A controller that sends chat must learn the host got it, and whether a
+    /// person can answer. Without a host panel (`events: None`) the receipt
+    /// says unattended.
+    #[test]
+    fn chat_is_acknowledged_to_the_controller() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(111));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        if port == 0 {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ServeConfig {
+            port,
+            password: b"pw".to_vec(),
+            grants: Vec::new(),
+            fps: 10,
+            fake_frames: true,
+            outgoing_only: false,
+            outgoing_gate: None,
+            stop: stop.clone(),
+            codec: "raw".to_string(),
+            pin_key: None,
+            share_root: None,
+            record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
+            totp_secret: None,
+        };
+        let signing = SigningKey::from_bytes(&[9u8; 32]);
+        let Ok(store) = tethercraft_store::Store::open_in_memory() else {
+            return;
+        };
+        let handle = std::thread::spawn(move || serve_one(&listener, &cfg, &signing, &store));
+        let ck = SigningKey::from_bytes(&[7u8; 32]);
+        let result: Result<Vec<u8>, String> = (|| {
+            let stream =
+                TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| e.to_string())?;
+            let mut sess = SessionStream::new(stream).map_err(|e| e.to_string())?;
+            let _auth = session::controller_handshake(&mut sess, "chat-ctrl", &ck, b"pw", None)
+                .map_err(|e| e.to_string())?;
+            sess.set_frame_timeouts().map_err(|e| e.to_string())?;
+            tethercraft_net::rpc::chat_send(&mut sess, "hello host").map_err(|e| e.to_string())?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut ack: Option<Vec<u8>> = None;
+            while Instant::now() < deadline && ack.is_none() {
+                if let Ok(Some(env)) = sess.recv_envelope_wait(Duration::from_millis(200)) {
+                    if env.kind == MessageKind::ChatAck {
+                        ack = Some(env.payload);
+                    }
+                }
+            }
+            let _ = sess.send_envelope(&Envelope::new(
+                MessageKind::SessionEnd,
+                [0u8; 32],
+                Vec::new(),
+            ));
+            ack.ok_or_else(|| "no ChatAck within 5 s".to_string())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        let _ = handle.join();
+        assert!(result.is_ok(), "chat was not acknowledged: {result:?}");
+        assert!(
+            result == Ok(vec![0u8]),
+            "a host without a panel must report unattended: {result:?}"
+        );
+    }
+
+    /// The chat receipt must not be taken for the answer to the next request
+    /// on the same session (CLI and MCP send chat, then other verbs).
+    #[test]
+    fn a_request_right_after_chat_still_gets_its_own_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(111));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        if port == 0 {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ServeConfig {
+            port,
+            password: b"pw".to_vec(),
+            grants: Vec::new(),
+            fps: 10,
+            fake_frames: true,
+            outgoing_only: false,
+            outgoing_gate: None,
+            stop: stop.clone(),
+            codec: "raw".to_string(),
+            pin_key: None,
+            share_root: None,
+            record_dir: Some(test_rec_dir()),
+            sensor: None,
+            young_install: false,
+            accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
+            events: None,
+            totp_secret: None,
+        };
+        let signing = SigningKey::from_bytes(&[9u8; 32]);
+        let Ok(store) = tethercraft_store::Store::open_in_memory() else {
+            return;
+        };
+        let handle = std::thread::spawn(move || serve_one(&listener, &cfg, &signing, &store));
+        let ck = SigningKey::from_bytes(&[6u8; 32]);
+        let result: Result<(), String> = (|| {
+            let stream =
+                TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| e.to_string())?;
+            let mut sess = SessionStream::new(stream).map_err(|e| e.to_string())?;
+            let _auth = session::controller_handshake(&mut sess, "chat-rpc", &ck, b"pw", None)
+                .map_err(|e| e.to_string())?;
+            sess.set_frame_timeouts().map_err(|e| e.to_string())?;
+            tethercraft_net::rpc::chat_send(&mut sess, "one moment").map_err(|e| e.to_string())?;
+            let monitors =
+                tethercraft_net::rpc::monitor_list(&mut sess, 1).map_err(|e| e.to_string());
+            let _ = sess.send_envelope(&Envelope::new(
+                MessageKind::SessionEnd,
+                [0u8; 32],
+                Vec::new(),
+            ));
+            monitors.map(|_| ())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        let _ = handle.join();
+        assert!(result.is_ok(), "request after chat failed: {result:?}");
     }
 
     #[test]

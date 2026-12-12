@@ -89,7 +89,8 @@ fn permission_for_kind(kind: MessageKind) -> Option<Permission> {
         | MessageKind::HealthResp
         | MessageKind::Ping
         | MessageKind::Pong
-        | MessageKind::QualitySet => None,
+        | MessageKind::QualitySet
+        | MessageKind::ChatAck => None,
     }
 }
 

@@ -77,6 +77,10 @@ pub enum MessageKind {
     Ping,
     Pong,
     QualitySet,
+    /// Host receipt for one `ChatMsg`. Payload is one byte: 1 when the host
+    /// panel is open (a person can read and answer), 0 when the host runs
+    /// without a panel. Appended last so older kinds keep their wire index.
+    ChatAck,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

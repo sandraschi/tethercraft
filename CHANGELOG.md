@@ -16,6 +16,24 @@ Security:
 - `docs/THREAT_MODEL.md`: item 10 now says fuzzing is not in place yet; items 11 and 13 name the
   shipped-path tests.
 
+Chat:
+
+- The host now answers every chat line with a receipt (new message kind `ChatAck`, appended
+  last so existing kinds keep their wire index). The controller marks its own lines
+  `[delivered]`, and says once when the host runs without a panel, so nobody there can read or
+  answer. Before this the chat dock looked dead: lines went out and nothing came back.
+- The chat dock no longer claims replies are not streamed back. They are: a line typed at the
+  host panel appears as `remote:`. That path existed; only the text was wrong.
+- A request sent right after a chat line (CLI and MCP do this) no longer mistakes the receipt,
+  or a line typed at the host panel, for its own answer.
+- A 0.16.0 controller does not know `ChatAck`. Update both ends together.
+
+View:
+
+- One sidebar toggle: `toggle_sidebar`, one label ("Peers sidebar (Ctrl+B)") in both menus, the
+  top bar button shows the same text on hover, the menus close after the click, and Ctrl+B is
+  left alone while a text field has the keyboard.
+
 ## 0.16.0 - 2026-12-12
 
 Changes since v0.15.0 (commit subjects, newest first):

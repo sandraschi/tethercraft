@@ -37,6 +37,10 @@ pub fn rpc(
             Ok(None) => continue,
             Ok(Some(env)) => match env.kind {
                 MessageKind::Frame | MessageKind::FrameH264 | MessageKind::AudioFrame => continue,
+                // Chat travels on the same stream: a receipt for a line sent
+                // earlier, or a line typed at the host panel, is never the
+                // answer to this request.
+                MessageKind::ChatAck | MessageKind::ChatMsg => continue,
                 MessageKind::SessionEnd => {
                     return Err(TetherError::Invalid(
                         "host ended the session mid-request".to_string(),
