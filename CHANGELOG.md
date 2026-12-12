@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.1 - 2026-12-13
 
 Security:
 
@@ -33,6 +33,11 @@ View:
 - One sidebar toggle: `toggle_sidebar`, one label ("Peers sidebar (Ctrl+B)") in both menus, the
   top bar button shows the same text on hover, the menus close after the click, and Ctrl+B is
   left alone while a text field has the keyboard.
+
+Also since v0.16.0 (commit subjects):
+
+- OSK: long-press accents via Text input, session-local completion
+- Docs: verified RustDesk comparison in README, analysis and Help tab
 
 ## 0.16.0 - 2026-12-12
 

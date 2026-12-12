@@ -1,76 +1,43 @@
-# TetherCraft v0.16.0
+# TetherCraft v0.16.1
 
-Changes since v0.15.0:
+A security fix release. Update both ends: the chat change adds a message kind that a 0.16.0
+controller does not know.
 
-- Session: host keyboard layout hint, OSK auto-select
-- HUD auto-hide and OSK US/DE layouts
-- Session: floating HUD, fullscreen mode, HUD full toggle
-- File manager: binary block handling and resume button
-- Transfer: stream uploads to disk, upload resume, CLI get --resume
-- Transfer: compact binary blocks and download resume
-- Dashboard: agent presence badges from health probe
-- Fix UI zoom overlap, add UI scale and runtime LLM model picker
-- Dashboard: six-tile overview with throttled thumbnails
-- Tailnet GUI page: rescan, honest status, one-click connect
-- Tailnet page slice: tailnet verb, dashboard and consent plans
-- Web v1: xtask web build recipe and pkg ignore
-- Web v1: WebCodecs video and input wiring
-- Web v1: end-to-end gateway proof, stage-aware framing
-- Web v1: Rust WebSocket client driver, no handwritten JS
-- Web v1: interop test vs native host handshake
-- Docs: web gateway, ws port, threat item 9, status
-- Web v1: browser handshake state machine (WASM-safe)
-- Web v1 gateway plus web crate scaffold
-- Web client gateway spec for approval
-- NAT Phase A4: host register plus heartbeat
-- NAT Phase A3: app direct-first plus route verb
-- NAT Phase A2: net direct-first helpers plus tests
-- NAT Phase A1: plan doc plus server direct addrs
-- Relay default port 21116 -> 21126 (RustDesk hbbs/hbbr collision)
-- Docs: TOOLS *-real wake/discover/totp rows, host allow-ip and TOTP flags
+## Security
 
-## Install
+- **The `host` command now asks the safety question too.** Up to 0.16.0 only the window asked
+  "did someone tell you to install this?". `tethercraft host ...` typed or pasted into a terminal
+  started hosting without the warning, the siren or the wait. Now a PC that never answered does
+  not host from the window, the command line or the service, and a PC inside its 24 hour
+  outgoing-only window does not host either. The question can only be answered in the window.
+- Tests that start the real program on an empty profile guard this.
+- `SECURITY.md` added; private vulnerability reporting is enabled on GitHub
+  (Security > Report a vulnerability).
+- `LICENSE-APACHE` added (the project was already declared `MIT OR Apache-2.0`).
+- The threat model no longer claims fuzzing in CI. There is none yet.
 
-Download the per-user `tethercraft-0.16.0-setup.exe` (no admin rights, adds a
-Start Menu entry and an uninstaller) or the plain `.exe` files below.
-`SHA256SUMS.txt` lists the checksums. The owner's manual is attached as PDF
-(print, A5) and EPUB (phone, tablet, e-reader). The exes are unsigned:
-Windows SmartScreen may ask, choose "More info" then "Run anyway".
+Known limit: the answer is a plain file in the user's profile. This stops a caller who dictates a
+command line; it does not stop software already running as that user.
 
----
+## Chat
 
-_Previous release notes, kept for reference (full history in CHANGELOG.md):_
+- Each chat line is confirmed by the host and marked `[delivered]`.
+- When the host runs without its panel (service, `--no-ui`), the chat dock says once that nobody
+  there can read or answer.
+- The dock no longer says replies are not streamed back. They are, from the host panel.
+- A command sent right after a chat line (CLI, MCP) no longer fails.
 
-# TetherCraft v0.15.0 - host 2FA, IP allowlist, gaming input, CI green again
+## View
 
-Pure-Rust remote desktop with scam resistance (`tethercraft.exe` +
-`tethercraft-mcp.exe`, per-user setup.exe, `tethercraft-ffi` C library for
-iPad/iOS controllers).
+- One sidebar toggle with one label, "Peers sidebar (Ctrl+B)". Menus close after the click.
+  Ctrl+B is left alone while you type in a text field.
 
-## What's new in v0.15.0
+## Also in this release
 
-- **Host TOTP two-factor login** (`--totp-secret-file`) plus `tethercraft totp`
-  to create secrets, codes and an authenticator `otpauth://` URI.
-- **IP allowlist** (`--allow-ip`, IP or CIDR, repeatable) checked before the
-  handshake on TCP and QUIC.
-- **Gaming**: relative mouse mode, Xbox controller passthrough (host needs the
-  ViGEmBus driver), 60/120 fps presets, tighter frame pacing, HEVC encoder path.
-- **Session extras**: address book tags and favourites, view-only laser pointer
-  and whiteboard overlay, host cursor updates.
-- **CI green again.** v0.12.0 to v0.14.0 shipped while CI was red; this release
-  passes fmt, clippy and all workspace tests on Windows and Linux.
+- On-screen keyboard: long-press accents and session-local word completion.
+- README, competitive analysis and Help: a checked comparison with RustDesk.
 
-Not yet verified end to end: TOTP and 120 fps between two real machines,
-controller passthrough with a physical pad.
+## Not in this release
 
-## Install (any Windows PC, no checkout, no toolchain)
-
-```powershell
-$script = "$env:TEMP\tethercraft-install.ps1"
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
-powershell -NoProfile -ExecutionPolicy Bypass -File $script
-```
-
-SHA256-verified, per-user (PATH + Start Menu). Or download `tethercraft.exe` /
-`tethercraft-0.15.0-setup.exe` directly from the assets below. The exes are
-unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway".
+- No new screenshots: the window changed only in the chat dock text and the menu label.
+- Binaries are still not code-signed. Check `SHA256SUMS.txt`.
