@@ -135,3 +135,21 @@ fn settings_appearance() {
     harness.run_steps(8);
     harness.snapshot("settings");
 }
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dashboard_idle_hero() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.show_section(crate::ui::AppSection::Dashboard);
+    }
+    harness.run_steps(8);
+    harness.snapshot("dashboard_idle");
+}

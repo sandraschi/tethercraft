@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Dashboard:
+
+- A hero block and five cards that are true with no session open: peers (and how many are one
+  click from a session), open sessions, watched apps running on hosts, tailnet PCs answering
+  ("?" until a scan ran), and whether this PC may host. Buttons to the Board and the Tailnet page.
+- The header no longer says "1 session(s)" when none is open.
+- Cards wrap to the next row when the window is narrow or the chat dock is open.
+- Golden screenshot `dashboard_idle` (run with `--ignored` on a GPU machine).
+- Chat dock hint uses normal text size.
+
 ## 0.16.1 - 2026-12-13
 
 Security:

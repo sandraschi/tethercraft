@@ -459,6 +459,45 @@ pub enum LiveCmd {
     },
 }
 
+/// Whether this PC may host, as the Dashboard shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostingKpi {
+    /// The safety question was answered and no window is running.
+    Allowed,
+    /// The safety question is still open in this window.
+    QuestionOpen,
+    /// Inside the 24 hour outgoing-only window.
+    OutgoingOnly,
+}
+
+/// What the Dashboard hero shows. Plain data, so it is tested without a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardKpis {
+    /// Address book entries.
+    pub peers: usize,
+    /// Entries with an address and a pinned key: one click from a session.
+    pub peers_ready: usize,
+    /// Open sessions, the one in front plus parked tabs.
+    pub sessions: usize,
+    /// Watched apps the hosts reported running, over all open sessions.
+    pub agents_running: usize,
+    /// Tailnet peers whose TetherCraft port answered. `None` until a scan ran.
+    pub tailnet_open: Option<usize>,
+    pub hosting: HostingKpi,
+}
+
+/// How many Dashboard cards fit in one row of `avail` points. Never zero, never
+/// more than there are cards.
+pub fn dashboard_cards_per_row(avail: f32, card_w: f32, gap: f32, cards: usize) -> usize {
+    let fit = ((avail + gap) / (card_w + gap)).floor();
+    let fit = if fit.is_finite() && fit >= 1.0 {
+        fit as usize
+    } else {
+        1
+    };
+    fit.clamp(1, cards.max(1))
+}
+
 /// Label of the sidebar toggle wherever it appears (menu, top bar).
 pub const SIDEBAR_TOGGLE_LABEL: &str = "Peers sidebar (Ctrl+B)";
 
@@ -2377,6 +2416,153 @@ impl ControllerUi {
         }
     }
 
+    /// Numbers for the Dashboard hero, from what this window knows right now.
+    pub fn dashboard_kpis(&self) -> DashboardKpis {
+        let cards = &self.board.cards;
+        let hosting = if self.onboarding_open {
+            HostingKpi::QuestionOpen
+        } else if self.outgoing_only {
+            HostingKpi::OutgoingOnly
+        } else {
+            HostingKpi::Allowed
+        };
+        DashboardKpis {
+            peers: cards.len(),
+            peers_ready: cards
+                .iter()
+                .filter(|c| c.addr.is_some() && c.has_key)
+                .count(),
+            sessions: usize::from(self.session_active) + self.parked_sessions.len(),
+            agents_running: if self.session_active {
+                self.health.len()
+            } else {
+                0
+            } + self
+                .parked_sessions
+                .iter()
+                .map(|p| p.health.len())
+                .sum::<usize>(),
+            tailnet_open: self.tailnet.scanned_once.then(|| {
+                self.tailnet
+                    .peers
+                    .iter()
+                    .filter(|p| p.tethercraft == "open")
+                    .count()
+            }),
+            hosting,
+        }
+    }
+
+    /// Dashboard hero: what this window is and five numbers that are true even
+    /// with no session open. Returns the section the user asked to open.
+    fn render_dashboard_hero(&self, ui: &mut egui::Ui) -> Option<AppSection> {
+        let skin = self.settings.skin();
+        let k = self.dashboard_kpis();
+        let mut go: Option<AppSection> = None;
+        ui.label(
+            egui::RichText::new("TetherCraft")
+                .size(26.0)
+                .strong()
+                .color(skin.accent),
+        );
+        ui.label(
+            egui::RichText::new(
+                "See and help your own PCs and the people you trust. Every session is \
+                 end-to-end encrypted, permission-gated on the host, and written to the audit log.",
+            )
+            .color(skin.text),
+        );
+        ui.add_space(8.0);
+        let (host_value, host_note, host_color) = match k.hosting {
+            HostingKpi::Allowed => ("Allowed", "safety question answered", skin.ok),
+            HostingKpi::QuestionOpen => ("Closed", "answer the safety question", skin.warn),
+            HostingKpi::OutgoingOnly => ("Closed", "outgoing-only for 24 hours", skin.warn),
+        };
+        let tailnet_value = match k.tailnet_open {
+            Some(n) => n.to_string(),
+            None => "?".to_string(),
+        };
+        let tailnet_note = match k.tailnet_open {
+            Some(_) => "tailnet PCs answering",
+            None => "not scanned yet",
+        };
+        let cards: [(&str, String, String, egui::Color32); 5] = [
+            (
+                "Peers",
+                k.peers.to_string(),
+                format!("{} ready to connect", k.peers_ready),
+                skin.text,
+            ),
+            (
+                "Sessions",
+                k.sessions.to_string(),
+                if k.sessions == 0 {
+                    "none open".to_string()
+                } else {
+                    "open now".to_string()
+                },
+                if k.sessions == 0 { skin.muted } else { skin.ok },
+            ),
+            (
+                "Agents",
+                k.agents_running.to_string(),
+                "watched apps on hosts".to_string(),
+                skin.text,
+            ),
+            (
+                "Tailnet",
+                tailnet_value,
+                tailnet_note.to_string(),
+                skin.text,
+            ),
+            (
+                "Hosting here",
+                host_value.to_string(),
+                host_note.to_string(),
+                host_color,
+            ),
+        ];
+        // As many cards per row as fit; the rest go to the next row instead of
+        // running off the edge behind the chat dock.
+        const CARD_W: f32 = 176.0;
+        const CARD_H: f32 = 84.0;
+        const GAP: f32 = 8.0;
+        let per_row = dashboard_cards_per_row(ui.available_width(), CARD_W, GAP, cards.len());
+        for row in cards.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for (title, value, note, color) in row {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(CARD_W - 16.0);
+                        ui.set_min_height(CARD_H);
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(*title).color(skin.muted));
+                            ui.label(
+                                egui::RichText::new(value.as_str())
+                                    .size(30.0)
+                                    .strong()
+                                    .color(*color),
+                            );
+                            ui.label(egui::RichText::new(note.as_str()).color(skin.text));
+                        });
+                    });
+                }
+            });
+            ui.add_space(GAP);
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Open the Board").clicked() {
+                go = Some(AppSection::Board);
+            }
+            if ui.button("Scan the tailnet").clicked() {
+                go = Some(AppSection::Tailnet);
+            }
+        });
+        ui.separator();
+        go
+    }
+
     /// Six-tile overview: foreground session plus parked tabs. Tiles refresh at
     /// most every 250 ms so six 1080p uploads per frame never happen.
     fn render_dashboard(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -2429,11 +2615,19 @@ impl ControllerUi {
         }
 
         ui.heading("Dashboard");
+        if let Some(section) = self.render_dashboard_hero(ui) {
+            self.show_section(section);
+            return;
+        }
+        let open_sessions = self.dashboard_kpis().sessions;
+        if open_sessions == 0 {
+            ui.label("No session is open. Pick a PC on the Board, or scan the tailnet.");
+            return;
+        }
         let mut throttle = false;
         ui.horizontal(|ui| {
             ui.label(format!(
-                "{} session(s); click a tile to focus it",
-                1 + self.parked_sessions.len()
+                "{open_sessions} session(s); click a tile to focus it"
             ));
             if ui
                 .button("Throttle background to Low")
@@ -2443,11 +2637,6 @@ impl ControllerUi {
                 throttle = true;
             }
         });
-        if !self.session_active && self.parked_sessions.is_empty() {
-            ui.label("No live sessions. Connect from the Board or Tailnet page.");
-            return;
-        }
-
         let mut focus: Option<Option<usize>> = None;
         let avail = ui.available_width();
         let cols = ((avail / 340.0).floor() as usize).clamp(1, 3);
@@ -2894,7 +3083,7 @@ impl ControllerUi {
     /// panel appear as `remote:` lines.
     fn render_chat(&mut self, ui: &mut egui::Ui) {
         ui.heading("Session chat");
-        ui.small("Lines are marked [delivered] when the host confirms them. Replies come from the person at the host panel.");
+        ui.label("Lines are marked [delivered] when the host confirms them. Replies come from the person at the host panel.");
         ui.separator();
         egui::ScrollArea::vertical()
             .id_salt("chat_log")
@@ -4563,6 +4752,73 @@ mod tests {
         ui.toggle_sidebar();
         assert!(ui.show_sidebar);
         assert!(SIDEBAR_TOGGLE_LABEL.contains("Ctrl+B"));
+    }
+
+    fn peer(id: &str, addr: Option<&str>, has_key: bool) -> PeerCard {
+        PeerCard {
+            id: id.to_string(),
+            alias: String::new(),
+            addr: addr.map(str::to_string),
+            has_key,
+            tier: "stranger".to_string(),
+            tags: String::new(),
+            favorite: false,
+        }
+    }
+
+    #[test]
+    fn dashboard_kpis_describe_an_idle_window_truthfully() {
+        let ui = ControllerUi::new(
+            vec![
+                peer("desk", Some("10.0.0.5:21120"), true),
+                peer("new", Some("10.0.0.6:21120"), false),
+                peer("nowhere", None, false),
+            ],
+            false,
+            false,
+            None,
+        );
+        let k = ui.dashboard_kpis();
+        assert!(k.peers == 3);
+        assert!(k.peers_ready == 1);
+        // No session is open: the old header claimed one.
+        assert!(k.sessions == 0);
+        assert!(k.agents_running == 0);
+        // Tailnet was never scanned: unknown, not zero.
+        assert!(k.tailnet_open.is_none());
+        assert!(k.hosting == HostingKpi::Allowed);
+    }
+
+    #[test]
+    fn dashboard_kpis_follow_tailnet_and_the_safety_gate() {
+        let mut ui = ControllerUi::new(Vec::new(), true, false, None);
+        ui.tailnet.scanned_once = true;
+        for (host, state) in [("a", "open"), ("b", "closed"), ("c", "open")] {
+            ui.tailnet.peers.push(crate::tailnet::TailPeer {
+                host: host.to_string(),
+                dns_name: String::new(),
+                ip: String::new(),
+                online: true,
+                os: String::new(),
+                tethercraft: state.to_string(),
+            });
+        }
+        let k = ui.dashboard_kpis();
+        assert!(k.tailnet_open == Some(2));
+        assert!(k.hosting == HostingKpi::OutgoingOnly);
+        let unanswered = ControllerUi::new(Vec::new(), false, true, None);
+        assert!(unanswered.dashboard_kpis().hosting == HostingKpi::QuestionOpen);
+    }
+
+    #[test]
+    fn dashboard_cards_wrap_instead_of_running_off_the_edge() {
+        // 808 points is the Dashboard width at 1280 with sidebar and chat open:
+        // five 176-point cards do not fit in one row there.
+        assert!(dashboard_cards_per_row(808.0, 176.0, 8.0, 5) == 4);
+        assert!(dashboard_cards_per_row(2000.0, 176.0, 8.0, 5) == 5);
+        assert!(dashboard_cards_per_row(100.0, 176.0, 8.0, 5) == 1);
+        assert!(dashboard_cards_per_row(f32::NAN, 176.0, 8.0, 5) == 1);
+        assert!(dashboard_cards_per_row(808.0, 176.0, 8.0, 0) == 1);
     }
 
     #[test]
