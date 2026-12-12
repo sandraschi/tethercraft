@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.16.0 - 2026-12-12
+
+Changes since v0.15.0 (commit subjects, newest first):
+
+- Session: host keyboard layout hint, OSK auto-select
+- HUD auto-hide and OSK US/DE layouts
+- Session: floating HUD, fullscreen mode, HUD full toggle
+- File manager: binary block handling and resume button
+- Transfer: stream uploads to disk, upload resume, CLI get --resume
+- Transfer: compact binary blocks and download resume
+- Dashboard: agent presence badges from health probe
+- Fix UI zoom overlap, add UI scale and runtime LLM model picker
+- Dashboard: six-tile overview with throttled thumbnails
+- Tailnet GUI page: rescan, honest status, one-click connect
+- Tailnet page slice: tailnet verb, dashboard and consent plans
+- Web v1: xtask web build recipe and pkg ignore
+- Web v1: WebCodecs video and input wiring
+- Web v1: end-to-end gateway proof, stage-aware framing
+- Web v1: Rust WebSocket client driver, no handwritten JS
+- Web v1: interop test vs native host handshake
+- Docs: web gateway, ws port, threat item 9, status
+- Web v1: browser handshake state machine (WASM-safe)
+- Web v1 gateway plus web crate scaffold
+- Web client gateway spec for approval
+- NAT Phase A4: host register plus heartbeat
+- NAT Phase A3: app direct-first plus route verb
+- NAT Phase A2: net direct-first helpers plus tests
+- NAT Phase A1: plan doc plus server direct addrs
+- Relay default port 21116 -> 21126 (RustDesk hbbs/hbbr collision)
+- Docs: TOOLS *-real wake/discover/totp rows, host allow-ip and TOTP flags
+
 ## Unreleased
 
 - **Relay default port moved 21116 -> 21126**: the old default collides
