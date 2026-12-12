@@ -45,6 +45,28 @@ Compare the fingerprint words both ends print: that comparison *is* the trust. D
 
 Live today (`v0.15.0`): 13-crate workspace with dual-stack TCP + QUIC/UDP E2E-encrypted sessions, zero-copy WGC -> D3D11 -> NVENC/AMF/QSV hardware H.264 (with vendored OpenH264 fallback, 32.5 fps 1080p loopback measured), live WASAPI system audio (4:1 IMA-ADPCM in QUIC datagrams), multi-monitor switching, live `Quality: Best | Balanced | Low` presets, simultaneous Multi-Session Tabs, interactive Windows ConPTY remote terminal, switchable `Mouse | Touch | Trackpad | Gaming` (relative mouse) pointer modes + On-Screen Keyboard, bidirectional text (`Auto Clip`) and PNG image clipboard (`Send Img`), two-pane 256 MiB streaming File Manager, Board `Scan LAN` (UDP 21121) + Wake-on-LAN, bidirectional Host <-> Controller chat, pre-handshake `--allow-ip` IP/CIDR allowlist, RFC 6238 TOTP CLI (`tethercraft totp`), `tethercraft-ffi` C-ABI staticlib for iPadOS/iOS, Windows host service, relay with one-time-token pairing, and stateful MCP. Honest gaps: two-machine LAN glass-to-glass bench, logon-screen/UAC flows (need a Winlogon helper - see [docs/FEATURES.md](docs/FEATURES.md)), and Tier 5 gamepad passthrough. Measured numbers: [docs/BENCH.md](docs/BENCH.md).
 
+## Why not just RustDesk?
+
+RustDesk is mature, Rust, FOSS and popular. Checked against its current docs and
+repos (2026-12-12): it has command-line flags but no JSON automation contract
+(and an open issue about `--option` silently rewriting config), **no upstream
+MCP** (a proposal plus third-party servers, including
+`sandraschi/rustdesk-mcp`), no AI, Tailscale only via the manual Security >
+Direct IP setting, and an AGPL-3.0 licence. Its relay model is a free public
+relay plus a proprietary Server Pro for management.
+
+TetherCraft is different where it matters: every action is a CLI verb and an
+MCP tool with `--json` and confirm gates, it stays MIT/Apache, it has
+per-capability policy and audit attribution (signed receipts planned), it can
+run a local model for assistance without ever giving that model control, and
+tailnet is a first-class path (`tethercraft tailnet`, one-click connect, install
+probe) instead of a checkbox.
+
+It is not more mature. RustDesk wins on codecs, mobile, NAT and polish today.
+Choose TetherCraft for policy, automation and tailnet-first operations, not
+because RustDesk "cannot" do something it has not chosen to do. Full comparison
+with sources: [docs/COMPETITIVE_ANALYSIS.md](docs/COMPETITIVE_ANALYSIS.md) section 8.
+
 ## Where to read next
 
 | Doc | What |

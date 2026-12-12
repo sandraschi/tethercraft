@@ -122,8 +122,47 @@ What RustDesk, AnyDesk, TeamViewer, LogMeIn, Splashtop, and Parsec have that Tet
 12. **Low-latency game streaming (Under Development / TODO, Tier 4/5):** Zero-copy D3D11 -> NVENC/MFT hardware encode + QUIC/UDP datagrams + WASAPI audio + relative mouse *(all shipped)* + virtual gamepad passthrough *(remaining)*. RustDesk cannot do this; adding it lets one tool replace both remote-desktop and Sunshine/Moonlight setups. See [GAME_STREAMING.md](GAME_STREAMING.md). *(Parsec, Sunshine/Moonlight)*
 
 ### Features we intentionally skip (anti-features / abuse vectors)
-
 - Onboarding-free QuickSupport full-control executable (R7).
 - Covert/stealth mode, hidden tray, silent consumer install (PRD sec 5).
 - Built-in RMM/MDM software inventory and policy push (PRD sec 5).
 - Mandatory vendor cloud account or SaaS licensing server.
+
+## 8. RustDesk, verified 2026-12-12 (what it has, what it does not)
+
+Checked against current RustDesk docs and repositories on 2026-12-12, not from
+memory. The point is to separate real gaps from wishful thinking.
+
+| Question | Current answer | Source |
+|---|---|---|
+| CLI | A GUI app with command-line flags (`--get-id`, `--assign`, `--option`). No `--json`, no stable automation contract. An open issue (#16728) reports `--option` doing a read-modify-write that can silently fall back to a local config snapshot. | RustDesk client docs, GitHub issues |
+| MCP | Not upstream. A proposal exists (discussion #16246). Third-party servers do: `zsunny6658/rustdesk-mcp`, `YaoxinCS/RustdeskMCP` (fork with embedded MCP), `meumeu-dev/mcp-rustdesk`, and the fleet wrapper `sandraschi/rustdesk-mcp`. | GitHub |
+| AI | No upstream AI. No local model, no summarization, no scam-phrase detection. Forks add agent control, which is control, not assistance. | RustDesk docs/blog |
+| Tailscale | No native integration. Enable Security > Direct IP access and type the tailnet IP. Direct IP uses TCP port 21118 by default; UDP is an open request (#13966). | Tailscale solution guide, RustDesk discussions |
+| Relay | Free public rendezvous/relay, self-hostable `hbbs`/`hbbr`, and a commercial proprietary Server Pro for management. The "payola SaaS" concern is really Pro and hosted management, not the free relay. | rustdesk.com, server docs |
+| Licence | AGPL-3.0. Copying code into a MIT/Apache or proprietary product is contamination. | repository licence |
+| Policy | No per-capability consent, no signed session receipts, no witness mode, no time/bandwidth budgets, no R1-R7 scam gates. | absence of features |
+
+### Reasons to choose TetherCraft that survive scrutiny
+
+1. Automation contract: every action is a CLI verb and an MCP tool with
+   `--json` and confirm gates; RustDesk has flags, not a contract.
+2. AGPL: TetherCraft stays MIT/Apache and can be embedded in the fleet.
+3. Policy layer: per-capability consent, audit with attribution, and (planned)
+   signed receipts are product decisions RustDesk has not made.
+4. Local AI assistance on the host, never trusted with control.
+5. Tailnet as a first-class path: peer enumeration, install probe, one-click
+   connect; RustDesk requires a manual Direct IP setting.
+
+### Reasons not to be smug
+
+- Maturity: RustDesk ships 1.5.x with Wayland work, WebRTC paths, mobile
+  controllers and years of codec and NAT edge cases, all proven on real
+  machines. TetherCraft has none of that proven on two machines yet.
+- Their relay network and hole punching work today; ours is Phase A.
+- MCP already exists in their ecosystem, including our own wrapper. The gap is
+  upstream policy and automation, not the letters MCP.
+- Users compare polish, and today the TetherCraft GUI loses that comparison.
+
+Choose TetherCraft for policy, receipts, agent automation and tailnet-first
+operations. Do not claim RustDesk "cannot" do things it can bolt on; claim what
+it has not chosen to do.
