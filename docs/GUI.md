@@ -52,6 +52,11 @@ asks the window manager for real fullscreen; `Esc` or `Exit full` returns.
 The HUD stays over the stream in both modes, so End session, quality, audio,
 pointer mode and the OSK toggle are always one click away.
 
+With auto-hide on (Settings, default on), the HUD collapses to its pill after
+3 s without pointer movement or a click, and a popup in the HUD keeps it open.
+Moving the pointer to the top edge brings it back; the pill is always there
+as a fallback.
+
 ### Pointer modes and the on-screen keyboard
 
 - Pointer mode is chosen in the HUD: `Mouse` (absolute), `Touch`
@@ -63,6 +68,11 @@ pointer mode and the OSK toggle are always one click away.
   codes to the host, so the host needs no special support; it is for
   keyboardless Windows tablets, and the same intent maps to the FFI key
   calls for the future iPad client.
+- Layout picker in the OSK bar: `US` or `DE`. German relabels the punctuation
+  caps (ö ä ü ß) and turns the physical y and z keys into QWERTZ. The virtual
+  keys are the Windows physical-key codes, so choose the layout the host is
+  actually using; on a US host, DE sends the same physical keys a German
+  keyboard would.
 
 ## Chat: session text plus local LLM
 

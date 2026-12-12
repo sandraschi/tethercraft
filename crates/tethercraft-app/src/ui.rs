@@ -277,6 +277,8 @@ pub struct ControllerUi {
     health_watch: Vec<String>,
     /// Session HUD expanded (false = small pill over the stream).
     pub hud_open: bool,
+    /// Last pointer activity, for HUD auto-hide.
+    hud_activity: Instant,
     /// Session fullscreen: no tabs, no side panels, HUD floating over the image.
     pub fullscreen: bool,
 }
@@ -1189,6 +1191,7 @@ impl ControllerUi {
             ],
             fullscreen: false,
             hud_open: true,
+            hud_activity: Instant::now(),
         }
     }
 
@@ -1671,6 +1674,35 @@ impl ControllerUi {
     /// image, RustDesk-style. Collapsed it shrinks to a pill so the stream is
     /// never permanently covered.
     fn render_hud(&mut self, ctx: &egui::Context) {
+        // RustDesk-style behaviour: collapse after a few idle seconds, come
+        // back when the pointer reaches the top edge or clicks.
+        let now = Instant::now();
+        let (moved, clicked, pos) = ctx.input(|i| {
+            (
+                i.pointer.delta().length() > 0.5,
+                i.pointer.any_click(),
+                i.pointer.interact_pos(),
+            )
+        });
+        if moved || clicked {
+            self.hud_activity = now;
+        }
+        let popup_open = egui::Popup::is_any_open(ctx);
+        if self.hud_open
+            && self.settings.hud_auto_hide
+            && !popup_open
+            && now.duration_since(self.hud_activity) > std::time::Duration::from_secs(3)
+        {
+            self.hud_open = false;
+        }
+        if !self.hud_open {
+            if let Some(p) = pos {
+                if p.y < 44.0 && moved {
+                    self.hud_open = true;
+                    self.hud_activity = now;
+                }
+            }
+        }
         if !self.hud_open {
             egui::Window::new("hud_pill")
                 .title_bar(false)
@@ -2916,6 +2948,15 @@ impl ControllerUi {
             .on_hover_text(
                 "Scales the whole app. The session image zoom is separate (Ctrl+wheel on Session).",
             )
+            .changed()
+        {
+            changed = true;
+        }
+        if ui
+            .add(egui::Checkbox::new(
+                &mut self.settings.hud_auto_hide,
+                "Auto-hide session HUD after 3 s idle",
+            ))
             .changed()
         {
             changed = true;
