@@ -275,6 +275,10 @@ pub struct ControllerUi {
     pub health: Vec<String>,
     health_at: Option<Instant>,
     health_watch: Vec<String>,
+    /// Session HUD expanded (false = small pill over the stream).
+    pub hud_open: bool,
+    /// Session fullscreen: no tabs, no side panels, HUD floating over the image.
+    pub fullscreen: bool,
 }
 
 /// A live remote session parked in a background tab so multiple hosts stay
@@ -1183,6 +1187,8 @@ impl ControllerUi {
                 "cursor".to_string(),
                 "ollama".to_string(),
             ],
+            fullscreen: false,
+            hud_open: true,
         }
     }
 
@@ -1661,6 +1667,55 @@ impl ControllerUi {
 
     /// Toolbar above the live remote canvas: monitor switcher, audio mute,
     /// clipboard pull/push, screenshot, and zoom presets.
+    /// Floating session HUD: a draggable, collapsible toolbar over the remote
+    /// image, RustDesk-style. Collapsed it shrinks to a pill so the stream is
+    /// never permanently covered.
+    fn render_hud(&mut self, ctx: &egui::Context) {
+        if !self.hud_open {
+            egui::Window::new("hud_pill")
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 6.0])
+                .show(ctx, |ui| {
+                    if ui
+                        .small_button("HUD")
+                        .on_hover_text("Show the session toolbar")
+                        .clicked()
+                    {
+                        self.hud_open = true;
+                    }
+                });
+            return;
+        }
+        egui::Window::new("session_hud")
+            .title_bar(false)
+            .resizable(false)
+            .movable(true)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 6.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    self.render_session_toolbar(ui, ctx);
+                    ui.separator();
+                    if ui
+                        .small_button("-")
+                        .on_hover_text("Collapse the HUD")
+                        .clicked()
+                    {
+                        self.hud_open = false;
+                    }
+                    let full_label = if self.fullscreen { "Exit full" } else { "Full" };
+                    if ui
+                        .small_button(full_label)
+                        .on_hover_text("Distraction-free remote view (F11, Esc to leave)")
+                        .clicked()
+                    {
+                        self.fullscreen = !self.fullscreen;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                    }
+                });
+            });
+    }
+
     fn render_session_toolbar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         let mut send_cmd: Option<LiveCmd> = None;
         let mut do_shot = false;
@@ -3454,6 +3509,17 @@ impl eframe::App for ControllerUi {
         }
         ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.75, 1.5));
 
+        // F11 toggles the distraction-free remote view; Esc leaves it.
+        let f11 = ctx.input(|i| i.key_pressed(egui::Key::F11));
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if f11 && self.session_active {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        } else if esc && self.fullscreen {
+            self.fullscreen = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+
         // R1 gate: modal, cannot be dismissed except by answering.
         if self.onboarding_open {
             let waited = self
@@ -3487,73 +3553,76 @@ impl eframe::App for ControllerUi {
                 });
         }
 
-        self.render_menu_bar(ctx);
+        if !self.fullscreen {
+            self.render_menu_bar(ctx);
+        }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // Window sections, fleet-style horizontal tabs.
-                for tab in AppSection::ALL {
-                    let enabled = tab != AppSection::Session || self.session_active;
+        if !self.fullscreen {
+            egui::TopBottomPanel::top("top").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    // Window sections, fleet-style horizontal tabs.
+                    for tab in AppSection::ALL {
+                        let enabled = tab != AppSection::Session || self.session_active;
+                        if ui
+                            .add_enabled(
+                                enabled,
+                                egui::Button::selectable(self.section == tab, tab.title()),
+                            )
+                            .clicked()
+                        {
+                            self.show_section(tab);
+                        }
+                    }
+                    ui.separator();
                     if ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::selectable(self.section == tab, tab.title()),
-                        )
+                        .add(egui::Button::selectable(self.show_sidebar, "Sidebar"))
                         .clicked()
                     {
-                        self.show_section(tab);
+                        self.show_sidebar = !self.show_sidebar;
                     }
-                }
-                ui.separator();
-                if ui
-                    .add(egui::Button::selectable(self.show_sidebar, "Sidebar"))
-                    .clicked()
-                {
-                    self.show_sidebar = !self.show_sidebar;
-                }
-                if ui
-                    .add(egui::Button::selectable(self.show_chat, "Chat"))
-                    .clicked()
-                {
-                    self.show_chat = !self.show_chat;
-                }
-                if self.session_active {
-                    let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
-                    if ui.add(end).clicked() {
-                        self.end_session();
+                    if ui
+                        .add(egui::Button::selectable(self.show_chat, "Chat"))
+                        .clicked()
+                    {
+                        self.show_chat = !self.show_chat;
                     }
-                    ui.label(if self.recording { "REC on" } else { "REC off" });
-                } else {
-                    ui.label("No active session");
-                }
-                ui.label(format!("zoom {z:.2}x (Ctrl+wheel)", z = self.zoom));
+                    if self.session_active {
+                        let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
+                        if ui.add(end).clicked() {
+                            self.end_session();
+                        }
+                        ui.label(if self.recording { "REC on" } else { "REC off" });
+                    } else {
+                        ui.label("No active session");
+                    }
+                    ui.label(format!("zoom {z:.2}x (Ctrl+wheel)", z = self.zoom));
+                });
             });
-        });
 
-        self.poll_dial_result(ctx);
-        self.poll_tailnet(ctx);
-        self.poll_llm(ctx);
-        self.poll_llm_models(ctx);
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
-            self.show_section(AppSection::Settings);
-        }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B)) {
-            self.show_sidebar = !self.show_sidebar;
-        }
+            self.poll_dial_result(ctx);
+            self.poll_tailnet(ctx);
+            self.poll_llm(ctx);
+            self.poll_llm_models(ctx);
+            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
+                self.show_section(AppSection::Settings);
+            }
+            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B)) {
+                self.show_sidebar = !self.show_sidebar;
+            }
 
-        if self.outgoing_only {
-            egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    "Outgoing-only mode: incoming connections are disabled for 24 h. \
+            if self.outgoing_only {
+                egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
+                    ui.colored_label(
+                        egui::Color32::YELLOW,
+                        "Outgoing-only mode: incoming connections are disabled for 24 h. \
                      If someone is on the phone telling you what to do, hang up now.",
-                );
-            });
-        }
+                    );
+                });
+            }
 
-        let mut dismiss_tofu = false;
-        if let Some(notice) = &self.tofu_notice {
-            egui::TopBottomPanel::top("tofu_notice").show(ctx, |ui| {
+            let mut dismiss_tofu = false;
+            if let Some(notice) = &self.tofu_notice {
+                egui::TopBottomPanel::top("tofu_notice").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let key_short = &notice.key_hex[..notice.key_hex.len().min(12)];
                     ui.colored_label(
@@ -3568,12 +3637,13 @@ impl eframe::App for ControllerUi {
                     }
                 });
             });
-        }
-        if dismiss_tofu {
-            self.tofu_notice = None;
+            }
+            if dismiss_tofu {
+                self.tofu_notice = None;
+            }
         }
 
-        if self.show_sidebar {
+        if self.show_sidebar && !self.fullscreen {
             egui::SidePanel::left("peers")
                 .resizable(true)
                 .default_width(210.0)
@@ -3716,7 +3786,7 @@ impl eframe::App for ControllerUi {
                 });
         }
 
-        if self.show_chat {
+        if self.show_chat && !self.fullscreen {
             egui::SidePanel::right("chat")
                 .resizable(true)
                 .default_width(260.0)
@@ -3764,10 +3834,10 @@ impl eframe::App for ControllerUi {
                 AppSection::Session if self.session_active => {
                     self.drain_parked_tabs();
                     self.poll_live_events(ctx);
-                    self.render_session_tabs(ui);
-                    ui.separator();
-                    self.render_session_toolbar(ui, ctx);
-                    ui.separator();
+                    if !self.fullscreen {
+                        self.render_session_tabs(ui);
+                    }
+                    self.render_hud(ctx);
                     self.paint_frame(ctx);
                     if let Some(tex) = &self.texture {
                         let size = tex.size_vec2() * self.zoom;

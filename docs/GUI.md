@@ -39,6 +39,31 @@ remote stream ends. Pointer and keyboard forward to the host while the
 session is not view-only. Leaving the tab keeps the session running and
 drops queued frames so the background stays cheap.
 
+### HUD and fullscreen
+
+The session toolbar is a floating egui window anchored top-centre over the
+stream, not a fixed row: it can be dragged anywhere, collapses to a small
+`HUD` pill with `-`, and expands again from the pill. Because it is a
+separate egui layer it keeps drawing above the image, which is what makes
+fullscreen usable.
+
+`Full` (or F11) hides the menu bar, the section tabs and both side panels and
+asks the window manager for real fullscreen; `Esc` or `Exit full` returns.
+The HUD stays over the stream in both modes, so End session, quality, audio,
+pointer mode and the OSK toggle are always one click away.
+
+### Pointer modes and the on-screen keyboard
+
+- Pointer mode is chosen in the HUD: `Mouse` (absolute), `Touch`
+  (tap/hold/swipe), `Trackpad` (relative with a painted virtual cursor) and
+  `Gaming` (raw relative deltas).
+- `Keyboard` toggles a QWERTY on-screen keyboard docked under the canvas:
+  sticky Shift/Ctrl/Alt/Win, an Fn row, Ctrl+C/V/Z, Alt+Tab and Win+D, and
+  arrow keys. It sends ordinary `InputEvent::Key` messages with Windows VK
+  codes to the host, so the host needs no special support; it is for
+  keyboardless Windows tablets, and the same intent maps to the FFI key
+  calls for the future iPad client.
+
 ## Chat: session text plus local LLM
 
 A right-side dock next to the live session (toggle it in the top bar).
