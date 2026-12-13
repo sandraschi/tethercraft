@@ -1047,6 +1047,8 @@ fn live_tool(state: &mut McpState, method: &str, params: &Value, name: &str) -> 
 /// Lines carrying `"jsonrpc"` get MCP; older lines without it keep the
 /// original method-is-the-tool shape so existing scripts still work.
 fn dispatch_line(state: &mut McpState, line: &str) -> Option<String> {
+    // Windows PowerShell may prefix piped input with a byte-order mark.
+    let line = line.trim_start_matches('\u{feff}');
     if line.trim().is_empty() {
         return None;
     }
@@ -1306,6 +1308,21 @@ mod tests {
             "id is present and null"
         );
         assert_eq!(r["error"]["code"], -32700);
+    }
+
+    /// Windows PowerShell can put a byte-order mark in front of what it
+    /// pipes into a program; the release smoke pipes `initialize` that way.
+    #[test]
+    fn a_leading_byte_order_mark_is_ignored() {
+        let mut s = mem_state();
+        let line = format!(
+            "\u{feff}{}",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        );
+        let r: Value = dispatch_line(&mut s, &line)
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default();
+        assert_eq!(r["result"], json!({}), "got {r}");
     }
 
     #[test]

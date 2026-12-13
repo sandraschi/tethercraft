@@ -14,6 +14,8 @@
     McpPackage  = 'tethercraft-mcp'
     McpBin      = 'tethercraft-mcp'
     McpSmoke    = @()
+    # tethercraft-mcp takes no arguments; this runs the release initialize smoke anyway.
+    McpInitSmoke = $true
     Installer   = $true
     Mcpb        = $false
     # Floor off: the Tier 3 workstation chrome (menu bar, chat dock, skins,

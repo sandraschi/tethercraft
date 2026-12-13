@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Release smoke now checks the MCP server: `scripts/release.ps1` sends `initialize` to the
+  built `tethercraft-mcp` and stops the release unless it answers with a protocol version
+  (`McpInitSmoke = $true` in `scripts/craft.config.psd1`). The smoke was off because the
+  server used to fail it; checked that it passes on 0.17.0 and fails on 0.16.1.
+- `tethercraft-mcp` ignores a byte-order mark at the start of a line (some PowerShell pipes
+  add one).
+
 ## 0.17.0 - 2026-12-13
 
 MCP:
