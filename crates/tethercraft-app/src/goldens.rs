@@ -442,8 +442,12 @@ fn board_nav_sidebar_narrow_640() {
 /// i18n screenshots (CRAFT_I18N_STANDARD section 4, item 8): the window in
 /// German and in Japanese, beside the English goldens.
 fn locale_shot(name: &str, locale: &str, section: crate::ui::AppSection) {
+    locale_shot_at(name, locale, section, 1280.0, 800.0);
+}
+
+fn locale_shot_at(name: &str, locale: &str, section: crate::ui::AppSection, w: f32, h: f32) {
     let mut harness = egui_kittest::Harness::builder()
-        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .with_size(eframe::egui::vec2(w, h))
         .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
     {
         let app = harness.state_mut();
@@ -467,6 +471,32 @@ fn board_german() {
 #[ignore = "needs GPU: wgpu renderer for golden screenshots"]
 fn dashboard_german() {
     locale_shot("dashboard_de", "de", crate::ui::AppSection::Dashboard);
+}
+
+/// German labels are the longest: the narrow window must still wrap the
+/// toolbar and stack the columns without anything drawn over anything.
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_german_narrow_640() {
+    locale_shot_at(
+        "board_de_narrow_640",
+        "de",
+        crate::ui::AppSection::Board,
+        640.0,
+        700.0,
+    );
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dashboard_german_narrow_640() {
+    locale_shot_at(
+        "dashboard_de_narrow_640",
+        "de",
+        crate::ui::AppSection::Dashboard,
+        640.0,
+        700.0,
+    );
 }
 
 #[test]
