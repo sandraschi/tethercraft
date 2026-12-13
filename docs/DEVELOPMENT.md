@@ -46,3 +46,18 @@ dash anywhere: code, docs, commits, chat). Never commit build output
 Clean room holds: never open, search, or quote RustDesk sources; public
 user docs are allowed. Scam resistance is mandatory: no silent-install,
 hidden-tray, or screen-hiding options in consumer builds.
+
+## Translations (decision record, 2026-12-13)
+
+- Engine: `craft-i18n` from storytold/craft-libs, pinned at
+  `249a41bd9306a1b34330ac94e596a1a8b881378a` (the fleet pin, CRAFT_SHARED_CRATES.md).
+- Key model: English text as the key (StudioCraft model; CRAFT_I18N_STANDARD section 4
+  approved hybrid, `key_model = "english"` in `craft-gates.toml`). Chosen by Sandra.
+- Adding it needed `cargo update -p icu_normalizer@2.4.0 --precise 2.3.0` (the ICU conflict
+  the standard describes).
+- Fonts: a small CJK fallback in `src/i18n.rs` instead of `craft-fonts`, because craft-fonts
+  needs egui 0.37 and TetherCraft is on 0.32. Replace it after the egui upgrade.
+- New UI text goes through `tl!`/`tlf!`/`tln!` with a row in `crates/tethercraft-app/i18n/master.txt`;
+  regenerate with `python scripts/gen_i18n_catalogs.py`. The gate:
+  `python <mcp-central-docs>/scripts/craft-gates.py i18n --app-root .`
+  plus `cargo test -p tethercraft-app --bin tethercraft i18n::`. Status: [i18n.md](i18n.md).

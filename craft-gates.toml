@@ -1,0 +1,10 @@
+# Settings for mcp-central-docs/scripts/craft-gates.py.
+[app]
+name = "tethercraft"
+crate_ui = "tethercraft-app"
+# Offered without conditions; ja, ko and zh are offered only when the system has a CJK font
+# (docs/i18n.md), so the gate does not count them as offered.
+locales_offered = ["en", "de", "fr", "es"]
+# StudioCraft model: English text is the key (CRAFT_I18N_STANDARD section 4, approved hybrid).
+key_model = "english"
+coverage_floor = 80

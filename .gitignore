@@ -13,3 +13,7 @@ crates/tethercraft-web/pkg/
 # editor and agent backup files
 *.bak-*
 *.bak_*
+# egui_kittest snapshot leftovers
+*.new.png
+*.old.png
+*.diff.png
