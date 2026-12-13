@@ -2,8 +2,8 @@
 
 `tethercraft` with no args (or `tethercraft gui`, or double-clicking
 `start.bat`) opens the native egui window. A top menu bar (Session, Edit,
-View, Command, Window, Help with the standard five dialogs), four tabbed
-sections, Board / Session / Settings / Help, plus a sidebar, a right-side
+View, Command, Window, Help), eight tabbed sections (Board, Dashboard,
+Tailnet, Session, Logs, Tools, Settings, Help), plus a sidebar, a right-side
 chat dock, and an audit tail. Looks are locked by golden screenshots
 (`cargo test -p tethercraft-app -- --ignored goldens`,
 `UPDATE_SNAPSHOTS=1` to bless new ones after inspecting the `.new.png`).
@@ -11,12 +11,18 @@ chat dock, and an audit tail. Looks are locked by golden screenshots
 ## Menu bar
 
 Session (connect selected, end session, quit), Edit (copy peer ID, clear
-selection), View (section tabs, sidebar and audit toggles, zoom),
-Command (screenshot the on-screen frame to a temp file, open Chat, summarize
-the session with the LLM, command palette), Window (sidebar and audit
-toggles), Help (command palette, keyboard shortcuts, project files & docs,
-licenses & notices, about TetherCraft). `Ctrl+,` opens Settings, `Ctrl+B`
-toggles the sidebar.
+selection), View (section tabs, sidebar and audit toggles, zoom, and a Skin
+submenu listing every skin, dark ones first), Command (screenshot the
+on-screen frame to a temp file, open Chat, summarize the session with the
+LLM, command palette), Window (sidebar and audit toggles), Help (in the
+fleet standard order: Command Palette `Ctrl+Shift+P`, Keyboard Shortcuts
+`F1`, the Help Center pages, Licenses & Notices, About). `Ctrl+,` opens
+Settings, `Ctrl+B` toggles the sidebar.
+
+The Command Palette filters as you type and Enter runs the first match.
+Keyboard Shortcuts is grouped and filterable. About lists the version,
+platform, licence and where the settings, address book and host service
+config live.
 
 ## Board: the peer kanban
 
@@ -30,6 +36,14 @@ fingerprint words until dismissed. Copy ID puts the id on the clipboard;
 the sidebar search box filters by name, id, tier, or address. Card
 decorations (Settings, Appearance, Card style): Clean Flat, Bold Drop
 Shadow, Neon Outer Glow, Baroque Double Frame, LCARS Bracket.
+
+## Dashboard
+
+A summary that is true with no session open: peers (and how many are one
+click from a session), open sessions, watched apps running on hosts,
+tailnet PCs answering (`?` until a scan ran), and whether this PC may host.
+Buttons lead to the Board and the Tailnet page. The cards wrap to fewer per
+row in a narrow window.
 
 ## Session: the live stream
 
@@ -80,12 +94,36 @@ as a fallback.
 
 ## Chat: session text plus local LLM
 
-A right-side dock next to the live session (toggle it in the top bar).
-Sent lines go to the host session log over the encrypted channel (replies
-are not streamed back). The Summarize button sends the audit tail plus
+A right-side dock next to the live session (toggle it in the top bar). It
+starts closed and opens by itself when the host writes. Sent lines go to
+the host over the encrypted channel and the host acknowledges them. The Summarize button sends the audit tail plus
 your elicitation instructions to the configured local model and shows the
 answer inline; Test LLM checks the endpoint with a one-line ping. Both say
 exactly what failed instead of failing silently.
+
+## Logs
+
+This window's audit lines as a page of their own, each stamped with the
+local time. A filter keeps lines where every typed word matches (any case);
+the count, Copy shown and Save to file (a `logs` folder next to the
+window settings) work on what the filter shows. The audit dock at the
+bottom stays.
+
+## Tools
+
+Every command-line verb with its help line and a Copy button, read from
+the program's own argument definitions, and every MCP tool, asked from
+`tethercraft-mcp` itself. Neither list is typed by hand, so neither can
+drift from the program.
+
+## Help Center
+
+One resizable window (`F1` for shortcuts; Help menu for the pages) with
+side tabs: Get Started, Functions, Usage, Tips & Tricks, Pitfalls &
+Safety, Planned Extensions, Other Crafts, Bundled Skills, and Project
+Files & Docs (README, tools, features, threat model, security policy,
+changelog). Pages are rendered markdown in a reading column with Copy;
+`Esc` closes it.
 
 ## Settings: appearance, chat LLM, about
 
@@ -96,7 +134,9 @@ exactly what failed instead of failing silently.
   style (Clean Flat, Bold Drop Shadow, Neon Outer Glow, Baroque Double
   Frame, LCARS Bracket) sliders and dropdowns.
   Persisted to `ui.json` next to the store; Daylight Booth keeps full
-  contrast for bright rooms.
+  contrast for bright rooms. Status colours (connected, warning, error,
+  pinned key) come from the skin, and tests hold every skin to WCAG
+  contrast: 7:1 for text, 4.5:1 for muted text and status colours.
 - **Chat & LLM**: endpoint (default local Ollama `http://127.0.0.1:11434`)
   plus model name plus summary instructions (your elicitation wording),
   saved to `ui.json`. No model is bundled and nothing phones home; with

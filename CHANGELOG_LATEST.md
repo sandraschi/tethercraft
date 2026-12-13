@@ -1,43 +1,49 @@
-# TetherCraft v0.16.1
+# TetherCraft v0.17.0
 
-A security fix release. Update both ends: the chat change adds a message kind that a 0.16.0
-controller does not know.
+A window and agent release. No wire change since 0.16.1: a 0.17.0 controller and a 0.16.1 host
+work together, and the other way round. Coming from 0.16.0, update both ends (see 0.16.1).
 
-## Security
+## Agents: standard MCP
 
-- **The `host` command now asks the safety question too.** Up to 0.16.0 only the window asked
-  "did someone tell you to install this?". `tethercraft host ...` typed or pasted into a terminal
-  started hosting without the warning, the siren or the wait. Now a PC that never answered does
-  not host from the window, the command line or the service, and a PC inside its 24 hour
-  outgoing-only window does not host either. The question can only be answered in the window.
-- Tests that start the real program on an empty profile guard this.
-- `SECURITY.md` added; private vulnerability reporting is enabled on GitHub
-  (Security > Report a vulnerability).
-- `LICENSE-APACHE` added (the project was already declared `MIT OR Apache-2.0`).
-- The threat model no longer claims fuzzing in CI. There is none yet.
+- **`tethercraft-mcp` now speaks standard MCP**, so Claude Desktop, Cursor, opencode and any
+  other MCP client can launch it and use it. Up to 0.16.1 it answered `initialize` with
+  "unknown method" and no MCP client could connect.
+- All 30 tools describe their arguments and say whether they only read, or change something on
+  the remote PC.
+- The safety rules are unchanged. A tool that touches the remote PC still needs
+  `confirm: true`; without it the agent gets a readable refusal and nothing reaches the host.
+  Every call is audited, and the host still checks its own permissions.
+- Scripts written for the old line format keep working.
+- Claude Desktop, in `claude_desktop_config.json` (put your user name in place of `you`):
 
-Known limit: the answer is a plain file in the user's profile. This stops a caller who dictates a
-command line; it does not stop software already running as that user.
+  ```json
+  { "mcpServers": { "tethercraft": {
+    "command": "C:\\Users\\you\\AppData\\Local\\Programs\\TetherCraft\\tethercraft-mcp.exe" } } }
+  ```
 
-## Chat
+## Window
 
-- Each chat line is confirmed by the host and marked `[delivered]`.
-- When the host runs without its panel (service, `--no-ui`), the chat dock says once that nobody
-  there can read or answer.
-- The dock no longer says replies are not streamed back. They are, from the host panel.
-- A command sent right after a chat line (CLI, MCP) no longer fails.
+- **Dashboard**: peers, open sessions, watched apps, tailnet PCs answering, and whether this PC
+  may host, all true with no session open.
+- **Logs**: the audit lines as a page, with local times, a filter, Copy and Save to file.
+- **Tools**: every command-line verb and every MCP tool with its help line, read from the
+  program itself. All 37 verbs now have help text, also in `tethercraft --help`.
+- **Help Center**: one resizable window with Get Started, Usage, Tips, Pitfalls & Safety,
+  Planned Extensions, Other Crafts, the bundled skill and the project docs, as readable pages.
+  The Help menu follows the fleet standard; the Command Palette and Keyboard Shortcuts can be
+  filtered.
+- **View > Skin**: switch skins in one click. Status colours now come from the skin; on
+  Daylight Booth the old fixed yellow and green were nearly invisible. Every skin is tested
+  for contrast.
+- The chat dock starts closed and opens when the host writes.
 
-## View
+## Fixed
 
-- One sidebar toggle with one label, "Peers sidebar (Ctrl+B)". Menus close after the click.
-  Ctrl+B is left alone while you type in a text field.
-
-## Also in this release
-
-- On-screen keyboard: long-press accents and session-local word completion.
-- README, competitive analysis and Help: a checked comparison with RustDesk.
+- Dragging the window very narrow could stop a debug build ("Negative width makes no sense")
+  and drew the Board columns wrongly in release builds. The Board and Files now keep a minimum
+  width. A test opens every page and Help dialog at nine window sizes, from 40x40 up.
 
 ## Not in this release
 
-- No new screenshots: the window changed only in the chat dock text and the menu label.
 - Binaries are still not code-signed. Check `SHA256SUMS.txt`.
+- Windows only, as before.

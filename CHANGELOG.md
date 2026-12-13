@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-13
+
 MCP:
 
 - `tethercraft-mcp` now speaks standard MCP, so Claude Desktop, Cursor, opencode and other
@@ -82,6 +84,8 @@ Window:
 - The Dashboard no longer shows a "Dashboard" heading above the "TetherCraft" title.
 - Goldens `logs_page` and `tools_page`; the six existing goldens were re-rendered because the
   tab bar and the chat dock changed.
+- docs/GUI.md (and so the owner's manual) covers the Dashboard, Logs, Tools, the Help Center
+  and View > Skin.
 
 ## 0.16.1 - 2026-12-13
 
