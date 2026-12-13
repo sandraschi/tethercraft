@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+Fixed:
+
+- Dragging the window down to a sliver killed a debug build with "Negative width makes no
+  sense" (egui `ui.columns` on the Board and in Files got a negative share). Release builds
+  did not crash but drew the columns wrongly. The Board now keeps 360 px and clips below
+  that; Files keeps 320 px. A new test drives every page and Help dialog at nine window
+  sizes (40x40 up to 3440x1440) in three looks, Sandra's Baroque one included.
+
+Help:
+
+- **Help Center**: one resizable window (opens at about three quarters of the screen) with
+  side tabs for Get Started, Functions, Usage, Tips & Tricks, Pitfalls & Safety, Planned
+  Extensions, Other Crafts, Bundled Skills and Project Files & Docs. Pages are rendered
+  markdown (egui_commonmark) at 16 px in a 680 px reading column, with Copy. Esc closes.
+- Help menu in the fleet standard order: Command Palette (Ctrl+Shift+P), Keyboard Shortcuts
+  (F1), the help pages, Licenses & Notices, About.
+- HELP.md rewritten around the seven standard sections; tests check each section exists
+  and meets its minimum, and that the file has no em dash. The old safety, use-case and
+  crate sections are kept below them.
+- Command Palette is filterable (Enter runs the first match). Keyboard Shortcuts is
+  resizable, grouped and filterable. Licenses is a table. About lists version, platform,
+  licence and where settings, address book and service config live.
+
+Skins:
+
+- **View > Skin**: every skin, dark ones first, one click to switch (saved, and logged).
+- Status colours (connected, warning, error, pinned key, round-trip time, board dots,
+  favourite star, banners) come from the skin instead of fixed yellow/green/red, which
+  were unreadable on Daylight Booth.
+- Tests hold every skin to WCAG contrast: text 7:1, muted text and status colours 4.5:1.
+  Daylight Booth accent, warning and ok, and Baroque danger were darkened or lightened to
+  pass.
+- Goldens added: Help Center (dark and light), Keyboard Shortcuts, About, Board in the
+  light skin.
+
 Dashboard:
 
 - A hero block and five cards that are true with no session open: peers (and how many are one
