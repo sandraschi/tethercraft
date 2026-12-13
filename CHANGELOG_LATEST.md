@@ -1,49 +1,33 @@
-# TetherCraft v0.17.0
+# TetherCraft v0.18.0
 
-A window and agent release. No wire change since 0.16.1: a 0.17.0 controller and a 0.16.1 host
-work together, and the other way round. Coming from 0.16.0, update both ends (see 0.16.1).
+A window release. No wire change: a 0.18.0 controller and a 0.17.0 or 0.16.1 host work together,
+and the other way round.
 
-## Agents: standard MCP
+## Languages
 
-- **`tethercraft-mcp` now speaks standard MCP**, so Claude Desktop, Cursor, opencode and any
-  other MCP client can launch it and use it. Up to 0.16.1 it answered `initialize` with
-  "unknown method" and no MCP client could connect.
-- All 30 tools describe their arguments and say whether they only read, or change something on
-  the remote PC.
-- The safety rules are unchanged. A tool that touches the remote PC still needs
-  `confirm: true`; without it the agent gets a readable refusal and nothing reaches the host.
-  Every call is audited, and the host still checks its own permissions.
-- Scripts written for the old line format keep working.
-- Claude Desktop, in `claude_desktop_config.json` (put your user name in place of `you`):
+- New **Language** menu: Auto (follows Windows), English, Deutsch, Francais, Espanol, and
+  Japanese, Korean and Chinese when a CJK font is installed. The choice is saved.
+- Translated: menus, navigation, Board, Dashboard, Help menu and Help Center tabs, dialog titles,
+  session and file-manager buttons, the host panel's main controls. The rest is still English,
+  including the onboarding safety question (next).
+- All translations are machine-made and **unreviewed**; corrections welcome (docs/i18n.md).
 
-  ```json
-  { "mcpServers": { "tethercraft": {
-    "command": "C:\\Users\\you\\AppData\\Local\\Programs\\TetherCraft\\tethercraft-mcp.exe" } } }
-  ```
+## Navigation and Help
 
-## Window
+- Section navigation is a top button bar (default) or a left sidebar: `Ctrl+B`, View >
+  Navigation or Window. The old Peers sidebar is gone; its tools are a toolbar above the Board.
+- One Help: the Help menu in the fleet standard order, and the Help Center with all topics.
 
-- **Dashboard**: peers, open sessions, watched apps, tailnet PCs answering, and whether this PC
-  may host, all true with no session open.
-- **Logs**: the audit lines as a page, with local times, a filter, Copy and Save to file.
-- **Tools**: every command-line verb and every MCP tool with its help line, read from the
-  program itself. All 37 verbs now have help text, also in `tethercraft --help`.
-- **Help Center**: one resizable window with Get Started, Usage, Tips, Pitfalls & Safety,
-  Planned Extensions, Other Crafts, the bundled skill and the project docs, as readable pages.
-  The Help menu follows the fleet standard; the Command Palette and Keyboard Shortcuts can be
-  filtered.
-- **View > Skin**: switch skins in one click. Status colours now come from the skin; on
-  Daylight Booth the old fixed yellow and green were nearly invisible. Every skin is tested
-  for contrast.
-- The chat dock starts closed and opens when the host writes.
+## Narrow windows
 
-## Fixed
+- Board columns stack into one scrolling column below 3 x 210 px instead of drawing cards over
+  each other; Dashboard cards wrap. Checked by screenshots at 640 and 900 px, in English and
+  German, and every page in every language is rendered at 640 x 480 in the tests.
+- Painted status dots (the font had no round dot glyph).
 
-- Dragging the window very narrow could stop a debug build ("Negative width makes no sense")
-  and drew the Board columns wrongly in release builds. The Board and Files now keep a minimum
-  width. A test opens every page and Help dialog at nine window sizes, from 40x40 up.
+## Docs and agents
 
-## Not in this release
+- docs/PRD.md (with plain-language Part 1), docs/TIERED_PLAN.md, docs/i18n.md.
+- `llms.txt`, `llms-full.txt`, `glama.json`; release smoke checks the MCP `initialize`.
 
-- Binaries are still not code-signed. Check `SHA256SUMS.txt`.
-- Windows only, as before.
+Full notes: CHANGELOG.md.

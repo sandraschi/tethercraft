@@ -2,7 +2,7 @@
 
 `tethercraft` with no args (or `tethercraft gui`, or double-clicking
 `start.bat`) opens the native egui window. A top menu bar (Session, Edit,
-View, Command, Window, Help), seven sections (Board, Dashboard, Tailnet,
+View, Command, Window, Language, Help), seven sections (Board, Dashboard, Tailnet,
 Session, Logs, Tools, Settings) plus a Help entry that opens the Help
 Center, a right-side chat dock, and an audit tail. The section navigation
 is either a top button bar (default) or a left sidebar: `Ctrl+B`, View >
@@ -23,6 +23,10 @@ toggles), Help (in the
 fleet standard order: Command Palette `Ctrl+Shift+P`, Keyboard Shortcuts
 `F1`, the Help Center pages, Licenses & Notices, About). `Ctrl+,` opens
 Settings, `Ctrl+B` switches the navigation between top bar and sidebar.
+Language offers Auto (follows Windows), English, Deutsch, Francais,
+Espanol, and Japanese, Korean and Chinese when a CJK font is installed;
+the choice is saved in `ui.json` (`locale=`). See docs/i18n.md for what is
+translated and how.
 
 The Command Palette filters as you type and Enter runs the first match.
 Keyboard Shortcuts is grouped and filterable. About lists the version,

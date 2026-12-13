@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-13
+
+Languages, one navigation, one Help, narrow windows, PRD in the repo. The onboarding
+safety question is still English only.
+
 Languages (StudioCraft i18n model, Sandra's choice 2026-12-13):
 
 - **Language menu**: Auto (follows Windows), English, Deutsch, Français, Español, and 日本語,
@@ -57,7 +62,8 @@ Navigation and Help (Sandra's request, 2026-12-13):
   glyph); it is painted now, green for a pinned key and amber for first contact. The
   session tiles get the same dot.
 - Goldens `board_narrow_900`, `board_narrow_640`, `board_baroque_narrow_900`,
-  `dashboard_narrow_900`, `dashboard_narrow_640`.
+  `dashboard_narrow_900`, `dashboard_narrow_640`, and German at 640 px
+  (`board_de_narrow_640`, `dashboard_de_narrow_640`): the longest labels in the narrowest window.
 - Release smoke now checks the MCP server: `scripts/release.ps1` sends `initialize` to the
   built `tethercraft-mcp` and stops the release unless it answers with a protocol version
   (`McpInitSmoke = $true` in `scripts/craft.config.psd1`). The smoke was off because the
