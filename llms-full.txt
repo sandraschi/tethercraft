@@ -183,8 +183,11 @@ Rust workspace, layered: L1 libraries, L2 servers and bindings, L3 the window.
 | `tethercraft-probe` | L2 | lean headless controller for Linux-to-Windows tests |
 | `tethercraft-web` | L2 | WASM browser controller over the 21127 gateway |
 
-Window sections: Board (peer kanban), Dashboard, Tailnet, Session, Logs, Tools, Settings,
-Help. Help Center with the HELP.md pages; View > Skin with six skins held to WCAG contrast.
+Window sections: Board (peer kanban with a peer toolbar), Dashboard, Tailnet, Session, Logs,
+Tools, Settings. Help is the Help menu and the Help Center with the HELP.md pages, not a section.
+Navigation is a top button bar or a left sidebar (Ctrl+B, View > Navigation). View > Skin with
+six skins held to WCAG contrast. Language menu: English, German, French, Spanish, and Japanese,
+Korean and Chinese when a CJK font is installed (machine translations, unreviewed; docs/i18n.md).
 
 ## Troubleshooting
 

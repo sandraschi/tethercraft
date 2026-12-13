@@ -14,6 +14,8 @@ see llms-full.txt.
 - [README.md](README.md): what it is, downloads, comparison with RustDesk
 - [HELP.md](HELP.md): Get Started, Usage (window, CLI, MCP), Tips, Pitfalls & Safety
 - [INSTALL.md](INSTALL.md): installer, portable exe, building from source
+- [docs/PRD.md](docs/PRD.md): what it is for (Part 1) and the engineering spec (Part 2);
+  [docs/TIERED_PLAN.md](docs/TIERED_PLAN.md): the plan with dated evidence
 - [docs/USE_CASES.md](docs/USE_CASES.md): supported and refused use cases
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [SECURITY.md](SECURITY.md)
 
@@ -29,7 +31,8 @@ see llms-full.txt.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates and layers (L1 libraries, L2 servers, L3 window)
 - Entry points: `crates/tethercraft-app/src/main.rs` (CLI), `crates/tethercraft-app/src/ui.rs`
   (window), `crates/tethercraft-host/src` (host loop), `crates/tethercraft-mcp/src/main.rs` (MCP)
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [AGENTS.md](AGENTS.md): rules for contributors and agents
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [AGENTS.md](AGENTS.md): rules for contributors and agents;
+  [docs/i18n.md](docs/i18n.md): translations (edit `i18n/master.txt`, run `scripts/gen_i18n_catalogs.py`)
 - Tests: `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings`;
   screenshot goldens `cargo test -p tethercraft-app --bin tethercraft -- --ignored` (needs a GPU)
 - [CHANGELOG.md](CHANGELOG.md), [CHANGELOG_LATEST.md](CHANGELOG_LATEST.md)

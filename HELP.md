@@ -116,7 +116,7 @@ Status as of 2026-12-13. Rows move to done only with a test or a measurement ([d
 - **NAT traversal phase B** (UDP hole punching for QUIC, relay as fallback). Phase A is done ([docs/NAT_TRAVERSAL.md](docs/NAT_TRAVERSAL.md)).
 - **Web client.** Handshake, video and input work through the WebSocket gateway; audio and saving the pinned key in the browser are open ([docs/WEB_CLIENT_PLAN.md](docs/WEB_CLIENT_PLAN.md)).
 - **Safety hardening:** sign the onboarding answer with the host key; fuzz every parser in CI; code-sign releases.
-- **Translations** of the window. Planned.
+- **Translations** of the rest of the window. The menus, navigation, Board, Dashboard and Help titles are in English, German, French and Spanish (plus Japanese, Korean and Chinese where a CJK font is installed) since 2026-12-13, machine-translated and not yet reviewed; pick one in the Language menu. The safety question at first start, Settings, the session controls and the Help pages come next ([docs/i18n.md](docs/i18n.md)).
 - **Game streaming and gamepad passthrough** (Tier 4 and 5). In development ([docs/GAME_STREAMING.md](docs/GAME_STREAMING.md)); iOS and Android controllers are planned ([docs/IOS_PLAN.md](docs/IOS_PLAN.md)).
 
 ## Other Crafts

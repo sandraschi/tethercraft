@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+Languages (StudioCraft i18n model, Sandra's choice 2026-12-13):
+
+- **Language menu**: Auto (follows Windows), English, Deutsch, Français, Español, and 日本語,
+  한국어, 中文 when a CJK font is installed. The choice is saved.
+- Translated: menus, navigation, Board (toolbar, columns, cards), Dashboard, Help menu, Help
+  Center tabs, dialog titles, session clipboard buttons, file manager transfer buttons and the
+  host panel's headings and main buttons. Everything else is still English; the onboarding
+  safety question is next. All translations are machine-made and unreviewed (docs/i18n.md).
+- Engine: `craft-i18n` at the fleet pin, English text as the key, catalogs compiled in, CLDR
+  plurals, real umlauts. Pseudo-locales `en-XA` and `ar-XB`. One master table
+  (`i18n/master.txt`) and `scripts/gen_i18n_catalogs.py` write all nine catalogs.
+- `craft-gates i18n` passes with 0 problems; new tests check catalogs, placeholders, plural
+  forms, every looked-up text, fonts, and every page in every language. Goldens in German and
+  Japanese.
+
+Docs:
+
+- **docs/PRD.md**: a plain-language Part 1 and a dated status section, followed by the
+  engineering PRD moved unchanged from mcp-central-docs (projects/remotecraft).
+- **docs/TIERED_PLAN.md**: the PRD tiers as a checklist, each tick dated with its evidence.
+- **docs/i18n.md**: locale status table (all machine, unreviewed), coverage, gate.
+
 Navigation and Help (Sandra's request, 2026-12-13):
 
 - **Top button bar or sidebar.** The section navigation is either a row of buttons under the
