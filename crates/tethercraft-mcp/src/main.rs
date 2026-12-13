@@ -14,40 +14,374 @@ use tethercraft_net::session;
 use tethercraft_proto::{Envelope, MessageKind};
 use tethercraft_store::Store;
 
-fn tool_list() -> Value {
+/// MCP protocol revisions this server speaks, newest first. `initialize`
+/// echoes the client's revision when it is one of these, else the newest.
+const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Sent to the client in `initialize`; MCP clients show it to the model.
+const INSTRUCTIONS: &str = "TetherCraft remote access over an end-to-end encrypted session. \
+Read tools (status, capabilities, health, peers, peer_info, sessions, audit, monitor_list) \
+are open. To act on a PC: pick a peer id from `peers`, call `connect` with that peer, the \
+path of a file holding the session password (`password_file`, never the password itself) \
+and confirm=true. The session is then named by the peer id; pass it as `session` to the \
+other tools. Every tool that touches the remote PC needs confirm=true; without it the \
+tool only says what it would do. The person at the host sees the session, the host may \
+refuse any action by permission, and every call is written to the audit log. If connect \
+reports a new host key, read the four words to the person at the host before relying on \
+the session. Call `disconnect` when done.";
+
+#[derive(Clone, Copy, PartialEq)]
+enum ToolKind {
+    /// Reads local state only.
+    Read,
+    /// Acts on a session or the remote PC, nothing lost if repeated.
+    Act,
+    /// Can destroy or overwrite something on the remote PC.
+    Destructive,
+}
+
+fn tool(name: &str, description: &str, kind: ToolKind, props: Value, required: &[&str]) -> Value {
     json!({
-        "tools": [
-            {"name": "status", "description": "daemon, E2E cipher, and session count (read-only)"},
-            {"name": "capabilities", "description": "supported vs. unsupported use cases, R1-R7 invariants, E2E transport (read-only)"},
-            {"name": "health", "description": "host all-is-well check: CPU, RAM, GPU, disks, ollama/docker/opencode/agy/cursor (local or over live session; read-only)"},
-            {"name": "peers", "description": "address book peers (read-only)"},
-            {"name": "peer_info", "description": "one peer row (read-only)"},
-            {"name": "sessions", "description": "open live sessions (read-only)"},
-            {"name": "audit", "description": "audit log tail (read-only)"},
-            {"name": "connect", "description": "dial a peer and hold the session (needs confirm)"},
-            {"name": "disconnect", "description": "close a live session (no confirm needed)"},
-            {"name": "screenshot", "description": "save one frame to a file (needs confirm)"},
-            {"name": "input", "description": "inject an input event (needs confirm, permission-gated)"},
-            {"name": "exec", "description": "run a command over the terminal channel (needs confirm, permission-gated)"},
-            {"name": "file_list", "description": "list a remote dir (needs confirm, permission-gated)"},
-            {"name": "file_get", "description": "download a remote file to a local path (needs confirm, permission-gated)"},
-            {"name": "file_put", "description": "upload a local file to the remote side (needs confirm, permission-gated)"},
-            {"name": "file_rename", "description": "move a remote file (needs confirm, permission-gated)"},
-            {"name": "file_rm", "description": "delete a remote path (needs confirm, permission-gated)"},
-            {"name": "file_mkdir", "description": "create a remote dir (needs confirm, permission-gated)"},
-            {"name": "file_hash", "description": "hash a remote file without downloading it (needs confirm, permission-gated)"},
-            {"name": "chat_send", "description": "send session chat text (needs confirm)"},
-            {"name": "clipboard_get", "description": "read remote host clipboard text (needs confirm, permission-gated)"},
-            {"name": "clipboard_set", "description": "write UTF-8 text to remote host clipboard (needs confirm, permission-gated)"},
-            {"name": "monitor_list", "description": "list monitors locally or over a live session (read-only)"},
-            {"name": "monitor_select", "description": "switch remote host active capture monitor by id (needs confirm)"},
-            {"name": "tunnel_open", "description": "open a TCP tunnel channel (needs confirm, permission-gated)"},
-            {"name": "tunnel_send", "description": "send bytes on a tunnel channel as hex (needs confirm, permission-gated)"},
-            {"name": "tunnel_close", "description": "close a tunnel channel (needs confirm, permission-gated)"},
-            {"name": "restart", "description": "restart the host (needs confirm, permission-gated)"},
-            {"name": "shutdown", "description": "shut the host down (needs confirm, permission-gated)"},
-            {"name": "lock", "description": "lock the host workstation (needs confirm, permission-gated)"}
-        ]
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": props,
+            "required": required,
+            "additionalProperties": false
+        },
+        "annotations": {
+            "readOnlyHint": kind == ToolKind::Read,
+            "destructiveHint": kind == ToolKind::Destructive,
+            "openWorldHint": kind != ToolKind::Read
+        }
+    })
+}
+
+fn string_prop(description: &str) -> Value {
+    json!({"type": "string", "description": description})
+}
+
+fn int_prop(description: &str) -> Value {
+    json!({"type": "integer", "minimum": 0, "description": description})
+}
+
+/// The tool catalogue with JSON Schemas. One list serves MCP `tools/list`,
+/// the legacy line protocol and the app's Tools page.
+fn tool_defs() -> Vec<Value> {
+    use ToolKind::{Act, Destructive, Read};
+    let s = string_prop("Live session name: the peer id passed to connect.");
+    let c = json!({
+        "type": "boolean",
+        "description": "Must be true. Without it the tool only explains what it would do. Audited either way."
+    });
+    let remote = |d: &str| string_prop(d);
+    vec![
+        tool("status", "Peer count, open sessions and the session cipher.", Read, json!({}), &[]),
+        tool(
+            "capabilities",
+            "What TetherCraft supports and refuses (use cases, scam-resistance rules R1-R7, transport).",
+            Read,
+            json!({}),
+            &[],
+        ),
+        tool(
+            "health",
+            "All-is-well check: CPU, RAM, GPU, disks and watched apps. This PC, or the host of a live session.",
+            Read,
+            json!({
+                "session": string_prop("Optional live session; omit to check this PC."),
+                "watch": {"type": "array", "items": {"type": "string"},
+                          "description": "Optional process names to report as running or not, e.g. ollama, docker."}
+            }),
+            &[],
+        ),
+        tool("peers", "The address book: every known PC with id, address, tier and pinned key.", Read, json!({}), &[]),
+        tool(
+            "peer_info",
+            "One address book entry.",
+            Read,
+            json!({"peer": string_prop("Peer id from peers.")}),
+            &["peer"],
+        ),
+        tool("sessions", "Names of the live sessions this server holds.", Read, json!({}), &[]),
+        tool(
+            "audit",
+            "Newest audit log lines: who did what, when, with what result.",
+            Read,
+            json!({"limit": int_prop("How many lines, default 50, at most 500.")}),
+            &[],
+        ),
+        tool(
+            "connect",
+            "Open an end-to-end encrypted session to a peer and keep it for later calls. The person at the host must accept.",
+            Act,
+            json!({
+                "peer": string_prop("Peer id from peers; becomes the session name."),
+                "password_file": string_prop("Path of a local file holding the session password. The password never goes in the call."),
+                "via": string_prop("Optional relay host:port. Needs a host key pinned by an earlier direct connect."),
+                "confirm": c
+            }),
+            &["peer", "password_file", "confirm"],
+        ),
+        tool(
+            "disconnect",
+            "End a live session.",
+            Act,
+            json!({"session": s}),
+            &["session"],
+        ),
+        tool(
+            "screenshot",
+            "Save the host's current screen as a PPM image on this PC.",
+            Act,
+            json!({"session": s, "out": string_prop("Local path for the .ppm file."), "confirm": c}),
+            &["session", "out", "confirm"],
+        ),
+        tool(
+            "input",
+            "Send one mouse, keyboard, text or touch event to the host. Needs input permission on the host.",
+            Destructive,
+            json!({
+                "session": s,
+                "event": {
+                    "type": "object",
+                    "description": "One event, tagged by kind: {\"MouseMove\":{\"x\":10,\"y\":20}}, {\"MouseClick\":{\"button\":0}}, {\"MouseScroll\":{\"dx\":0,\"dy\":-3}}, {\"Key\":{\"code\":13,\"down\":true}} (Windows virtual-key code), {\"Text\":\"hello\"}, {\"TouchTap\":{\"x\":10,\"y\":20}}."
+                },
+                "confirm": c
+            }),
+            &["session", "event", "confirm"],
+        ),
+        tool(
+            "exec",
+            "Run one shell command on the host and return its exit code and output. Needs terminal permission on the host.",
+            Destructive,
+            json!({"session": s, "command": string_prop("Command line to run on the host."), "confirm": c}),
+            &["session", "command", "confirm"],
+        ),
+        tool(
+            "file_list",
+            "List a folder on the host.",
+            Act,
+            json!({"session": s, "path": remote("Folder on the host."), "confirm": c}),
+            &["session", "path", "confirm"],
+        ),
+        tool(
+            "file_get",
+            "Copy a file from the host to this PC.",
+            Act,
+            json!({"session": s, "remote": remote("File on the host."), "local": string_prop("Where to save it on this PC."), "confirm": c}),
+            &["session", "remote", "local", "confirm"],
+        ),
+        tool(
+            "file_put",
+            "Copy a file from this PC to the host, replacing a file of the same name.",
+            Destructive,
+            json!({"session": s, "local": string_prop("File on this PC."), "remote": remote("Destination path on the host."), "confirm": c}),
+            &["session", "local", "remote", "confirm"],
+        ),
+        tool(
+            "file_rename",
+            "Move or rename a file on the host.",
+            Destructive,
+            json!({"session": s, "from": remote("Current path on the host."), "to": remote("New path on the host."), "confirm": c}),
+            &["session", "from", "to", "confirm"],
+        ),
+        tool(
+            "file_rm",
+            "Delete a file or folder on the host.",
+            Destructive,
+            json!({"session": s, "path": remote("Path on the host to delete."), "confirm": c}),
+            &["session", "path", "confirm"],
+        ),
+        tool(
+            "file_mkdir",
+            "Create a folder on the host.",
+            Act,
+            json!({"session": s, "path": remote("Folder to create on the host."), "confirm": c}),
+            &["session", "path", "confirm"],
+        ),
+        tool(
+            "file_hash",
+            "Hash a file on the host without copying it (size, mtime and hash).",
+            Act,
+            json!({"session": s, "path": remote("File on the host."), "confirm": c}),
+            &["session", "path", "confirm"],
+        ),
+        tool(
+            "chat_send",
+            "Write a chat line to the person at the host.",
+            Act,
+            json!({"session": s, "text": string_prop("Message text."), "confirm": c}),
+            &["session", "text", "confirm"],
+        ),
+        tool(
+            "clipboard_get",
+            "Read the host's clipboard text.",
+            Act,
+            json!({"session": s, "confirm": c}),
+            &["session", "confirm"],
+        ),
+        tool(
+            "clipboard_set",
+            "Replace the host's clipboard with text.",
+            Destructive,
+            json!({"session": s, "text": string_prop("UTF-8 text for the clipboard."), "confirm": c}),
+            &["session", "text", "confirm"],
+        ),
+        tool(
+            "monitor_list",
+            "List monitors on this PC, or on the host of a live session.",
+            Read,
+            json!({"session": string_prop("Optional live session; omit for this PC.")}),
+            &[],
+        ),
+        tool(
+            "monitor_select",
+            "Switch which host monitor the session streams.",
+            Act,
+            json!({"session": s, "monitor_id": int_prop("Monitor id from monitor_list."), "confirm": c}),
+            &["session", "monitor_id", "confirm"],
+        ),
+        tool(
+            "tunnel_open",
+            "Open a TCP tunnel from the host to a target it can reach.",
+            Act,
+            json!({"session": s, "channel": int_prop("Channel number you choose for this tunnel."), "target": string_prop("host:port as seen from the host."), "confirm": c}),
+            &["session", "channel", "target", "confirm"],
+        ),
+        tool(
+            "tunnel_send",
+            "Send bytes down an open tunnel.",
+            Act,
+            json!({"session": s, "channel": int_prop("Channel from tunnel_open."), "data_hex": string_prop("Bytes as hex."), "confirm": c}),
+            &["session", "channel", "data_hex", "confirm"],
+        ),
+        tool(
+            "tunnel_close",
+            "Close a tunnel.",
+            Act,
+            json!({"session": s, "channel": int_prop("Channel from tunnel_open."), "confirm": c}),
+            &["session", "channel", "confirm"],
+        ),
+        tool(
+            "restart",
+            "Restart the host after a delay (default 5 s).",
+            Destructive,
+            json!({"session": s, "delay_secs": int_prop("Seconds before restart."), "confirm": c}),
+            &["session", "confirm"],
+        ),
+        tool(
+            "shutdown",
+            "Shut the host down after a delay (default 5 s).",
+            Destructive,
+            json!({"session": s, "delay_secs": int_prop("Seconds before shutdown."), "confirm": c}),
+            &["session", "confirm"],
+        ),
+        tool(
+            "lock",
+            "Lock the host's screen.",
+            Act,
+            json!({"session": s, "delay_secs": int_prop("Seconds before locking, default 0."), "confirm": c}),
+            &["session", "confirm"],
+        ),
+    ]
+}
+
+fn tool_list() -> Value {
+    json!({"tools": tool_defs()})
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn initialize_result(params: &Value) -> Value {
+    let asked = params
+        .get("protocolVersion")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let version = PROTOCOL_VERSIONS
+        .iter()
+        .find(|v| **v == asked)
+        .copied()
+        .unwrap_or(PROTOCOL_VERSIONS[0]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": {"tools": {"listChanged": false}},
+        "serverInfo": {
+            "name": "tethercraft-mcp",
+            "title": "TetherCraft",
+            "version": env!("CARGO_PKG_VERSION")
+        },
+        "instructions": INSTRUCTIONS
+    })
+}
+
+/// Turn `handle`'s reply into an MCP tool result. Tool failures, including
+/// the confirm gate, are results with `isError`, so the model sees them.
+fn tool_result(name: &str, out: Value) -> Value {
+    let text_of = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string());
+    if let Some(result) = out.get("result") {
+        let mut r = json!({
+            "content": [{"type": "text", "text": text_of(result)}],
+            "isError": false
+        });
+        if result.is_object() {
+            r["structuredContent"] = result.clone();
+        }
+        return r;
+    }
+    let text = if out.get("needs_confirm").is_some() {
+        format!(
+            "Not done: {name} needs confirm=true. Check the request with the user, then call again with confirm=true. Nothing was sent to the host."
+        )
+    } else {
+        match out.get("error") {
+            Some(Value::String(e)) => format!("{name} failed: {e}"),
+            Some(e) => format!("{name} failed: {e}"),
+            None => text_of(&out),
+        }
+    };
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
+}
+
+fn tools_call(state: &mut McpState, params: &Value) -> Result<Value, (i64, String)> {
+    let name = params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or((-32602, "tools/call needs params.name".to_string()))?;
+    if !tool_defs().iter().any(|t| t["name"] == name) {
+        return Err((-32602, format!("unknown tool {name}")));
+    }
+    let args = params
+        .get("arguments")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    Ok(tool_result(name, handle(state, name, &args)))
+}
+
+/// MCP over JSON-RPC 2.0. Returns None for notifications.
+fn jsonrpc(state: &mut McpState, req: &Value) -> Option<Value> {
+    // A message without an id is a notification: never answered, even
+    // when the method is unknown.
+    let id = req.get("id")?.clone();
+    let method = match req.get("method").and_then(|v| v.as_str()) {
+        Some(m) => m,
+        None => return Some(rpc_error(id, -32600, "request has no method")),
+    };
+    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+    let outcome = match method {
+        "initialize" => Ok(initialize_result(&params)),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(tool_list()),
+        "tools/call" => tools_call(state, &params),
+        _ => Err((-32601, format!("method not found: {method}"))),
+    };
+    Some(match outcome {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => rpc_error(id, code, &message),
     })
 }
 
@@ -709,6 +1043,32 @@ fn live_tool(state: &mut McpState, method: &str, params: &Value, name: &str) -> 
     }
 }
 
+/// One request line in, at most one reply line out (None: nothing to send).
+/// Lines carrying `"jsonrpc"` get MCP; older lines without it keep the
+/// original method-is-the-tool shape so existing scripts still work.
+fn dispatch_line(state: &mut McpState, line: &str) -> Option<String> {
+    if line.trim().is_empty() {
+        return None;
+    }
+    let req: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(rpc_error(Value::Null, -32700, &format!("parse error: {e}")).to_string())
+        }
+    };
+    if !req.is_object() {
+        return Some(
+            rpc_error(Value::Null, -32600, "expected one JSON-RPC request object").to_string(),
+        );
+    }
+    if req.get("jsonrpc").is_some() {
+        return jsonrpc(state, &req).map(|v| v.to_string());
+    }
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(Value::Null);
+    Some(handle(state, method, &params).to_string())
+}
+
 fn main() {
     let stdin = io::stdin();
     let mut out = io::stdout();
@@ -721,21 +1081,10 @@ fn main() {
             Ok(l) => l,
             Err(_) => continue,
         };
-        if line.trim().is_empty() {
-            continue;
+        if let Some(reply) = dispatch_line(&mut state, &line) {
+            let _ = writeln!(out, "{reply}");
+            let _ = out.flush();
         }
-        let req: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => {
-                let _ = writeln!(out, "{{\"error\":\"bad json\"}}");
-                continue;
-            }
-        };
-        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
-        let params = req.get("params").cloned().unwrap_or(Value::Null);
-        let resp = handle(&mut state, method, &params);
-        let _ = writeln!(out, "{resp}");
-        let _ = out.flush();
     }
 }
 
@@ -750,6 +1099,223 @@ mod tests {
         }
     }
 
+    /// Send one JSON-RPC line and parse the reply. Null when the server
+    /// stays silent or answers something that is not JSON, so every field
+    /// assertion below fails on either.
+    fn rpc(s: &mut McpState, req: Value) -> Value {
+        dispatch_line(s, &req.to_string())
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// True when the server sends nothing back for this line.
+    fn silent(s: &mut McpState, req: Value) -> bool {
+        dispatch_line(s, &req.to_string()).is_none()
+    }
+
+    fn call(s: &mut McpState, id: u64, name: &str, args: Value) -> Value {
+        rpc(
+            s,
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                   "params": {"name": name, "arguments": args}}),
+        )
+    }
+
+    #[test]
+    fn mcp_initialize_answers_with_capabilities_and_echoes_id() {
+        let mut s = mem_state();
+        let r = rpc(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "0"}
+            }}),
+        );
+        assert_eq!(r["jsonrpc"], "2.0");
+        assert_eq!(r["id"], 7);
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        assert!(r["result"]["capabilities"]["tools"].is_object());
+        assert_eq!(r["result"]["serverInfo"]["name"], "tethercraft-mcp");
+        assert_eq!(
+            r["result"]["serverInfo"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    #[test]
+    fn mcp_initialize_negotiates_the_protocol_version() {
+        let mut s = mem_state();
+        for (asked, got) in [
+            ("2025-06-18", "2025-06-18"),
+            ("2025-03-26", "2025-03-26"),
+            ("2024-11-05", "2024-11-05"),
+            ("1999-01-01", "2025-06-18"),
+        ] {
+            let r = rpc(
+                &mut s,
+                json!({"jsonrpc": "2.0", "id": "a", "method": "initialize",
+                       "params": {"protocolVersion": asked}}),
+            );
+            assert_eq!(r["id"], "a", "string ids come back unchanged");
+            assert_eq!(r["result"]["protocolVersion"], got, "asked {asked}");
+        }
+    }
+
+    #[test]
+    fn mcp_notifications_get_no_reply() {
+        let mut s = mem_state();
+        assert!(silent(
+            &mut s,
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        ));
+        assert!(silent(
+            &mut s,
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                   "params": {"requestId": 3}})
+        ));
+        // Even an unknown method sent as a notification stays silent.
+        assert!(silent(&mut s, json!({"jsonrpc": "2.0", "method": "nope"})));
+    }
+
+    #[test]
+    fn mcp_ping_answers_empty_result() {
+        let mut s = mem_state();
+        let r = rpc(&mut s, json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
+        assert_eq!(r["result"], json!({}));
+    }
+
+    #[test]
+    fn mcp_tools_list_has_schemas_for_every_tool() {
+        let mut s = mem_state();
+        let r = rpc(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        assert_eq!(r["id"], 2);
+        let tools = r["result"]["tools"].as_array().cloned().unwrap_or_default();
+        assert_eq!(tools.len(), 30);
+        for t in &tools {
+            let name = t["name"].as_str().unwrap_or_default();
+            assert!(!name.is_empty(), "every tool has a name");
+            assert!(
+                !t["description"].as_str().unwrap_or("").is_empty(),
+                "{name}"
+            );
+            let schema = &t["inputSchema"];
+            assert_eq!(schema["type"], "object", "{name} inputSchema");
+            assert!(schema["properties"].is_object(), "{name} properties");
+            let props = schema["properties"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for req in schema["required"].as_array().cloned().unwrap_or_default() {
+                let req = req.as_str().unwrap_or_default();
+                assert!(
+                    props.contains_key(req),
+                    "{name}: required {req} not a property"
+                );
+            }
+            // Every confirm-gated tool must ask for confirm in its schema,
+            // or clients have no way to learn the gate exists.
+            let gated = handle(&mut s, name, &json!({"session": "x"}))
+                .get("needs_confirm")
+                .is_some();
+            if gated {
+                assert!(props.contains_key("confirm"), "{name} gates on confirm");
+            }
+            // Every listed tool is a real dispatch target.
+            let out = handle(&mut s, name, &json!({})).to_string();
+            assert!(
+                !out.contains("unknown method"),
+                "{name} is listed but not handled"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_tools_call_wraps_the_result_as_content() {
+        let mut s = mem_state();
+        let r = call(&mut s, 3, "status", json!({}));
+        assert_eq!(r["jsonrpc"], "2.0");
+        assert_eq!(r["id"], 3);
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["content"][0]["type"], "text");
+        let text = r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(text.contains("chacha20-poly1305"), "{text}");
+        assert_eq!(r["result"]["structuredContent"]["peers"], 0);
+    }
+
+    #[test]
+    fn mcp_tools_call_without_arguments_works() {
+        let mut s = mem_state();
+        let r = rpc(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                   "params": {"name": "sessions"}}),
+        );
+        assert_eq!(r["result"]["isError"], false);
+    }
+
+    #[test]
+    fn mcp_confirm_gate_and_tool_errors_are_is_error_results() {
+        let mut s = mem_state();
+        let r = call(&mut s, 5, "exec", json!({"session": "x", "command": "dir"}));
+        assert_eq!(r["result"]["isError"], true);
+        let text = r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(text.contains("confirm"), "gate explains itself: {text}");
+        let r = call(&mut s, 6, "disconnect", json!({"session": "ghost"}));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(
+            r.get("error").is_none(),
+            "tool failures are results, not protocol errors"
+        );
+    }
+
+    #[test]
+    fn mcp_unknown_tool_and_method_are_protocol_errors() {
+        let mut s = mem_state();
+        let r = call(&mut s, 8, "no_such_tool", json!({}));
+        assert_eq!(r["id"], 8);
+        assert_eq!(r["error"]["code"], -32602);
+        let r = rpc(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 9, "method": "resources/list"}),
+        );
+        assert_eq!(r["error"]["code"], -32601);
+        let r = rpc(
+            &mut s,
+            json!({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {}}),
+        );
+        assert_eq!(r["error"]["code"], -32602, "tools/call without a name");
+    }
+
+    #[test]
+    fn mcp_bad_json_is_a_parse_error_with_null_id() {
+        let mut s = mem_state();
+        let r: Value = dispatch_line(&mut s, "{not json")
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default();
+        assert_eq!(r["jsonrpc"], "2.0");
+        assert!(
+            r.get("id").is_some_and(Value::is_null),
+            "id is present and null"
+        );
+        assert_eq!(r["error"]["code"], -32700);
+    }
+
+    #[test]
+    fn legacy_lines_without_jsonrpc_keep_the_old_shape() {
+        let mut s = mem_state();
+        let r = rpc(&mut s, json!({"method": "status"}));
+        assert!(r.is_object());
+        assert!(r.get("jsonrpc").is_none());
+        assert_eq!(r["result"]["peers"], 0);
+    }
     #[test]
     fn tool_list_has_sessions() {
         let mut s = mem_state();

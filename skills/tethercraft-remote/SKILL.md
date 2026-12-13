@@ -33,6 +33,6 @@ Use this skill when driving TetherCraft via MCP (`tethercraft-mcp` stdio server)
 
 ## 5. Refusals you must surface, never work around
 
-- `needs_confirm` without `confirm=true`: resend with confirmation, do not retry silently.
+- A tool result with `isError` saying it "needs confirm=true" (legacy line format: `needs_confirm`): ask the human, then resend with `confirm=true`; never add it silently.
 - `unknown peer`, `no live session`, `bad or expired token`: reconnect or re-bridge; do not invent addresses or keys.
 - `stranger`-tier denials on files/terminal/tunnel/power: expected host policy, report it and stop - never coach around permission gates, the R1 onboarding question, or TOFU word checks.

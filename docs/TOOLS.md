@@ -68,7 +68,14 @@ warning, verify the fingerprint words out of band), pinned key after that,
 `update-check` verifies a metadata signature before reporting; it never
 auto-installs.
 
-## MCP server tools (`tethercraft-mcp`, stdio JSON-RPC)
+## MCP server tools (`tethercraft-mcp`, standard MCP over stdio)
+
+Speaks MCP over JSON-RPC 2.0 on standard input and output: `initialize`
+(protocol 2025-06-18, also 2025-03-26 and 2024-11-05), `ping`, `tools/list`
+(every tool with an input schema and read-only/destructive hints) and
+`tools/call`. A refused or failed tool is a result with `isError: true`, not a
+protocol error. Lines without `"jsonrpc"` keep the older format, where the
+method is the tool name. Tested against the MCP Inspector CLI.
 
 Read tools are open. Every mutating tool requires `confirm: true`, is enforced
 per-message on the host, and is written to the local audit log. Passwords come

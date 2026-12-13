@@ -70,14 +70,20 @@ Passwords never go on the command line: put them in a file and pass `--password-
 
 ### For agents (MCP)
 
-`tethercraft-mcp` reads one JSON request per line on standard input and answers one JSON line. The method is the tool name; `tools/list` lists all 30 tools. Read-only tools answer at once:
+`tethercraft-mcp` is a standard MCP server over standard input and output (protocol 2025-06-18; 2025-03-26 and 2024-11-05 also accepted). Add it to any MCP client. For Claude Desktop, in `claude_desktop_config.json`, with your own user name:
 
-```text
-{"jsonrpc":"2.0","id":2,"method":"status"}
-{"result":{"e2e_cipher":"chacha20-poly1305","peers":2,"sessions":0,"tier":3,"transport":"native-session-e2e"}}
+```json
+{ "mcpServers": { "tethercraft": {
+  "command": "C:\\Users\\you\\AppData\\Local\\Programs\\TetherCraft\\tethercraft-mcp.exe" } } }
 ```
 
-Tools that change something (`connect`, `file_put`, `exec`, `chat_send` and the others) refuse until the call carries `"confirm": true`, and land in the host's audit log. **Known gap:** the server does not implement the standard MCP handshake (`initialize`, `tools/call`) yet, so MCP clients such as Claude Desktop cannot use it directly; see Planned Extensions. The bundled skill (Help > Bundled Skills) describes the tools for an agent.
+The client then sees 30 tools, each with an input schema. Read-only tools (`status`, `peers`, `health`, `audit` and the others) answer at once. Tools that change something (`connect`, `file_put`, `exec`, `chat_send` and the others) answer with an error result until the call carries `"confirm": true`, so the agent has to come back to you first; every call lands in the audit log either way. Start with `peers`, then `connect` with a peer id and a `password_file`. A raw call looks like this:
+
+```text
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}
+```
+
+Scripts written for the older line format (`{"method":"status"}` without `jsonrpc`) still get the old reply. The bundled skill (Help > Bundled Skills) describes the tools for an agent.
 
 ## Tips & Tricks
 
@@ -104,7 +110,6 @@ Tools that change something (`connect`, `file_put`, `exec`, `chat_send` and the 
 
 Status as of 2026-12-13. Rows move to done only with a test or a measurement ([docs/FEATURES.md](docs/FEATURES.md)).
 
-- **Standard MCP protocol** (`initialize`, `tools/call`, input schemas), so MCP clients can use `tethercraft-mcp` directly. Not started; found 2026-12-13.
 - **Linux and macOS**, controller and host. Planned; Windows is the only platform today.
 - **Logon screen, UAC prompts and Ctrl+Alt+Del** on the host. Planned; needs a helper on the Windows logon desktop with its own threat model.
 - **Session receipts and per-capability consent.** Designed in [docs/CONSENT_RECEIPTS_PLAN.md](docs/CONSENT_RECEIPTS_PLAN.md), not built.
@@ -121,7 +126,7 @@ TetherCraft is a standalone craft app. It never changes upstream Storytold repos
 | Craft | What flows in or out | How |
 | :--- | :--- | :--- |
 | DevCraft | Host health: CPU, RAM, GPU, disks, and whether watched agent apps (Ollama, Docker, OpenCode, Antigravity, Cursor) are running | `tethercraft health --json`, on this PC or on a peer over a session |
-| Any craft or agent with an MCP client | Session control: connect, files, exec, chat, screenshots, with confirm gates | `tethercraft-mcp` over standard input and output (standard MCP handshake still missing, see Planned Extensions) |
+| Any craft or agent with an MCP client | Session control: connect, files, exec, chat, screenshots, with confirm gates | `tethercraft-mcp`, a standard MCP server over standard input and output |
 | Storytold craft apps (PhotoCraft, WordCraft and the rest) | Nothing today | - |
 
 ## Scam Resistance & Safety Invariants (R1-R7)

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+MCP:
+
+- `tethercraft-mcp` now speaks standard MCP, so Claude Desktop, Cursor, opencode and other
+  MCP clients can use it directly. Before, it answered `initialize` with "unknown method",
+  had no `tools/call`, and its replies had no `jsonrpc` or `id`.
+- `initialize` negotiates protocol 2025-06-18 (2025-03-26 and 2024-11-05 also accepted) and
+  sends usage instructions; `ping`; notifications get no reply.
+- `tools/list` gives all 30 tools an input schema and read-only/destructive hints, so a
+  client can show which calls change something on the remote PC.
+- `tools/call` returns text content plus structured content. The confirm gate and tool
+  failures come back as `isError` results the model can read; unknown tools and methods are
+  JSON-RPC errors.
+- Lines without `"jsonrpc"` keep the old format, so existing scripts keep working.
+- Tests: 11 protocol tests, a stdio test that drives the real binary through a client
+  handshake, and a manual check with the MCP Inspector CLI.
+
 Fixed:
 
 - Dragging the window down to a sliver killed a debug build with "Negative width makes no
