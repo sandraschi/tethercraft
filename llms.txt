@@ -1,0 +1,35 @@
+# TetherCraft
+
+> Pure-Rust remote access for your own PCs and the people you help, with scam resistance
+> built in (rules R1-R7 enforced on the host). End-to-end encrypted sessions (SPAKE2 +
+> ChaCha20-Poly1305, Ed25519 host keys pinned on first contact), direct over LAN or Tailscale,
+> optional self-hosted relay, no vendor cloud. egui window, scriptable CLI, standard MCP server.
+> Windows today. MIT OR Apache-2.0.
+
+Full detail (every CLI verb, every MCP tool, ports, config, architecture, troubleshooting):
+see llms-full.txt.
+
+## Start here
+
+- [README.md](README.md): what it is, downloads, comparison with RustDesk
+- [HELP.md](HELP.md): Get Started, Usage (window, CLI, MCP), Tips, Pitfalls & Safety
+- [INSTALL.md](INSTALL.md): installer, portable exe, building from source
+- [docs/USE_CASES.md](docs/USE_CASES.md): supported and refused use cases
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [SECURITY.md](SECURITY.md)
+
+## Agents and automation
+
+- [docs/TOOLS.md](docs/TOOLS.md): all CLI verbs and the 30 MCP tools
+- MCP server: `tethercraft-mcp` (stdio, MCP 2025-06-18); session tools need `confirm: true`
+- CLI: `tethercraft <verb> --json`; passwords only via `--password-file`
+- [skills/tethercraft-remote/SKILL.md](skills/tethercraft-remote/SKILL.md): bundled agent skill
+
+## Code
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates and layers (L1 libraries, L2 servers, L3 window)
+- Entry points: `crates/tethercraft-app/src/main.rs` (CLI), `crates/tethercraft-app/src/ui.rs`
+  (window), `crates/tethercraft-host/src` (host loop), `crates/tethercraft-mcp/src/main.rs` (MCP)
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [AGENTS.md](AGENTS.md): rules for contributors and agents
+- Tests: `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings`;
+  screenshot goldens `cargo test -p tethercraft-app --bin tethercraft -- --ignored` (needs a GPU)
+- [CHANGELOG.md](CHANGELOG.md), [CHANGELOG_LATEST.md](CHANGELOG_LATEST.md)

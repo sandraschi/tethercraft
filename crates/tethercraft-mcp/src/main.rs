@@ -1325,6 +1325,22 @@ mod tests {
         assert_eq!(r["result"], json!({}), "got {r}");
     }
 
+    /// llms-full.txt lists the tools by hand; a new tool must be added there too.
+    #[test]
+    fn llms_full_names_every_tool() {
+        let doc = include_str!("../../../llms-full.txt");
+        let missing: Vec<String> = tool_defs()
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_string))
+            .filter(|n| !doc.contains(&format!("`{n}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "tools missing from llms-full.txt: {missing:?}"
+        );
+        assert!(doc.contains("### Tools (30)"), "tool count in the heading");
+    }
+
     #[test]
     fn legacy_lines_without_jsonrpc_keep_the_old_shape() {
         let mut s = mem_state();

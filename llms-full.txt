@@ -1,0 +1,213 @@
+# TetherCraft (full reference for LLM agents)
+
+> Pure-Rust remote access for your own PCs and the people you help, with scam resistance
+> enforced on the host. End-to-end encrypted sessions, direct over LAN or Tailscale or through
+> a self-hosted relay; no vendor cloud. Three front ends over one core: an egui window
+> (`tethercraft`), a scriptable CLI (`tethercraft <verb>`), and a standard MCP server
+> (`tethercraft-mcp`). Windows today. Licence MIT OR Apache-2.0.
+> Short index: llms.txt. Repository: https://github.com/sandraschi/tethercraft
+
+## Quick start
+
+1. Install from the latest release (per-user `tethercraft-<version>-setup.exe`, or the plain
+   `tethercraft.exe`). Default install folder: `%LOCALAPPDATA%\Programs\TetherCraft`.
+2. On the PC to be reached, open the window once and answer the safety question (rule R1).
+   Then host: `tethercraft --password-file pw.txt host` (or the window's host panel, or the
+   Windows service). The host prints its id and eight fingerprint words.
+3. On the controller, add the host: `tethercraft book add <peer> <host-key-hex> --addr host:21120`.
+4. Connect: double-click the card on the Board, or `tethercraft --password-file pw.txt connect <peer>`.
+5. First contact: read the fingerprint words to the person at the host before trusting the session.
+
+Passwords never go on the command line: `--password-file PATH`, or `password_file` in MCP calls.
+
+## Safety rules (enforced on the host, not in the client)
+
+- R1 Install gate: first run asks whether someone called, mailed, texted or showed a pop-up
+  telling you to install this, with a 20 s wait. "Yes" or "not sure" locks the PC into 24 h
+  outgoing-only mode with a banner. The window, the `host` verb and the service all obey it.
+- R2 Stranger defaults: unknown peers are view-only; no files, terminal, privacy blanking,
+  input blocking or unattended access; 30-minute cap; local recording on.
+- R3-R6: promotion to trusted helper needs an in-person token or a 24 h cooling period; the
+  scam shield blurs banking and password windows in stranger sessions; risk scoring can
+  freeze input and capture an evidence bundle with one-click block.
+- R7: no onboarding-free quick-support build and no hidden tray mode.
+- Every session action is permission-checked per message on the host and written to the
+  audit log. A new host key is recorded on first contact (TOFU) and refused if it changes.
+
+Do not try to work around these: a refusal is the product working. Report it to the human.
+
+## MCP server (`tethercraft-mcp`)
+
+Standard MCP over stdio, JSON-RPC 2.0. `initialize` negotiates protocol 2025-06-18 (also
+2025-03-26 and 2024-11-05) and returns usage instructions; then `tools/list` and `tools/call`.
+Lines without `"jsonrpc"` get the older format where the method is the tool name.
+
+Claude Desktop (`claude_desktop_config.json`, your user name in place of `you`):
+
+```json
+{ "mcpServers": { "tethercraft": {
+  "command": "C:\\Users\\you\\AppData\\Local\\Programs\\TetherCraft\\tethercraft-mcp.exe" } } }
+```
+
+Flow: `peers` -> `connect` (peer, password_file, confirm: true) -> session tools with
+`session` = the peer id -> `disconnect`. A tool that touches the remote PC returns an
+`isError` result asking for `confirm: true` until the call carries it; nothing reaches the
+host before that. Ask the human, then resend. Every call is audited, refused or not.
+
+### Tools (30)
+
+Read-only, no confirm:
+- `status`: peer count, open sessions and the session cipher.
+- `capabilities`: what TetherCraft supports and refuses (use cases, R1-R7, transport).
+- `health`: CPU, RAM, GPU, disks and watched apps; this PC, or the host of a live session.
+- `peers`: the address book: every known PC with id, address, tier and pinned key.
+- `peer_info`: one address book entry.
+- `sessions`: names of the live sessions this server holds.
+- `audit`: newest audit log lines.
+- `monitor_list`: monitors on this PC, or on the host of a live session.
+
+No confirm:
+- `disconnect`: end a live session.
+
+Need `confirm: true`:
+- `connect`: open an end-to-end encrypted session; the person at the host must accept.
+- `screenshot`: save the host's screen as a PPM image on this PC.
+- `file_list`, `file_get`, `file_mkdir`, `file_hash`: list, copy from, make folders on, hash
+  files on the host.
+- `chat_send`: write a chat line to the person at the host.
+- `clipboard_get`: read the host's clipboard text.
+- `monitor_select`: switch which host monitor the session streams.
+- `tunnel_open`, `tunnel_send`, `tunnel_close`: TCP tunnel from the host to a target it reaches.
+- `lock`: lock the host's screen.
+
+Need `confirm: true`, marked destructive:
+- `input`: one mouse, keyboard, text or touch event, e.g. `{"MouseMove":{"x":10,"y":20}}`,
+  `{"Key":{"code":13,"down":true}}` (Windows virtual-key code), `{"Text":"hello"}`.
+- `exec`: run one shell command on the host (exit code and output).
+- `file_put`: copy a file to the host, replacing one of the same name.
+- `file_rename`, `file_rm`: move or delete on the host.
+- `clipboard_set`: replace the host's clipboard text.
+- `restart`, `shutdown`: after `delay_secs` (default 5).
+
+Full argument schemas: `tools/list`, or docs/TOOLS.md.
+
+## CLI verbs (`tethercraft <verb>`, add `--json` for machine output)
+
+Global options: `--json`, `--password-file PATH`, `--via SERVER` (relay).
+
+- `status`: daemon and onboarding state
+- `health`: CPU, RAM, GPU, disks, watched apps, here or on a peer
+- `clipboard`: read or set a peer's clipboard text (permission-gated)
+- `monitors`: list monitors here or on a peer, or switch the captured monitor
+- `id`: this device id and its fingerprint words
+- `peers`, `peer-info`: address book rows
+- `connect`: open a session in the window, or capture one frame headless
+- `screenshot`: save one frame from a peer
+- `book`: add, pin, forget, promote or demote a peer
+- `config`: export or import the portable address book (peers only, never secrets)
+- `audit`: audit log tail
+- `wake`: Wake-on-LAN magic packet
+- `discover`: find TetherCraft hosts on the LAN (UDP 21121)
+- `route`: which route a session would take, without opening one
+- `tailnet`: Tailscale peers and whether the TetherCraft port answers on each
+- `llm-models`: models on an Ollama-compatible endpoint
+- `totp`: RFC 6238 TOTP secrets and codes
+- `files`: list, get, put, move, remove, mkdir in a peer's shared folder
+- `sync`: compare local and remote folders by content hash and copy the differences
+- `broadcast-file`, `collect-files`: one file to many peers; one folder from many peers
+- `batch`: run a JSON manifest of operations against a peer
+- `restart`, `shutdown`, `lock`: power actions (permission-gated)
+- `exec`: run a command on a peer (30 s limit)
+- `tunnel`: forward a local TCP port through the session
+- `chat`: send one chat line
+- `recordings`: list or inspect session recordings kept on this PC
+- `update-check`: verify signed update metadata against a pinned key
+- `platform`: platform and build information
+- `gui`: open the controller window (also the default with no verb)
+- `server`: run the self-hosted rendezvous and relay server
+- `host`: let other PCs connect to this one (needs R1 answered in the window)
+- `serve`: headless capture run against a peer
+- `service`: install, start, stop or uninstall the Windows host service
+
+## Ports
+
+| Use | Default |
+|---|---|
+| Host sessions (TCP and QUIC) | 21120 (`--port`), outside RustDesk's 21115-21119 |
+| LAN discovery | UDP 21121 |
+| Rendezvous and relay server | 21126 (`server --port`) |
+| WebSocket gateway for the browser controller | 21127 |
+| Tunnel local ends | the `local-port` given to `tunnel` (loopback only) |
+
+Direct LAN or Tailscale is the default; `--via SERVER` uses the relay. The relay forwards
+the already-encrypted session stream and cannot read it.
+
+## Files and configuration
+
+| Item | Location |
+|---|---|
+| Address book and audit (`store.sqlite3`) | `%LOCALAPPDATA%\tethercraft\` |
+| Host identity key (`host_identity.key`) | next to the store; `--identity-file` overrides |
+| R1 answer (`onboarding.txt`) | next to the store |
+| Window settings (`ui.json`) | next to the store |
+| Service config (`host.json`) | `%PROGRAMDATA%\TetherCraft\` |
+
+`host.json` for the Windows service (only `password_file` is required; `service install`
+writes a template that grants nothing until edited; the service runs as LocalSystem, so the
+password file must be readable by it):
+
+```json
+{ "port": 21120, "grants": "keyboard,clipboard", "fps": 10, "codec": "h264",
+  "pin_key": null, "identity_file": null, "share": null,
+  "password_file": "C:\\ProgramData\\TetherCraft\\pw.txt", "via": null }
+```
+
+## Architecture
+
+Rust workspace, layered: L1 libraries, L2 servers and bindings, L3 the window.
+
+| Crate | Layer | Role |
+|---|---|---|
+| `tethercraft-core` | L1 | permissions, peer tiers, onboarding state, scam shield, risk scoring, evidence bundle, audit events, IP allowlist, TOTP |
+| `tethercraft-proto` | L1 | versioned wire envelope (serde + postcard), message kinds, strict parser bounds |
+| `tethercraft-net` | L1 | Ed25519 identity and fingerprint words, SPAKE2 handshake, ChaCha20-Poly1305 session cipher, QUIC, LAN discovery and Wake-on-LAN, relay client, RPC helpers |
+| `tethercraft-capture` | L1 | Windows Graphics Capture, multi-monitor, WASAPI audio |
+| `tethercraft-codec` | L1 | hardware H.264 (Media Foundation: NVENC, AMF, QSV), OpenH264 fallback, recordings |
+| `tethercraft-input` | L1 | input event types and bounds validation |
+| `tethercraft-host` | L1 | host session loop, per-message policy, injection, clipboard, jailed file manager, ConPTY terminal, exec, power, tunnels, chat, health |
+| `tethercraft-server` | L1 | self-hosted rendezvous and relay |
+| `tethercraft-store` | L1 | SQLite address book, settings, audit log |
+| `tethercraft-mcp` | L2 | standard MCP server over live sessions |
+| `tethercraft-ffi` | L2 | C ABI for native iOS and iPadOS clients |
+| `tethercraft-app` | L2/L3 | the `tethercraft` binary: CLI, headless controller, host, server and service runners, egui window |
+| `tethercraft-probe` | L2 | lean headless controller for Linux-to-Windows tests |
+| `tethercraft-web` | L2 | WASM browser controller over the 21127 gateway |
+
+Window sections: Board (peer kanban), Dashboard, Tailnet, Session, Logs, Tools, Settings,
+Help. Help Center with the HELP.md pages; View > Skin with six skins held to WCAG contrast.
+
+## Troubleshooting
+
+- Wrong password: the host rate-limits logins; wait and retry. A trailing newline in the
+  password file is trimmed.
+- Tampered key refused: the host was reinstalled or something feeds a different key. Verify
+  the fingerprint words out of band, then re-add with `book add`. Relay dials never do TOFU:
+  connect directly once to pin the key.
+- Relay never pairs: both sides must use the same `--via` server, the controller needs the
+  pinned key, and the server must be reachable from both ends.
+- Service fails to start: install and start need elevation; `password_file` must be
+  readable by LocalSystem; `service-run --config PATH` runs the loop in a console.
+- Empty board: add a peer with `book add <peer> <key-hex> --addr host:port`.
+- Host refuses to host: R1 was never answered, or the 24 h outgoing-only window is active.
+  Answer the question in the window; it cannot be answered from the CLI.
+- MCP tool answers "needs confirm=true": by design; ask the human, then resend.
+
+## Development
+
+- Gates: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`
+  (unwrap, expect and panic denied, tests included), `cargo test --workspace`.
+- Screenshot goldens: `cargo test -p tethercraft-app --bin tethercraft -- --ignored` on a
+  machine with a GPU; `UPDATE_SNAPSHOTS=1` to re-render after inspecting.
+- Release: `scripts/release.ps1` (gates, release build, CLI and MCP `initialize` smoke, plain
+  exes, NSIS installer, SHA256SUMS; `-Publish` to tag and upload).
+- Rules for agents: AGENTS.md, docs/DEVELOPMENT.md. LF line endings, one trunk (`main`).

@@ -2801,6 +2801,21 @@ mod tests {
         assert!(!rows.iter().any(|r| r.name == "service-run"));
     }
 
+    /// llms-full.txt lists the verbs by hand; a new verb must be added there too.
+    #[test]
+    fn llms_full_names_every_cli_verb() {
+        let doc = include_str!("../../../llms-full.txt");
+        let missing: Vec<String> = cli_tool_rows()
+            .into_iter()
+            .map(|r| r.name)
+            .filter(|n| !doc.contains(&format!("`{n}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "verbs missing from llms-full.txt: {missing:?}"
+        );
+    }
+
     #[test]
     fn hosting_is_closed_without_a_valid_answer() {
         use tethercraft_core::HostingBlock;

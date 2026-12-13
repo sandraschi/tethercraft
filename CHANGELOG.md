@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `llms.txt` (35-line index for LLM agents) and `llms-full.txt` (every CLI verb and MCP
+  tool, safety rules, ports, files, architecture, troubleshooting), as the fleet
+  documentation standard requires. Tests fail when a verb or tool is added without being
+  listed in `llms-full.txt`.
+- `glama.json` with the `maintainers` field Glama's schema requires.
+- docs/TROUBLESHOOTING.md no longer says the relay operator can read sessions: the
+  handshake and cipher run end to end through the relay.
 - **Board in a narrow window**: cards no longer overlap. Below the width three columns need
   (3 x 210 px), the Ready, First contact and Needs an address groups stack in one
   full-width column that scrolls. Before, each column got about 135 px at a 640 px window

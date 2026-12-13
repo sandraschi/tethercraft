@@ -17,8 +17,9 @@ connect directly once first to pin the key.
 
 The host must be awaiting with the same server address the controller
 bridges to (`--via` on both sides), and the controller needs the pinned key.
-`server` must be reachable from both ends. Until end-to-end encryption
-lands, self-host the relay: the operator can read paired sessions.
+`server` must be reachable from both ends. The session handshake and
+cipher run end to end through the relay, so its operator sees only
+ciphertext; self-hosting still keeps the metadata (who talks to whom) yours.
 
 ## Service fails to start
 

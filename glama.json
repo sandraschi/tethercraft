@@ -1,0 +1,9 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["sandraschi"],
+  "name": "tethercraft",
+  "description": "Pure-Rust remote access with scam resistance: end-to-end encrypted sessions to your own PCs, CLI and a standard MCP server (tethercraft-mcp) with confirm-gated, audited session tools.",
+  "categories": ["remote-access", "windows", "security", "automation"],
+  "license": "MIT OR Apache-2.0",
+  "repository": "https://github.com/sandraschi/tethercraft"
+}
