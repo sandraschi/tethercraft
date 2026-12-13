@@ -332,3 +332,71 @@ fn every_page_and_dialog_survives_any_window_size() {
         }
     }
 }
+
+/// Narrow-window goldens: Sandra saw cards drawn over each other after
+/// making the window narrower. Board and Dashboard at two widths each.
+fn narrow_shot(name: &str, width: f32, section: crate::ui::AppSection) {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(width, 700.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.show_section(section);
+    }
+    harness.run_steps(8);
+    harness.snapshot(name);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_narrow_900() {
+    narrow_shot("board_narrow_900", 900.0, crate::ui::AppSection::Board);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_narrow_640() {
+    narrow_shot("board_narrow_640", 640.0, crate::ui::AppSection::Board);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dashboard_narrow_900() {
+    narrow_shot(
+        "dashboard_narrow_900",
+        900.0,
+        crate::ui::AppSection::Dashboard,
+    );
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dashboard_narrow_640() {
+    narrow_shot(
+        "dashboard_narrow_640",
+        640.0,
+        crate::ui::AppSection::Dashboard,
+    );
+}
+
+/// The widest card style at the narrowest width that still gets three
+/// columns: the Baroque double frame must not spill into the next column.
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_baroque_narrow_900() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = "Baroque Velvet & Gold".to_string();
+        app.settings.backdrop = "Gold Damask".to_string();
+        app.settings.card_style = "Baroque Double Frame".to_string();
+        app.show_section(crate::ui::AppSection::Board);
+    }
+    harness.run_steps(8);
+    harness.snapshot("board_baroque_narrow_900");
+}

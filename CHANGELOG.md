@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Board in a narrow window**: cards no longer overlap. Below the width three columns need
+  (3 x 210 px), the Ready, First contact and Needs an address groups stack in one
+  full-width column that scrolls. Before, each column got about 135 px at a 640 px window
+  and the 170 px cards spilled into the next one. The 0.17.0 floor of 360 px only stopped
+  the crash.
+- Board column hints take the same height, so cards line up across the three columns.
+- The status dot in front of each card name was an empty box (the font has no round dot
+  glyph); it is painted now, green for a pinned key and amber for first contact. The
+  session tiles get the same dot.
+- Goldens `board_narrow_900`, `board_narrow_640`, `board_baroque_narrow_900`,
+  `dashboard_narrow_900`, `dashboard_narrow_640`.
 - Release smoke now checks the MCP server: `scripts/release.ps1` sends `initialize` to the
   built `tethercraft-mcp` and stops the release unless it answers with a protocol version
   (`McpInitSmoke = $true` in `scripts/craft.config.psd1`). The smoke was off because the

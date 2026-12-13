@@ -510,8 +510,30 @@ pub struct DashboardKpis {
 
 /// How many Dashboard cards fit in one row of `avail` points. Never zero, never
 /// more than there are cards.
-/// Narrowest the three board columns are laid out; a thinner window clips.
-const BOARD_MIN_WIDTH: f32 = 3.0 * 120.0;
+/// Width one board column needs: a 170 px card, the card frame (the
+/// Baroque double frame is the widest) and the column frame around it.
+const BOARD_COLUMN_MIN: f32 = 210.0;
+// A column must hold the 170 px card inside the widest card style.
+const _: () = assert!(BOARD_COLUMN_MIN >= 170.0 + 40.0);
+
+/// How many board columns fit side by side: all three, or one with the
+/// groups stacked. Squeezing three into less made cards overlap.
+pub fn board_columns(avail: f32, spacing: f32) -> usize {
+    if avail >= 3.0 * BOARD_COLUMN_MIN + 2.0 * spacing {
+        3
+    } else {
+        1
+    }
+}
+
+/// A filled status dot. The ● glyph is missing from the bundled font and
+/// drew as an empty box, so it is painted instead.
+fn status_dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let size = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size * 0.8, size), egui::Sense::hover());
+    ui.painter()
+        .circle_filled(rect.center(), size * 0.28, color);
+}
 
 pub fn dashboard_cards_per_row(avail: f32, card_w: f32, gap: f32, cards: usize) -> usize {
     let fit = ((avail + gap) / (card_w + gap)).floor();
@@ -2477,7 +2499,7 @@ impl ControllerUi {
                     "disconnected" => skin.danger,
                     _ => skin.warn,
                 };
-                ui.colored_label(color, "●");
+                status_dot(ui, color);
                 ui.strong(label);
                 if active {
                     ui.weak("(focused)");
@@ -4764,29 +4786,51 @@ impl eframe::App for ControllerUi {
                     let mut connect_id: Option<String> = None;
                     let selected = self.selected.clone();
                     let empty_book = self.board.cards.is_empty();
-                    // ui.columns splits (width - spacing) and debug-asserts
-                    // on a negative share, which a window dragged down to a
-                    // sliver produced. Below this width the board clips.
-                    ui.set_min_width(BOARD_MIN_WIDTH);
-                    ui.columns(BoardCol::ALL.len(), |cols| {
-                        for (i, col) in BoardCol::ALL.iter().enumerate() {
-                            let cards = self.board.visible_in(*col);
-                            let count = self.board.count_in(*col);
-                            // Transparent container: the procedural backdrop
-                            // behind the board must stay visible. Only the
-                            // cards themselves get an opaque fill.
-                            egui::Frame::group(cols[i].style())
-                                .fill(egui::Color32::TRANSPARENT)
-                                .show(&mut cols[i], |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.strong(col.title());
-                                        ui.small(format!("({count})"));
-                                    });
-                                    ui.small(col.hint());
-                                    ui.separator();
-                                    egui::ScrollArea::vertical()
+                    // Three columns side by side when they fit, else the three
+                    // groups stacked in one full-width column that scrolls.
+                    // Squeezed columns let cards overlap; ui.columns also
+                    // debug-asserts on a negative share, so one column keeps
+                    // a floor width and clips below it.
+                    let spacing = ui.spacing().item_spacing.x;
+                    let stacked = board_columns(ui.available_width(), spacing) == 1;
+                    let ncols = if stacked { 1 } else { BoardCol::ALL.len() };
+                    let inner_max_h = if stacked { f32::INFINITY } else { 420.0 };
+                    ui.set_min_width(BOARD_COLUMN_MIN);
+                    let mut draw_board =
+                        |ui: &mut egui::Ui| {
+                            ui.columns(ncols, |cols| {
+                                for (i, col) in BoardCol::ALL.iter().enumerate() {
+                                    let slot = if stacked { 0 } else { i };
+                                    let cards = self.board.visible_in(*col);
+                                    let count = self.board.count_in(*col);
+                                    // Transparent container: the procedural backdrop
+                                    // behind the board must stay visible. Only the
+                                    // cards themselves get an opaque fill.
+                                    egui::Frame::group(cols[slot].style())
+                                        .fill(egui::Color32::TRANSPARENT)
+                                        .show(&mut cols[slot], |ui| {
+                                            ui.set_width(ui.available_width().max(0.0));
+                                            ui.horizontal(|ui| {
+                                                ui.strong(col.title());
+                                                ui.small(format!("({count})"));
+                                            });
+                                            // Same height for every hint, one line or
+                                            // two, so the cards line up across columns.
+                                            let hint_h = 2.0
+                                                * ui.text_style_height(&egui::TextStyle::Small)
+                                                + ui.spacing().item_spacing.y;
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(ui.available_width().max(0.0), hint_h),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_min_height(hint_h);
+                                                    ui.small(col.hint());
+                                                },
+                                            );
+                                            ui.separator();
+                                            egui::ScrollArea::vertical()
                                         .id_salt(format!("board_col_{i}"))
-                                        .max_height(420.0)
+                                        .max_height(inner_max_h)
                                         .show(ui, |ui| {
                                             for peer in cards {
                                                 let is_sel =
@@ -4805,7 +4849,7 @@ impl eframe::App for ControllerUi {
                                                 let mut show_body = |ui: &mut egui::Ui| {
                                                     ui.set_min_size(egui::vec2(170.0, 132.0));
                                                     ui.horizontal(|ui| {
-                                                        ui.colored_label(dot, "●");
+                                                        status_dot(ui, dot);
                                                         if peer.favorite {
                                                             ui.colored_label(
                                                                 skin.warn,
@@ -4948,9 +4992,18 @@ impl eframe::App for ControllerUi {
                                                 }
                                             }
                                         });
-                                });
-                        }
-                    });
+                                        });
+                                }
+                            });
+                        };
+                    if stacked {
+                        egui::ScrollArea::vertical()
+                            .id_salt("board_stacked")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| draw_board(ui));
+                    } else {
+                        draw_board(ui);
+                    }
                     if let Some(id) = connect_id {
                         ui.ctx().copy_text(id);
                     }
@@ -5334,6 +5387,19 @@ mod tests {
         assert!(dashboard_cards_per_row(100.0, 176.0, 8.0, 5) == 1);
         assert!(dashboard_cards_per_row(f32::NAN, 176.0, 8.0, 5) == 1);
         assert!(dashboard_cards_per_row(808.0, 176.0, 8.0, 0) == 1);
+    }
+
+    #[test]
+    fn board_stacks_its_columns_when_three_do_not_fit() {
+        // Sandra's report: at 640 px the three columns got about 135 px each
+        // and the 170 px cards spilled over the next column.
+        let three = 3.0 * BOARD_COLUMN_MIN + 2.0 * 8.0;
+        assert_eq!(board_columns(three, 8.0), 3);
+        assert_eq!(board_columns(1600.0, 8.0), 3);
+        assert_eq!(board_columns(three - 1.0, 8.0), 1);
+        assert_eq!(board_columns(420.0, 8.0), 1, "640 px window with sidebar");
+        assert_eq!(board_columns(0.0, 8.0), 1);
+        assert_eq!(board_columns(f32::NAN, 8.0), 1);
     }
 
     #[test]
