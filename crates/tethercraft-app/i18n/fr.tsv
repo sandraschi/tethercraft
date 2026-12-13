@@ -1,0 +1,141 @@
+# TetherCraft interface text, fr. Machine translation, unreviewed: see docs/i18n.md.
+@plural	{n} found|{n} found	{n} trouvé|{n} trouvés
+@plural	{n} ready to connect|{n} ready to connect	{n} prêt à se connecter|{n} prêts à se connecter
+@plural	{n} peer|{n} peers	{n} pair|{n} pairs
+	{shown} of {total} shown	{shown} sur {total} affichés
+	+ Add	+ Ajouter
+	About TetherCraft	À propos de TetherCraft
+	Add this host to the address book	Ajouter cet hôte au carnet d'adresses
+	Address plus pinned key: double-click to start.	Adresse et clé épinglée : double-cliquez pour démarrer.
+	Agents	Agents
+	Allowed	Autorisé
+	answer the safety question	répondez à la question de sécurité
+	Audit log	Journal d'audit
+	Auto (system)	Automatique (système)
+	Board	Tableau
+	Bundled Skills	Compétences intégrées
+	Bundled Skills...	Compétences intégrées...
+	Chat	Discussion
+	Chat dock	Panneau de discussion
+	Chat panel	Panneau de discussion
+	Clear selection	Effacer la sélection
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	Cliquez sur une carte pour la sélectionner. Double-cliquez sur une carte, ou sélectionnez-la et appuyez sur Connecter, pour démarrer.
+	Closed	Fermé
+	Command	Commande
+	Command Palette	Palette de commandes
+	Command palette...	Palette de commandes...
+	Command Palette...	Palette de commandes...
+	Common Pitfalls & Safety...	Pièges courants et sécurité...
+	Compare the host words out of band on first connect.	Comparez les mots de l'hôte par un autre canal à la première connexion.
+	Connect	Connecter
+	Connect selected...	Connecter la sélection...
+	Connect to the selected peer (or double-click its card)	Se connecter au pair sélectionné (ou double-cliquer sur sa carte)
+	Copy	Copier
+	Copy peer ID	Copier l'ID du pair
+	Copy this page as markdown	Copier cette page en Markdown
+	Ctrl+B switches between them	Ctrl+B bascule entre les deux
+	Dashboard	Tableau de bord
+	Demote	Rétrograder
+	Edit	Modifier
+	End session	Terminer la session
+	F1: shortcuts	F1 : raccourcis
+	Filter: name, id, tier or address	Filtre : nom, ID, niveau ou adresse
+	Find TetherCraft hosts on this network (UDP 21121)	Rechercher des hôtes TetherCraft sur ce réseau (UDP 21121)
+	First contact (verify words)	Premier contact (vérifier les mots)
+	Functions	Fonctions
+	Get Started	Prise en main
+	Getting Started...	Prise en main...
+	Help	Aide
+	Help Center	Centre d'aide
+	Help Center. Keyboard shortcuts: F1	Centre d'aide. Raccourcis clavier : F1
+	Hosting here	Hébergement ici
+	Japanese, Korean and Chinese appear when a CJK font is installed.	Le japonais, le coréen et le chinois apparaissent quand une police CJK est installée.
+	Keyboard Shortcuts	Raccourcis clavier
+	Keyboard Shortcuts...	Raccourcis clavier...
+	Language	Langue
+	Licenses & Notices	Licences et mentions
+	Licenses & Notices...	Licences et mentions...
+	Logs	Journaux
+	Navigation	Navigation
+	Navigation: use sidebar	Navigation : utiliser la barre latérale
+	Navigation: use top button bar	Navigation : utiliser la barre de boutons du haut
+	Needs an address	Adresse manquante
+	No active session	Aucune session active
+	none open	aucune ouverte
+	not scanned yet	pas encore analysé
+	On this network:	Sur ce réseau :
+	open now	ouvertes
+	Open the Board	Ouvrir le tableau
+	Other Crafts	Autres Crafts
+	outgoing-only for 24 hours	sortant uniquement pendant 24 heures
+	Peers	Pairs
+	Pitfalls & Safety	Pièges et sécurité
+	Planned Extensions	Extensions prévues
+	Planned Extensions...	Extensions prévues...
+	Project Files & Docs	Fichiers et documentation du projet
+	Project Files & Docs...	Fichiers et documentation du projet...
+	Promote	Promouvoir
+	Quit	Quitter
+	Re-add the peer with --addr host:port.	Ajoutez à nouveau le pair avec --addr host:port.
+	Ready to connect	Prêt à se connecter
+	REC off	ENR. désactivé
+	REC on	ENR. activé
+	Remove	Supprimer
+	Reset zoom	Réinitialiser le zoom
+	safety question answered	question de sécurité répondue
+	Scan LAN	Analyser le LAN
+	Scan the tailnet	Analyser le tailnet
+	Scanning...	Analyse en cours...
+	Screenshot to file	Capture d'écran dans un fichier
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	Voyez et aidez vos propres PC et les personnes de confiance. Chaque session est chiffrée de bout en bout, soumise aux autorisations de l'hôte et inscrite au journal d'audit.
+	Send a Wake-on-LAN packet to this MAC address	Envoyer un paquet Wake-on-LAN à cette adresse MAC
+	Session	Session
+	Sessions	Sessions
+	Settings	Paramètres
+	Sidebar	Barre latérale
+	Skin	Thème
+	Summarize session (LLM)	Résumer la session (LLM)
+	Switch navigation: top bar or sidebar (Ctrl+B)	Changer la navigation : barre du haut ou barre latérale (Ctrl+B)
+	Tailnet	Tailnet
+	tailnet PCs answering	PC du tailnet qui répondent
+	TetherCraft Help	Aide TetherCraft
+	Tips & Tricks	Trucs et astuces
+	Tips & Tricks...	Trucs et astuces...
+	Tools	Outils
+	Top button bar	Barre de boutons du haut
+	Usage	Utilisation
+	Usage (GUI, CLI & MCP)...	Utilisation (GUI, CLI et MCP)...
+	View	Affichage
+	Wake	Réveiller
+	watched apps on hosts	applis surveillées sur les hôtes
+	Window	Fenêtre
+	zoom {zoom}x (Ctrl+wheel)	zoom {zoom}x (Ctrl+molette)
+	Zoom in	Zoom avant
+	Zoom out	Zoom arrière
+	Upload ->	Envoyer ->
+	<- Get	<- Récupérer
+	Someone wants to connect to this PC	Quelqu'un veut se connecter à ce PC
+	I know this person, continue	Je connais cette personne, continuer
+	SOMEONE IS CONNECTED TO THIS PC	QUELQU'UN EST CONNECTÉ À CE PC
+	Not recorded (trusted peer)	Non enregistré (pair de confiance)
+	End and block caller	Terminer et bloquer l'appelant
+	TetherCraft host	Hôte TetherCraft
+	Scr Up	Défil. haut
+	Scr Dn	Défil. bas
+	Get Clip	Récupérer presse-papiers
+	Send Clip	Envoyer presse-papiers
+	Send Img	Envoyer image
+	Auto Clip	Presse-papiers auto
+	Throttle background to Low	Limiter l'arrière-plan à Basse
+	+ New Session	+ Nouvelle session
+	Session chat	Discussion de session
+	Card style	Style des cartes
+	Save LLM settings	Enregistrer les réglages LLM
+	I verified the words (dismiss)	J'ai vérifié les mots (fermer)
+	Copy ID	Copier l'ID
+	no address yet	pas encore d'adresse
+	tier: {tier}	niveau : {tier}
+	tags: {tags}	étiquettes : {tags}
+	key pinned	clé épinglée
+	first contact: verify words	premier contact : vérifier les mots
+	No session is open. Pick a PC on the Board, or scan the tailnet.	Aucune session ouverte. Choisissez un PC dans le tableau ou analysez le tailnet.

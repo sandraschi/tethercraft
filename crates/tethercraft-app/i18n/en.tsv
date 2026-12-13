@@ -1,0 +1,142 @@
+# TetherCraft interface text, English source (the key). Generated from one master table
+# with the other catalogs, so every locale has every row. Columns: context, source, text.
+@plural	{n} found|{n} found	{n} found|{n} found
+@plural	{n} ready to connect|{n} ready to connect	{n} ready to connect|{n} ready to connect
+@plural	{n} peer|{n} peers	{n} peer|{n} peers
+	{shown} of {total} shown	{shown} of {total} shown
+	+ Add	+ Add
+	About TetherCraft	About TetherCraft
+	Add this host to the address book	Add this host to the address book
+	Address plus pinned key: double-click to start.	Address plus pinned key: double-click to start.
+	Agents	Agents
+	Allowed	Allowed
+	answer the safety question	answer the safety question
+	Audit log	Audit log
+	Auto (system)	Auto (system)
+	Board	Board
+	Bundled Skills	Bundled Skills
+	Bundled Skills...	Bundled Skills...
+	Chat	Chat
+	Chat dock	Chat dock
+	Chat panel	Chat panel
+	Clear selection	Clear selection
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	Click a card to select it. Double-click a card, or select it and press Connect, to start.
+	Closed	Closed
+	Command	Command
+	Command Palette	Command Palette
+	Command palette...	Command palette...
+	Command Palette...	Command Palette...
+	Common Pitfalls & Safety...	Common Pitfalls & Safety...
+	Compare the host words out of band on first connect.	Compare the host words out of band on first connect.
+	Connect	Connect
+	Connect selected...	Connect selected...
+	Connect to the selected peer (or double-click its card)	Connect to the selected peer (or double-click its card)
+	Copy	Copy
+	Copy peer ID	Copy peer ID
+	Copy this page as markdown	Copy this page as markdown
+	Ctrl+B switches between them	Ctrl+B switches between them
+	Dashboard	Dashboard
+	Demote	Demote
+	Edit	Edit
+	End session	End session
+	F1: shortcuts	F1: shortcuts
+	Filter: name, id, tier or address	Filter: name, id, tier or address
+	Find TetherCraft hosts on this network (UDP 21121)	Find TetherCraft hosts on this network (UDP 21121)
+	First contact (verify words)	First contact (verify words)
+	Functions	Functions
+	Get Started	Get Started
+	Getting Started...	Getting Started...
+	Help	Help
+	Help Center	Help Center
+	Help Center. Keyboard shortcuts: F1	Help Center. Keyboard shortcuts: F1
+	Hosting here	Hosting here
+	Japanese, Korean and Chinese appear when a CJK font is installed.	Japanese, Korean and Chinese appear when a CJK font is installed.
+	Keyboard Shortcuts	Keyboard Shortcuts
+	Keyboard Shortcuts...	Keyboard Shortcuts...
+	Language	Language
+	Licenses & Notices	Licenses & Notices
+	Licenses & Notices...	Licenses & Notices...
+	Logs	Logs
+	Navigation	Navigation
+	Navigation: use sidebar	Navigation: use sidebar
+	Navigation: use top button bar	Navigation: use top button bar
+	Needs an address	Needs an address
+	No active session	No active session
+	none open	none open
+	not scanned yet	not scanned yet
+	On this network:	On this network:
+	open now	open now
+	Open the Board	Open the Board
+	Other Crafts	Other Crafts
+	outgoing-only for 24 hours	outgoing-only for 24 hours
+	Peers	Peers
+	Pitfalls & Safety	Pitfalls & Safety
+	Planned Extensions	Planned Extensions
+	Planned Extensions...	Planned Extensions...
+	Project Files & Docs	Project Files & Docs
+	Project Files & Docs...	Project Files & Docs...
+	Promote	Promote
+	Quit	Quit
+	Re-add the peer with --addr host:port.	Re-add the peer with --addr host:port.
+	Ready to connect	Ready to connect
+	REC off	REC off
+	REC on	REC on
+	Remove	Remove
+	Reset zoom	Reset zoom
+	safety question answered	safety question answered
+	Scan LAN	Scan LAN
+	Scan the tailnet	Scan the tailnet
+	Scanning...	Scanning...
+	Screenshot to file	Screenshot to file
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.
+	Send a Wake-on-LAN packet to this MAC address	Send a Wake-on-LAN packet to this MAC address
+	Session	Session
+	Sessions	Sessions
+	Settings	Settings
+	Sidebar	Sidebar
+	Skin	Skin
+	Summarize session (LLM)	Summarize session (LLM)
+	Switch navigation: top bar or sidebar (Ctrl+B)	Switch navigation: top bar or sidebar (Ctrl+B)
+	Tailnet	Tailnet
+	tailnet PCs answering	tailnet PCs answering
+	TetherCraft Help	TetherCraft Help
+	Tips & Tricks	Tips & Tricks
+	Tips & Tricks...	Tips & Tricks...
+	Tools	Tools
+	Top button bar	Top button bar
+	Usage	Usage
+	Usage (GUI, CLI & MCP)...	Usage (GUI, CLI & MCP)...
+	View	View
+	Wake	Wake
+	watched apps on hosts	watched apps on hosts
+	Window	Window
+	zoom {zoom}x (Ctrl+wheel)	zoom {zoom}x (Ctrl+wheel)
+	Zoom in	Zoom in
+	Zoom out	Zoom out
+	Upload ->	Upload ->
+	<- Get	<- Get
+	Someone wants to connect to this PC	Someone wants to connect to this PC
+	I know this person, continue	I know this person, continue
+	SOMEONE IS CONNECTED TO THIS PC	SOMEONE IS CONNECTED TO THIS PC
+	Not recorded (trusted peer)	Not recorded (trusted peer)
+	End and block caller	End and block caller
+	TetherCraft host	TetherCraft host
+	Scr Up	Scr Up
+	Scr Dn	Scr Dn
+	Get Clip	Get Clip
+	Send Clip	Send Clip
+	Send Img	Send Img
+	Auto Clip	Auto Clip
+	Throttle background to Low	Throttle background to Low
+	+ New Session	+ New Session
+	Session chat	Session chat
+	Card style	Card style
+	Save LLM settings	Save LLM settings
+	I verified the words (dismiss)	I verified the words (dismiss)
+	Copy ID	Copy ID
+	no address yet	no address yet
+	tier: {tier}	tier: {tier}
+	tags: {tags}	tags: {tags}
+	key pinned	key pinned
+	first contact: verify words	first contact: verify words
+	No session is open. Pick a PC on the Board, or scan the tailnet.	No session is open. Pick a PC on the Board, or scan the tailnet.

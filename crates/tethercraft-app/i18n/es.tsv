@@ -1,0 +1,141 @@
+# TetherCraft interface text, es. Machine translation, unreviewed: see docs/i18n.md.
+@plural	{n} found|{n} found	{n} encontrado|{n} encontrados
+@plural	{n} ready to connect|{n} ready to connect	{n} listo para conectar|{n} listos para conectar
+@plural	{n} peer|{n} peers	{n} equipo|{n} equipos
+	{shown} of {total} shown	{shown} de {total} mostrados
+	+ Add	+ Añadir
+	About TetherCraft	Acerca de TetherCraft
+	Add this host to the address book	Añadir este equipo a la libreta de direcciones
+	Address plus pinned key: double-click to start.	Dirección y clave fijada: doble clic para empezar.
+	Agents	Agentes
+	Allowed	Permitido
+	answer the safety question	responda la pregunta de seguridad
+	Audit log	Registro de auditoría
+	Auto (system)	Automático (sistema)
+	Board	Tablero
+	Bundled Skills	Habilidades incluidas
+	Bundled Skills...	Habilidades incluidas...
+	Chat	Chat
+	Chat dock	Panel de chat
+	Chat panel	Panel de chat
+	Clear selection	Borrar la selección
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	Haga clic en una tarjeta para seleccionarla. Haga doble clic en una tarjeta, o selecciónela y pulse Conectar, para empezar.
+	Closed	Cerrado
+	Command	Comando
+	Command Palette	Paleta de comandos
+	Command palette...	Paleta de comandos...
+	Command Palette...	Paleta de comandos...
+	Common Pitfalls & Safety...	Errores comunes y seguridad...
+	Compare the host words out of band on first connect.	Compare las palabras del equipo por otro canal en la primera conexión.
+	Connect	Conectar
+	Connect selected...	Conectar la selección...
+	Connect to the selected peer (or double-click its card)	Conectar con el equipo seleccionado (o doble clic en su tarjeta)
+	Copy	Copiar
+	Copy peer ID	Copiar el ID del equipo
+	Copy this page as markdown	Copiar esta página como Markdown
+	Ctrl+B switches between them	Ctrl+B alterna entre ambas
+	Dashboard	Panel
+	Demote	Degradar
+	Edit	Editar
+	End session	Finalizar la sesión
+	F1: shortcuts	F1: atajos
+	Filter: name, id, tier or address	Filtro: nombre, ID, nivel o dirección
+	Find TetherCraft hosts on this network (UDP 21121)	Buscar equipos TetherCraft en esta red (UDP 21121)
+	First contact (verify words)	Primer contacto (verificar palabras)
+	Functions	Funciones
+	Get Started	Primeros pasos
+	Getting Started...	Primeros pasos...
+	Help	Ayuda
+	Help Center	Centro de ayuda
+	Help Center. Keyboard shortcuts: F1	Centro de ayuda. Atajos de teclado: F1
+	Hosting here	Alojamiento aquí
+	Japanese, Korean and Chinese appear when a CJK font is installed.	El japonés, el coreano y el chino aparecen cuando hay una fuente CJK instalada.
+	Keyboard Shortcuts	Atajos de teclado
+	Keyboard Shortcuts...	Atajos de teclado...
+	Language	Idioma
+	Licenses & Notices	Licencias y avisos
+	Licenses & Notices...	Licencias y avisos...
+	Logs	Registros
+	Navigation	Navegación
+	Navigation: use sidebar	Navegación: usar la barra lateral
+	Navigation: use top button bar	Navegación: usar la barra de botones superior
+	Needs an address	Falta la dirección
+	No active session	Ninguna sesión activa
+	none open	ninguna abierta
+	not scanned yet	aún no explorado
+	On this network:	En esta red:
+	open now	abiertas ahora
+	Open the Board	Abrir el tablero
+	Other Crafts	Otras Crafts
+	outgoing-only for 24 hours	solo saliente durante 24 horas
+	Peers	Equipos
+	Pitfalls & Safety	Errores y seguridad
+	Planned Extensions	Ampliaciones previstas
+	Planned Extensions...	Ampliaciones previstas...
+	Project Files & Docs	Archivos y documentación del proyecto
+	Project Files & Docs...	Archivos y documentación del proyecto...
+	Promote	Promover
+	Quit	Salir
+	Re-add the peer with --addr host:port.	Vuelva a añadir el equipo con --addr host:port.
+	Ready to connect	Listo para conectar
+	REC off	GRAB. apagada
+	REC on	GRAB. encendida
+	Remove	Quitar
+	Reset zoom	Restablecer el zoom
+	safety question answered	pregunta de seguridad respondida
+	Scan LAN	Explorar la LAN
+	Scan the tailnet	Explorar la tailnet
+	Scanning...	Explorando...
+	Screenshot to file	Captura de pantalla a archivo
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	Vea y ayude a sus propios PC y a las personas en quienes confía. Cada sesión está cifrada de extremo a extremo, sujeta a los permisos del equipo y anotada en el registro de auditoría.
+	Send a Wake-on-LAN packet to this MAC address	Enviar un paquete Wake-on-LAN a esta dirección MAC
+	Session	Sesión
+	Sessions	Sesiones
+	Settings	Ajustes
+	Sidebar	Barra lateral
+	Skin	Tema
+	Summarize session (LLM)	Resumir la sesión (LLM)
+	Switch navigation: top bar or sidebar (Ctrl+B)	Cambiar la navegación: barra superior o barra lateral (Ctrl+B)
+	Tailnet	Tailnet
+	tailnet PCs answering	PC de la tailnet que responden
+	TetherCraft Help	Ayuda de TetherCraft
+	Tips & Tricks	Consejos y trucos
+	Tips & Tricks...	Consejos y trucos...
+	Tools	Herramientas
+	Top button bar	Barra de botones superior
+	Usage	Uso
+	Usage (GUI, CLI & MCP)...	Uso (GUI, CLI y MCP)...
+	View	Ver
+	Wake	Despertar
+	watched apps on hosts	apps vigiladas en los equipos
+	Window	Ventana
+	zoom {zoom}x (Ctrl+wheel)	zoom {zoom}x (Ctrl+rueda)
+	Zoom in	Acercar
+	Zoom out	Alejar
+	Upload ->	Subir ->
+	<- Get	<- Traer
+	Someone wants to connect to this PC	Alguien quiere conectarse a este PC
+	I know this person, continue	Conozco a esta persona, continuar
+	SOMEONE IS CONNECTED TO THIS PC	ALGUIEN ESTÁ CONECTADO A ESTE PC
+	Not recorded (trusted peer)	No se graba (equipo de confianza)
+	End and block caller	Finalizar y bloquear a quien llama
+	TetherCraft host	Equipo anfitrión TetherCraft
+	Scr Up	Despl. arriba
+	Scr Dn	Despl. abajo
+	Get Clip	Traer portapapeles
+	Send Clip	Enviar portapapeles
+	Send Img	Enviar imagen
+	Auto Clip	Portapapeles auto
+	Throttle background to Low	Limitar el segundo plano a Baja
+	+ New Session	+ Nueva sesión
+	Session chat	Chat de la sesión
+	Card style	Estilo de tarjeta
+	Save LLM settings	Guardar ajustes del LLM
+	I verified the words (dismiss)	He verificado las palabras (cerrar)
+	Copy ID	Copiar ID
+	no address yet	aún sin dirección
+	tier: {tier}	nivel: {tier}
+	tags: {tags}	etiquetas: {tags}
+	key pinned	clave fijada
+	first contact: verify words	primer contacto: verificar palabras
+	No session is open. Pick a PC on the Board, or scan the tailnet.	No hay ninguna sesión abierta. Elija un PC en el tablero o explore la tailnet.

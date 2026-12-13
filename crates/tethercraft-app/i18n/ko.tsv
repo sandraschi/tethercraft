@@ -1,0 +1,141 @@
+# TetherCraft interface text, ko. Machine translation, unreviewed: see docs/i18n.md.
+@plural	{n} found|{n} found	{n}개 발견
+@plural	{n} ready to connect|{n} ready to connect	{n}대 연결 가능
+@plural	{n} peer|{n} peers	피어 {n}대
+	{shown} of {total} shown	{total}개 중 {shown}개 표시
+	+ Add	+ 추가
+	About TetherCraft	TetherCraft 정보
+	Add this host to the address book	이 호스트를 주소록에 추가
+	Address plus pinned key: double-click to start.	주소와 고정된 키: 더블클릭하여 시작.
+	Agents	에이전트
+	Allowed	허용됨
+	answer the safety question	안전 질문에 답하세요
+	Audit log	감사 로그
+	Auto (system)	자동 (시스템)
+	Board	보드
+	Bundled Skills	포함된 스킬
+	Bundled Skills...	포함된 스킬...
+	Chat	채팅
+	Chat dock	채팅 패널
+	Chat panel	채팅 패널
+	Clear selection	선택 해제
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	카드를 클릭하여 선택합니다. 카드를 더블클릭하거나 선택한 뒤 연결을 눌러 시작합니다.
+	Closed	닫힘
+	Command	명령
+	Command Palette	명령 팔레트
+	Command palette...	명령 팔레트...
+	Command Palette...	명령 팔레트...
+	Common Pitfalls & Safety...	흔한 실수와 안전...
+	Compare the host words out of band on first connect.	첫 연결 시 호스트 단어를 다른 경로로 대조하세요.
+	Connect	연결
+	Connect selected...	선택 항목 연결...
+	Connect to the selected peer (or double-click its card)	선택한 피어에 연결 (또는 카드를 더블클릭)
+	Copy	복사
+	Copy peer ID	피어 ID 복사
+	Copy this page as markdown	이 페이지를 Markdown으로 복사
+	Ctrl+B switches between them	Ctrl+B로 전환
+	Dashboard	대시보드
+	Demote	강등
+	Edit	편집
+	End session	세션 종료
+	F1: shortcuts	F1: 단축키
+	Filter: name, id, tier or address	필터: 이름, ID, 등급 또는 주소
+	Find TetherCraft hosts on this network (UDP 21121)	이 네트워크에서 TetherCraft 호스트 찾기 (UDP 21121)
+	First contact (verify words)	첫 연결 (단어 확인)
+	Functions	기능
+	Get Started	시작하기
+	Getting Started...	시작하기...
+	Help	도움말
+	Help Center	도움말 센터
+	Help Center. Keyboard shortcuts: F1	도움말 센터. 단축키: F1
+	Hosting here	이 PC 호스팅
+	Japanese, Korean and Chinese appear when a CJK font is installed.	CJK 글꼴을 설치하면 일본어, 한국어, 중국어가 표시됩니다.
+	Keyboard Shortcuts	키보드 단축키
+	Keyboard Shortcuts...	키보드 단축키...
+	Language	언어
+	Licenses & Notices	라이선스 및 고지
+	Licenses & Notices...	라이선스 및 고지...
+	Logs	로그
+	Navigation	탐색
+	Navigation: use sidebar	탐색: 사이드바 사용
+	Navigation: use top button bar	탐색: 상단 버튼 막대 사용
+	Needs an address	주소 필요
+	No active session	활성 세션 없음
+	none open	없음
+	not scanned yet	아직 검색 안 함
+	On this network:	이 네트워크:
+	open now	열림
+	Open the Board	보드 열기
+	Other Crafts	다른 Craft
+	outgoing-only for 24 hours	24시간 동안 발신 전용
+	Peers	피어
+	Pitfalls & Safety	실수와 안전
+	Planned Extensions	예정된 확장
+	Planned Extensions...	예정된 확장...
+	Project Files & Docs	프로젝트 파일 및 문서
+	Project Files & Docs...	프로젝트 파일 및 문서...
+	Promote	승격
+	Quit	종료
+	Re-add the peer with --addr host:port.	--addr host:port로 피어를 다시 추가하세요.
+	Ready to connect	연결 준비됨
+	REC off	녹화 꺼짐
+	REC on	녹화 켜짐
+	Remove	제거
+	Reset zoom	확대/축소 초기화
+	safety question answered	안전 질문 답변 완료
+	Scan LAN	LAN 검색
+	Scan the tailnet	Tailnet 검색
+	Scanning...	검색 중...
+	Screenshot to file	스크린샷을 파일로 저장
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	내 PC와 신뢰하는 사람을 보고 돕습니다. 모든 세션은 종단 간 암호화되고, 호스트에서 권한으로 제어되며, 감사 로그에 기록됩니다.
+	Send a Wake-on-LAN packet to this MAC address	이 MAC 주소로 Wake-on-LAN 패킷 보내기
+	Session	세션
+	Sessions	세션
+	Settings	설정
+	Sidebar	사이드바
+	Skin	스킨
+	Summarize session (LLM)	세션 요약 (LLM)
+	Switch navigation: top bar or sidebar (Ctrl+B)	탐색 전환: 상단 막대 또는 사이드바 (Ctrl+B)
+	Tailnet	Tailnet
+	tailnet PCs answering	응답한 Tailnet PC
+	TetherCraft Help	TetherCraft 도움말
+	Tips & Tricks	팁과 요령
+	Tips & Tricks...	팁과 요령...
+	Tools	도구
+	Top button bar	상단 버튼 막대
+	Usage	사용법
+	Usage (GUI, CLI & MCP)...	사용법 (GUI, CLI 및 MCP)...
+	View	보기
+	Wake	깨우기
+	watched apps on hosts	호스트의 감시 앱
+	Window	창
+	zoom {zoom}x (Ctrl+wheel)	확대 {zoom}x (Ctrl+휠)
+	Zoom in	확대
+	Zoom out	축소
+	Upload ->	업로드 ->
+	<- Get	<- 가져오기
+	Someone wants to connect to this PC	누군가 이 PC에 연결하려고 합니다
+	I know this person, continue	아는 사람입니다, 계속
+	SOMEONE IS CONNECTED TO THIS PC	누군가 이 PC에 연결되어 있습니다
+	Not recorded (trusted peer)	녹화 안 함 (신뢰하는 피어)
+	End and block caller	종료하고 상대방 차단
+	TetherCraft host	TetherCraft 호스트
+	Scr Up	위로 스크롤
+	Scr Dn	아래로 스크롤
+	Get Clip	클립 가져오기
+	Send Clip	클립 보내기
+	Send Img	이미지 보내기
+	Auto Clip	클립 자동
+	Throttle background to Low	백그라운드를 낮음으로 제한
+	+ New Session	+ 새 세션
+	Session chat	세션 채팅
+	Card style	카드 스타일
+	Save LLM settings	LLM 설정 저장
+	I verified the words (dismiss)	단어를 확인했습니다 (닫기)
+	Copy ID	ID 복사
+	no address yet	주소 없음
+	tier: {tier}	등급: {tier}
+	tags: {tags}	태그: {tags}
+	key pinned	키 고정됨
+	first contact: verify words	첫 연결: 단어 확인
+	No session is open. Pick a PC on the Board, or scan the tailnet.	열린 세션이 없습니다. 보드에서 PC를 선택하거나 Tailnet을 검색하세요.

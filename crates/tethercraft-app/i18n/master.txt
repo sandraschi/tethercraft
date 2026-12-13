@@ -1,0 +1,140 @@
+@plural|||{n} found|{n} found|||{n} gefunden|{n} gefunden|||{n} trouvé|{n} trouvés|||{n} encontrado|{n} encontrados|||{n} 件見つかりました|||{n}개 발견|||找到 {n} 个
+@plural|||{n} ready to connect|{n} ready to connect|||{n} verbindungsbereit|{n} verbindungsbereit|||{n} prêt à se connecter|{n} prêts à se connecter|||{n} listo para conectar|{n} listos para conectar|||{n} 台が接続可能|||{n}대 연결 가능|||{n} 台可连接
+@plural|||{n} peer|{n} peers|||{n} Gegenstelle|{n} Gegenstellen|||{n} pair|{n} pairs|||{n} equipo|{n} equipos|||{n} 台のピア|||피어 {n}대|||{n} 个对等端
+|||{shown} of {total} shown|||{shown} von {total} angezeigt|||{shown} sur {total} affichés|||{shown} de {total} mostrados|||{total} 件中 {shown} 件を表示|||{total}개 중 {shown}개 표시|||显示 {total} 个中的 {shown} 个
+|||+ Add|||+ Hinzufügen|||+ Ajouter|||+ Añadir|||+ 追加|||+ 추가|||+ 添加
+|||About TetherCraft|||Über TetherCraft|||À propos de TetherCraft|||Acerca de TetherCraft|||TetherCraft について|||TetherCraft 정보|||关于 TetherCraft
+|||Add this host to the address book|||Diesen Rechner ins Adressbuch aufnehmen|||Ajouter cet hôte au carnet d'adresses|||Añadir este equipo a la libreta de direcciones|||このホストをアドレス帳に追加|||이 호스트를 주소록에 추가|||将此主机添加到通讯录
+|||Address plus pinned key: double-click to start.|||Adresse und gespeicherter Schlüssel: Doppelklick startet.|||Adresse et clé épinglée : double-cliquez pour démarrer.|||Dirección y clave fijada: doble clic para empezar.|||アドレスと固定済みの鍵あり：ダブルクリックで開始。|||주소와 고정된 키: 더블클릭하여 시작.|||地址和已固定的密钥：双击开始。
+|||Agents|||Agenten|||Agents|||Agentes|||エージェント|||에이전트|||代理
+|||Allowed|||Erlaubt|||Autorisé|||Permitido|||許可|||허용됨|||允许
+|||answer the safety question|||Sicherheitsfrage beantworten|||répondez à la question de sécurité|||responda la pregunta de seguridad|||安全確認の質問に回答してください|||안전 질문에 답하세요|||请回答安全问题
+|||Audit log|||Prüfprotokoll|||Journal d'audit|||Registro de auditoría|||監査ログ|||감사 로그|||审计日志
+|||Auto (system)|||Automatisch (System)|||Automatique (système)|||Automático (sistema)|||自動（システム）|||자동 (시스템)|||自动（系统）
+|||Board|||Board|||Tableau|||Tablero|||ボード|||보드|||看板
+|||Bundled Skills|||Mitgelieferte Skills|||Compétences intégrées|||Habilidades incluidas|||同梱スキル|||포함된 스킬|||内置技能
+|||Bundled Skills...|||Mitgelieferte Skills...|||Compétences intégrées...|||Habilidades incluidas...|||同梱スキル...|||포함된 스킬...|||内置技能...
+|||Chat|||Chat|||Discussion|||Chat|||チャット|||채팅|||聊天
+|||Chat dock|||Chat-Leiste|||Panneau de discussion|||Panel de chat|||チャットパネル|||채팅 패널|||聊天面板
+|||Chat panel|||Chat-Leiste|||Panneau de discussion|||Panel de chat|||チャットパネル|||채팅 패널|||聊天面板
+|||Clear selection|||Auswahl aufheben|||Effacer la sélection|||Borrar la selección|||選択を解除|||선택 해제|||清除选择
+|||Click a card to select it. Double-click a card, or select it and press Connect, to start.|||Klicken Sie auf eine Karte, um sie auszuwählen. Doppelklicken Sie eine Karte, oder wählen Sie sie aus und drücken Sie Verbinden, um zu starten.|||Cliquez sur une carte pour la sélectionner. Double-cliquez sur une carte, ou sélectionnez-la et appuyez sur Connecter, pour démarrer.|||Haga clic en una tarjeta para seleccionarla. Haga doble clic en una tarjeta, o selecciónela y pulse Conectar, para empezar.|||カードをクリックして選択します。カードをダブルクリックするか、選択して「接続」を押すと開始します。|||카드를 클릭하여 선택합니다. 카드를 더블클릭하거나 선택한 뒤 연결을 눌러 시작합니다.|||单击卡片即可选择。双击卡片，或选择后按“连接”即可开始。
+|||Closed|||Gesperrt|||Fermé|||Cerrado|||停止中|||닫힘|||已关闭
+|||Command|||Befehl|||Commande|||Comando|||コマンド|||명령|||命令
+|||Command Palette|||Befehlspalette|||Palette de commandes|||Paleta de comandos|||コマンドパレット|||명령 팔레트|||命令面板
+|||Command palette...|||Befehlspalette...|||Palette de commandes...|||Paleta de comandos...|||コマンドパレット...|||명령 팔레트...|||命令面板...
+|||Command Palette...|||Befehlspalette...|||Palette de commandes...|||Paleta de comandos...|||コマンドパレット...|||명령 팔레트...|||命令面板...
+|||Common Pitfalls & Safety...|||Häufige Fallstricke & Sicherheit...|||Pièges courants et sécurité...|||Errores comunes y seguridad...|||よくある落とし穴と安全...|||흔한 실수와 안전...|||常见陷阱与安全...
+|||Compare the host words out of band on first connect.|||Beim ersten Verbinden die Wörter des Rechners auf anderem Weg vergleichen.|||Comparez les mots de l'hôte par un autre canal à la première connexion.|||Compare las palabras del equipo por otro canal en la primera conexión.|||初回接続時は、ホストの単語を別の手段で照合してください。|||첫 연결 시 호스트 단어를 다른 경로로 대조하세요.|||首次连接时，请通过其他渠道核对主机单词。
+|||Connect|||Verbinden|||Connecter|||Conectar|||接続|||연결|||连接
+|||Connect selected...|||Auswahl verbinden...|||Connecter la sélection...|||Conectar la selección...|||選択先に接続...|||선택 항목 연결...|||连接所选...
+|||Connect to the selected peer (or double-click its card)|||Mit der ausgewählten Gegenstelle verbinden (oder ihre Karte doppelklicken)|||Se connecter au pair sélectionné (ou double-cliquer sur sa carte)|||Conectar con el equipo seleccionado (o doble clic en su tarjeta)|||選択したピアに接続（またはカードをダブルクリック）|||선택한 피어에 연결 (또는 카드를 더블클릭)|||连接所选对等端（或双击其卡片）
+|||Copy|||Kopieren|||Copier|||Copiar|||コピー|||복사|||复制
+|||Copy peer ID|||Gegenstellen-ID kopieren|||Copier l'ID du pair|||Copiar el ID del equipo|||ピア ID をコピー|||피어 ID 복사|||复制对等端 ID
+|||Copy this page as markdown|||Diese Seite als Markdown kopieren|||Copier cette page en Markdown|||Copiar esta página como Markdown|||このページを Markdown でコピー|||이 페이지를 Markdown으로 복사|||以 Markdown 格式复制此页
+|||Ctrl+B switches between them|||Ctrl+B wechselt zwischen beiden|||Ctrl+B bascule entre les deux|||Ctrl+B alterna entre ambas|||Ctrl+B で切り替え|||Ctrl+B로 전환|||Ctrl+B 在两者之间切换
+|||Dashboard|||Dashboard|||Tableau de bord|||Panel|||ダッシュボード|||대시보드|||仪表板
+|||Demote|||Herabstufen|||Rétrograder|||Degradar|||降格|||강등|||降级
+|||Edit|||Bearbeiten|||Modifier|||Editar|||編集|||편집|||编辑
+|||End session|||Sitzung beenden|||Terminer la session|||Finalizar la sesión|||セッションを終了|||세션 종료|||结束会话
+|||F1: shortcuts|||F1: Tastenkürzel|||F1 : raccourcis|||F1: atajos|||F1：ショートカット|||F1: 단축키|||F1：快捷键
+|||Filter: name, id, tier or address|||Filter: Name, ID, Stufe oder Adresse|||Filtre : nom, ID, niveau ou adresse|||Filtro: nombre, ID, nivel o dirección|||フィルター：名前、ID、ティア、アドレス|||필터: 이름, ID, 등급 또는 주소|||筛选：名称、ID、级别或地址
+|||Find TetherCraft hosts on this network (UDP 21121)|||TetherCraft-Rechner in diesem Netz suchen (UDP 21121)|||Rechercher des hôtes TetherCraft sur ce réseau (UDP 21121)|||Buscar equipos TetherCraft en esta red (UDP 21121)|||このネットワーク上の TetherCraft ホストを検索（UDP 21121）|||이 네트워크에서 TetherCraft 호스트 찾기 (UDP 21121)|||在此网络上查找 TetherCraft 主机（UDP 21121）
+|||First contact (verify words)|||Erstkontakt (Wörter prüfen)|||Premier contact (vérifier les mots)|||Primer contacto (verificar palabras)|||初回接続（単語を確認）|||첫 연결 (단어 확인)|||首次接触（核对单词）
+|||Functions|||Funktionen|||Fonctions|||Funciones|||機能|||기능|||功能
+|||Get Started|||Erste Schritte|||Prise en main|||Primeros pasos|||はじめに|||시작하기|||入门
+|||Getting Started...|||Erste Schritte...|||Prise en main...|||Primeros pasos...|||はじめに...|||시작하기...|||入门...
+|||Help|||Hilfe|||Aide|||Ayuda|||ヘルプ|||도움말|||帮助
+|||Help Center|||Hilfe-Center|||Centre d'aide|||Centro de ayuda|||ヘルプセンター|||도움말 센터|||帮助中心
+|||Help Center. Keyboard shortcuts: F1|||Hilfe-Center. Tastenkürzel: F1|||Centre d'aide. Raccourcis clavier : F1|||Centro de ayuda. Atajos de teclado: F1|||ヘルプセンター。キーボードショートカット：F1|||도움말 센터. 단축키: F1|||帮助中心。键盘快捷键：F1
+|||Hosting here|||Freigabe hier|||Hébergement ici|||Alojamiento aquí|||この PC の公開|||이 PC 호스팅|||本机托管
+|||Japanese, Korean and Chinese appear when a CJK font is installed.|||Japanisch, Koreanisch und Chinesisch erscheinen, sobald eine CJK-Schrift installiert ist.|||Le japonais, le coréen et le chinois apparaissent quand une police CJK est installée.|||El japonés, el coreano y el chino aparecen cuando hay una fuente CJK instalada.|||CJK フォントをインストールすると、日本語・韓国語・中国語が表示されます。|||CJK 글꼴을 설치하면 일본어, 한국어, 중국어가 표시됩니다.|||安装 CJK 字体后会显示日语、韩语和中文。
+|||Keyboard Shortcuts|||Tastenkürzel|||Raccourcis clavier|||Atajos de teclado|||キーボードショートカット|||키보드 단축키|||键盘快捷键
+|||Keyboard Shortcuts...|||Tastenkürzel...|||Raccourcis clavier...|||Atajos de teclado...|||キーボードショートカット...|||키보드 단축키...|||键盘快捷键...
+|||Language|||Sprache|||Langue|||Idioma|||言語|||언어|||语言
+|||Licenses & Notices|||Lizenzen & Hinweise|||Licences et mentions|||Licencias y avisos|||ライセンスと告知|||라이선스 및 고지|||许可与声明
+|||Licenses & Notices...|||Lizenzen & Hinweise...|||Licences et mentions...|||Licencias y avisos...|||ライセンスと告知...|||라이선스 및 고지...|||许可与声明...
+|||Logs|||Protokolle|||Journaux|||Registros|||ログ|||로그|||日志
+|||Navigation|||Navigation|||Navigation|||Navegación|||ナビゲーション|||탐색|||导航
+|||Navigation: use sidebar|||Navigation: Seitenleiste verwenden|||Navigation : utiliser la barre latérale|||Navegación: usar la barra lateral|||ナビゲーション：サイドバーを使う|||탐색: 사이드바 사용|||导航：使用侧边栏
+|||Navigation: use top button bar|||Navigation: obere Schaltflächenleiste verwenden|||Navigation : utiliser la barre de boutons du haut|||Navegación: usar la barra de botones superior|||ナビゲーション：上部ボタンバーを使う|||탐색: 상단 버튼 막대 사용|||导航：使用顶部按钮栏
+|||Needs an address|||Adresse fehlt|||Adresse manquante|||Falta la dirección|||アドレス未設定|||주소 필요|||需要地址
+|||No active session|||Keine aktive Sitzung|||Aucune session active|||Ninguna sesión activa|||アクティブなセッションなし|||활성 세션 없음|||无活动会话
+|||none open|||keine offen|||aucune ouverte|||ninguna abierta|||なし|||없음|||无
+|||not scanned yet|||noch nicht durchsucht|||pas encore analysé|||aún no explorado|||未スキャン|||아직 검색 안 함|||尚未扫描
+|||On this network:|||In diesem Netz:|||Sur ce réseau :|||En esta red:|||このネットワーク上：|||이 네트워크:|||此网络上：
+|||open now|||jetzt offen|||ouvertes|||abiertas ahora|||接続中|||열림|||进行中
+|||Open the Board|||Board öffnen|||Ouvrir le tableau|||Abrir el tablero|||ボードを開く|||보드 열기|||打开看板
+|||Other Crafts|||Andere Crafts|||Autres Crafts|||Otras Crafts|||他の Craft|||다른 Craft|||其他 Craft
+|||outgoing-only for 24 hours|||24 Stunden nur ausgehend|||sortant uniquement pendant 24 heures|||solo saliente durante 24 horas|||24 時間は発信のみ|||24시간 동안 발신 전용|||24 小时内仅限呼出
+|||Peers|||Gegenstellen|||Pairs|||Equipos|||ピア|||피어|||对等端
+|||Pitfalls & Safety|||Fallstricke & Sicherheit|||Pièges et sécurité|||Errores y seguridad|||落とし穴と安全|||실수와 안전|||陷阱与安全
+|||Planned Extensions|||Geplante Erweiterungen|||Extensions prévues|||Ampliaciones previstas|||予定している拡張|||예정된 확장|||计划中的扩展
+|||Planned Extensions...|||Geplante Erweiterungen...|||Extensions prévues...|||Ampliaciones previstas...|||予定している拡張...|||예정된 확장...|||计划中的扩展...
+|||Project Files & Docs|||Projektdateien & Doku|||Fichiers et documentation du projet|||Archivos y documentación del proyecto|||プロジェクトファイルとドキュメント|||프로젝트 파일 및 문서|||项目文件与文档
+|||Project Files & Docs...|||Projektdateien & Doku...|||Fichiers et documentation du projet...|||Archivos y documentación del proyecto...|||プロジェクトファイルとドキュメント...|||프로젝트 파일 및 문서...|||项目文件与文档...
+|||Promote|||Hochstufen|||Promouvoir|||Promover|||昇格|||승격|||升级
+|||Quit|||Beenden|||Quitter|||Salir|||終了|||종료|||退出
+|||Re-add the peer with --addr host:port.|||Gegenstelle mit --addr host:port neu hinzufügen.|||Ajoutez à nouveau le pair avec --addr host:port.|||Vuelva a añadir el equipo con --addr host:port.|||--addr host:port を付けてピアを追加し直してください。|||--addr host:port로 피어를 다시 추가하세요.|||请用 --addr host:port 重新添加对等端。
+|||Ready to connect|||Verbindungsbereit|||Prêt à se connecter|||Listo para conectar|||接続可能|||연결 준비됨|||可连接
+|||REC off|||AUFN. aus|||ENR. désactivé|||GRAB. apagada|||録画オフ|||녹화 꺼짐|||录制关闭
+|||REC on|||AUFN. an|||ENR. activé|||GRAB. encendida|||録画オン|||녹화 켜짐|||录制开启
+|||Remove|||Entfernen|||Supprimer|||Quitar|||削除|||제거|||移除
+|||Reset zoom|||Zoom zurücksetzen|||Réinitialiser le zoom|||Restablecer el zoom|||ズームをリセット|||확대/축소 초기화|||重置缩放
+|||safety question answered|||Sicherheitsfrage beantwortet|||question de sécurité répondue|||pregunta de seguridad respondida|||安全確認に回答済み|||안전 질문 답변 완료|||已回答安全问题
+|||Scan LAN|||LAN durchsuchen|||Analyser le LAN|||Explorar la LAN|||LAN をスキャン|||LAN 검색|||扫描局域网
+|||Scan the tailnet|||Tailnet durchsuchen|||Analyser le tailnet|||Explorar la tailnet|||Tailnet をスキャン|||Tailnet 검색|||扫描 Tailnet
+|||Scanning...|||Suche läuft...|||Analyse en cours...|||Explorando...|||スキャン中...|||검색 중...|||正在扫描...
+|||Screenshot to file|||Bildschirmfoto in Datei|||Capture d'écran dans un fichier|||Captura de pantalla a archivo|||スクリーンショットをファイルに保存|||스크린샷을 파일로 저장|||截图保存到文件
+|||See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.|||Sehen und betreuen Sie Ihre eigenen PCs und die von Menschen, denen Sie vertrauen. Jede Sitzung ist Ende-zu-Ende verschlüsselt, wird auf dem Rechner per Berechtigung geprüft und im Prüfprotokoll festgehalten.|||Voyez et aidez vos propres PC et les personnes de confiance. Chaque session est chiffrée de bout en bout, soumise aux autorisations de l'hôte et inscrite au journal d'audit.|||Vea y ayude a sus propios PC y a las personas en quienes confía. Cada sesión está cifrada de extremo a extremo, sujeta a los permisos del equipo y anotada en el registro de auditoría.|||自分の PC と信頼できる人を見守り、手助けします。すべてのセッションはエンドツーエンドで暗号化され、ホスト側の権限で制御され、監査ログに記録されます。|||내 PC와 신뢰하는 사람을 보고 돕습니다. 모든 세션은 종단 간 암호화되고, 호스트에서 권한으로 제어되며, 감사 로그에 기록됩니다.|||查看并帮助您自己的电脑和您信任的人。每个会话都经过端到端加密，由主机按权限控制，并记入审计日志。
+|||Send a Wake-on-LAN packet to this MAC address|||Wake-on-LAN-Paket an diese MAC-Adresse senden|||Envoyer un paquet Wake-on-LAN à cette adresse MAC|||Enviar un paquete Wake-on-LAN a esta dirección MAC|||この MAC アドレスに Wake-on-LAN パケットを送信|||이 MAC 주소로 Wake-on-LAN 패킷 보내기|||向此 MAC 地址发送网络唤醒数据包
+|||Session|||Sitzung|||Session|||Sesión|||セッション|||세션|||会话
+|||Sessions|||Sitzungen|||Sessions|||Sesiones|||セッション|||세션|||会话
+|||Settings|||Einstellungen|||Paramètres|||Ajustes|||設定|||설정|||设置
+|||Sidebar|||Seitenleiste|||Barre latérale|||Barra lateral|||サイドバー|||사이드바|||侧边栏
+|||Skin|||Design|||Thème|||Tema|||スキン|||스킨|||皮肤
+|||Summarize session (LLM)|||Sitzung zusammenfassen (LLM)|||Résumer la session (LLM)|||Resumir la sesión (LLM)|||セッションを要約（LLM）|||세션 요약 (LLM)|||总结会话（LLM）
+|||Switch navigation: top bar or sidebar (Ctrl+B)|||Navigation wechseln: obere Leiste oder Seitenleiste (Ctrl+B)|||Changer la navigation : barre du haut ou barre latérale (Ctrl+B)|||Cambiar la navegación: barra superior o barra lateral (Ctrl+B)|||ナビゲーション切替：上部バーまたはサイドバー（Ctrl+B）|||탐색 전환: 상단 막대 또는 사이드바 (Ctrl+B)|||切换导航：顶部栏或侧边栏（Ctrl+B）
+|||Tailnet|||Tailnet|||Tailnet|||Tailnet|||Tailnet|||Tailnet|||Tailnet
+|||tailnet PCs answering|||Tailnet-PCs antworten|||PC du tailnet qui répondent|||PC de la tailnet que responden|||応答した Tailnet の PC|||응답한 Tailnet PC|||响应的 Tailnet 电脑
+|||TetherCraft Help|||TetherCraft-Hilfe|||Aide TetherCraft|||Ayuda de TetherCraft|||TetherCraft ヘルプ|||TetherCraft 도움말|||TetherCraft 帮助
+|||Tips & Tricks|||Tipps & Tricks|||Trucs et astuces|||Consejos y trucos|||ヒントとコツ|||팁과 요령|||技巧与窍门
+|||Tips & Tricks...|||Tipps & Tricks...|||Trucs et astuces...|||Consejos y trucos...|||ヒントとコツ...|||팁과 요령...|||技巧与窍门...
+|||Tools|||Werkzeuge|||Outils|||Herramientas|||ツール|||도구|||工具
+|||Top button bar|||Obere Schaltflächenleiste|||Barre de boutons du haut|||Barra de botones superior|||上部ボタンバー|||상단 버튼 막대|||顶部按钮栏
+|||Usage|||Bedienung|||Utilisation|||Uso|||使い方|||사용법|||用法
+|||Usage (GUI, CLI & MCP)...|||Bedienung (GUI, CLI & MCP)...|||Utilisation (GUI, CLI et MCP)...|||Uso (GUI, CLI y MCP)...|||使い方（GUI・CLI・MCP）...|||사용법 (GUI, CLI 및 MCP)...|||用法（GUI、CLI 和 MCP）...
+|||View|||Ansicht|||Affichage|||Ver|||表示|||보기|||视图
+|||Wake|||Aufwecken|||Réveiller|||Despertar|||起動|||깨우기|||唤醒
+|||watched apps on hosts|||überwachte Apps auf Rechnern|||applis surveillées sur les hôtes|||apps vigiladas en los equipos|||ホスト上の監視アプリ|||호스트의 감시 앱|||主机上受监视的应用
+|||Window|||Fenster|||Fenêtre|||Ventana|||ウィンドウ|||창|||窗口
+|||zoom {zoom}x (Ctrl+wheel)|||Zoom {zoom}x (Ctrl+Mausrad)|||zoom {zoom}x (Ctrl+molette)|||zoom {zoom}x (Ctrl+rueda)|||ズーム {zoom}x（Ctrl+ホイール）|||확대 {zoom}x (Ctrl+휠)|||缩放 {zoom}x（Ctrl+滚轮）
+|||Zoom in|||Vergrößern|||Zoom avant|||Acercar|||拡大|||확대|||放大
+|||Zoom out|||Verkleinern|||Zoom arrière|||Alejar|||縮小|||축소|||缩小
+|||Upload ->|||Hochladen ->|||Envoyer ->|||Subir ->|||アップロード ->|||업로드 ->|||上传 ->
+|||<- Get|||<- Holen|||<- Récupérer|||<- Traer|||<- 取得|||<- 가져오기|||<- 获取
+|||Someone wants to connect to this PC|||Jemand möchte sich mit diesem PC verbinden|||Quelqu'un veut se connecter à ce PC|||Alguien quiere conectarse a este PC|||誰かがこの PC に接続しようとしています|||누군가 이 PC에 연결하려고 합니다|||有人想连接这台电脑
+|||I know this person, continue|||Ich kenne diese Person, weiter|||Je connais cette personne, continuer|||Conozco a esta persona, continuar|||この人を知っています。続ける|||아는 사람입니다, 계속|||我认识此人，继续
+|||SOMEONE IS CONNECTED TO THIS PC|||JEMAND IST MIT DIESEM PC VERBUNDEN|||QUELQU'UN EST CONNECTÉ À CE PC|||ALGUIEN ESTÁ CONECTADO A ESTE PC|||誰かがこの PC に接続しています|||누군가 이 PC에 연결되어 있습니다|||有人已连接到这台电脑
+|||Not recorded (trusted peer)|||Nicht aufgezeichnet (vertraute Gegenstelle)|||Non enregistré (pair de confiance)|||No se graba (equipo de confianza)|||記録なし（信頼済みのピア）|||녹화 안 함 (신뢰하는 피어)|||不录制（受信任的对等端）
+|||End and block caller|||Beenden und Anrufer sperren|||Terminer et bloquer l'appelant|||Finalizar y bloquear a quien llama|||終了して相手をブロック|||종료하고 상대방 차단|||结束并阻止对方
+|||TetherCraft host|||TetherCraft-Freigabe|||Hôte TetherCraft|||Equipo anfitrión TetherCraft|||TetherCraft ホスト|||TetherCraft 호스트|||TetherCraft 主机
+|||Scr Up|||Bild hoch|||Défil. haut|||Despl. arriba|||上スクロール|||위로 스크롤|||向上滚动
+|||Scr Dn|||Bild runter|||Défil. bas|||Despl. abajo|||下スクロール|||아래로 스크롤|||向下滚动
+|||Get Clip|||Ablage holen|||Récupérer presse-papiers|||Traer portapapeles|||クリップ取得|||클립 가져오기|||获取剪贴板
+|||Send Clip|||Ablage senden|||Envoyer presse-papiers|||Enviar portapapeles|||クリップ送信|||클립 보내기|||发送剪贴板
+|||Send Img|||Bild senden|||Envoyer image|||Enviar imagen|||画像送信|||이미지 보내기|||发送图片
+|||Auto Clip|||Ablage automatisch|||Presse-papiers auto|||Portapapeles auto|||クリップ自動|||클립 자동|||自动剪贴板
+|||Throttle background to Low|||Hintergrund auf Niedrig drosseln|||Limiter l'arrière-plan à Basse|||Limitar el segundo plano a Baja|||バックグラウンドを低画質に制限|||백그라운드를 낮음으로 제한|||将后台限制为低
+|||+ New Session|||+ Neue Sitzung|||+ Nouvelle session|||+ Nueva sesión|||+ 新しいセッション|||+ 새 세션|||+ 新会话
+|||Session chat|||Sitzungs-Chat|||Discussion de session|||Chat de la sesión|||セッションチャット|||세션 채팅|||会话聊天
+|||Card style|||Kartenstil|||Style des cartes|||Estilo de tarjeta|||カードのスタイル|||카드 스타일|||卡片样式
+|||Save LLM settings|||LLM-Einstellungen speichern|||Enregistrer les réglages LLM|||Guardar ajustes del LLM|||LLM 設定を保存|||LLM 설정 저장|||保存 LLM 设置
+|||I verified the words (dismiss)|||Ich habe die Wörter geprüft (schließen)|||J'ai vérifié les mots (fermer)|||He verificado las palabras (cerrar)|||単語を確認しました（閉じる）|||단어를 확인했습니다 (닫기)|||我已核对单词（关闭）
+|||Copy ID|||ID kopieren|||Copier l'ID|||Copiar ID|||ID をコピー|||ID 복사|||复制 ID
+|||no address yet|||noch keine Adresse|||pas encore d'adresse|||aún sin dirección|||アドレス未設定|||주소 없음|||尚无地址
+|||tier: {tier}|||Stufe: {tier}|||niveau : {tier}|||nivel: {tier}|||ティア：{tier}|||등급: {tier}|||级别：{tier}
+|||tags: {tags}|||Schlagwörter: {tags}|||étiquettes : {tags}|||etiquetas: {tags}|||タグ：{tags}|||태그: {tags}|||标签：{tags}
+|||key pinned|||Schlüssel gespeichert|||clé épinglée|||clave fijada|||鍵を固定済み|||키 고정됨|||密钥已固定
+|||first contact: verify words|||Erstkontakt: Wörter prüfen|||premier contact : vérifier les mots|||primer contacto: verificar palabras|||初回接続：単語を確認|||첫 연결: 단어 확인|||首次接触：核对单词
+|||No session is open. Pick a PC on the Board, or scan the tailnet.|||Keine Sitzung offen. Wählen Sie einen PC im Board oder durchsuchen Sie das Tailnet.|||Aucune session ouverte. Choisissez un PC dans le tableau ou analysez le tailnet.|||No hay ninguna sesión abierta. Elija un PC en el tablero o explore la tailnet.|||開いているセッションはありません。ボードで PC を選ぶか、Tailnet をスキャンしてください。|||열린 세션이 없습니다. 보드에서 PC를 선택하거나 Tailnet을 검색하세요.|||没有打开的会话。请在看板上选择一台电脑，或扫描 Tailnet。

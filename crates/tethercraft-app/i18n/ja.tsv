@@ -1,0 +1,141 @@
+# TetherCraft interface text, ja. Machine translation, unreviewed: see docs/i18n.md.
+@plural	{n} found|{n} found	{n} 件見つかりました
+@plural	{n} ready to connect|{n} ready to connect	{n} 台が接続可能
+@plural	{n} peer|{n} peers	{n} 台のピア
+	{shown} of {total} shown	{total} 件中 {shown} 件を表示
+	+ Add	+ 追加
+	About TetherCraft	TetherCraft について
+	Add this host to the address book	このホストをアドレス帳に追加
+	Address plus pinned key: double-click to start.	アドレスと固定済みの鍵あり：ダブルクリックで開始。
+	Agents	エージェント
+	Allowed	許可
+	answer the safety question	安全確認の質問に回答してください
+	Audit log	監査ログ
+	Auto (system)	自動（システム）
+	Board	ボード
+	Bundled Skills	同梱スキル
+	Bundled Skills...	同梱スキル...
+	Chat	チャット
+	Chat dock	チャットパネル
+	Chat panel	チャットパネル
+	Clear selection	選択を解除
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	カードをクリックして選択します。カードをダブルクリックするか、選択して「接続」を押すと開始します。
+	Closed	停止中
+	Command	コマンド
+	Command Palette	コマンドパレット
+	Command palette...	コマンドパレット...
+	Command Palette...	コマンドパレット...
+	Common Pitfalls & Safety...	よくある落とし穴と安全...
+	Compare the host words out of band on first connect.	初回接続時は、ホストの単語を別の手段で照合してください。
+	Connect	接続
+	Connect selected...	選択先に接続...
+	Connect to the selected peer (or double-click its card)	選択したピアに接続（またはカードをダブルクリック）
+	Copy	コピー
+	Copy peer ID	ピア ID をコピー
+	Copy this page as markdown	このページを Markdown でコピー
+	Ctrl+B switches between them	Ctrl+B で切り替え
+	Dashboard	ダッシュボード
+	Demote	降格
+	Edit	編集
+	End session	セッションを終了
+	F1: shortcuts	F1：ショートカット
+	Filter: name, id, tier or address	フィルター：名前、ID、ティア、アドレス
+	Find TetherCraft hosts on this network (UDP 21121)	このネットワーク上の TetherCraft ホストを検索（UDP 21121）
+	First contact (verify words)	初回接続（単語を確認）
+	Functions	機能
+	Get Started	はじめに
+	Getting Started...	はじめに...
+	Help	ヘルプ
+	Help Center	ヘルプセンター
+	Help Center. Keyboard shortcuts: F1	ヘルプセンター。キーボードショートカット：F1
+	Hosting here	この PC の公開
+	Japanese, Korean and Chinese appear when a CJK font is installed.	CJK フォントをインストールすると、日本語・韓国語・中国語が表示されます。
+	Keyboard Shortcuts	キーボードショートカット
+	Keyboard Shortcuts...	キーボードショートカット...
+	Language	言語
+	Licenses & Notices	ライセンスと告知
+	Licenses & Notices...	ライセンスと告知...
+	Logs	ログ
+	Navigation	ナビゲーション
+	Navigation: use sidebar	ナビゲーション：サイドバーを使う
+	Navigation: use top button bar	ナビゲーション：上部ボタンバーを使う
+	Needs an address	アドレス未設定
+	No active session	アクティブなセッションなし
+	none open	なし
+	not scanned yet	未スキャン
+	On this network:	このネットワーク上：
+	open now	接続中
+	Open the Board	ボードを開く
+	Other Crafts	他の Craft
+	outgoing-only for 24 hours	24 時間は発信のみ
+	Peers	ピア
+	Pitfalls & Safety	落とし穴と安全
+	Planned Extensions	予定している拡張
+	Planned Extensions...	予定している拡張...
+	Project Files & Docs	プロジェクトファイルとドキュメント
+	Project Files & Docs...	プロジェクトファイルとドキュメント...
+	Promote	昇格
+	Quit	終了
+	Re-add the peer with --addr host:port.	--addr host:port を付けてピアを追加し直してください。
+	Ready to connect	接続可能
+	REC off	録画オフ
+	REC on	録画オン
+	Remove	削除
+	Reset zoom	ズームをリセット
+	safety question answered	安全確認に回答済み
+	Scan LAN	LAN をスキャン
+	Scan the tailnet	Tailnet をスキャン
+	Scanning...	スキャン中...
+	Screenshot to file	スクリーンショットをファイルに保存
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	自分の PC と信頼できる人を見守り、手助けします。すべてのセッションはエンドツーエンドで暗号化され、ホスト側の権限で制御され、監査ログに記録されます。
+	Send a Wake-on-LAN packet to this MAC address	この MAC アドレスに Wake-on-LAN パケットを送信
+	Session	セッション
+	Sessions	セッション
+	Settings	設定
+	Sidebar	サイドバー
+	Skin	スキン
+	Summarize session (LLM)	セッションを要約（LLM）
+	Switch navigation: top bar or sidebar (Ctrl+B)	ナビゲーション切替：上部バーまたはサイドバー（Ctrl+B）
+	Tailnet	Tailnet
+	tailnet PCs answering	応答した Tailnet の PC
+	TetherCraft Help	TetherCraft ヘルプ
+	Tips & Tricks	ヒントとコツ
+	Tips & Tricks...	ヒントとコツ...
+	Tools	ツール
+	Top button bar	上部ボタンバー
+	Usage	使い方
+	Usage (GUI, CLI & MCP)...	使い方（GUI・CLI・MCP）...
+	View	表示
+	Wake	起動
+	watched apps on hosts	ホスト上の監視アプリ
+	Window	ウィンドウ
+	zoom {zoom}x (Ctrl+wheel)	ズーム {zoom}x（Ctrl+ホイール）
+	Zoom in	拡大
+	Zoom out	縮小
+	Upload ->	アップロード ->
+	<- Get	<- 取得
+	Someone wants to connect to this PC	誰かがこの PC に接続しようとしています
+	I know this person, continue	この人を知っています。続ける
+	SOMEONE IS CONNECTED TO THIS PC	誰かがこの PC に接続しています
+	Not recorded (trusted peer)	記録なし（信頼済みのピア）
+	End and block caller	終了して相手をブロック
+	TetherCraft host	TetherCraft ホスト
+	Scr Up	上スクロール
+	Scr Dn	下スクロール
+	Get Clip	クリップ取得
+	Send Clip	クリップ送信
+	Send Img	画像送信
+	Auto Clip	クリップ自動
+	Throttle background to Low	バックグラウンドを低画質に制限
+	+ New Session	+ 新しいセッション
+	Session chat	セッションチャット
+	Card style	カードのスタイル
+	Save LLM settings	LLM 設定を保存
+	I verified the words (dismiss)	単語を確認しました（閉じる）
+	Copy ID	ID をコピー
+	no address yet	アドレス未設定
+	tier: {tier}	ティア：{tier}
+	tags: {tags}	タグ：{tags}
+	key pinned	鍵を固定済み
+	first contact: verify words	初回接続：単語を確認
+	No session is open. Pick a PC on the Board, or scan the tailnet.	開いているセッションはありません。ボードで PC を選ぶか、Tailnet をスキャンしてください。

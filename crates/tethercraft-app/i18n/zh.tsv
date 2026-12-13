@@ -1,0 +1,141 @@
+# TetherCraft interface text, zh. Machine translation, unreviewed: see docs/i18n.md.
+@plural	{n} found|{n} found	找到 {n} 个
+@plural	{n} ready to connect|{n} ready to connect	{n} 台可连接
+@plural	{n} peer|{n} peers	{n} 个对等端
+	{shown} of {total} shown	显示 {total} 个中的 {shown} 个
+	+ Add	+ 添加
+	About TetherCraft	关于 TetherCraft
+	Add this host to the address book	将此主机添加到通讯录
+	Address plus pinned key: double-click to start.	地址和已固定的密钥：双击开始。
+	Agents	代理
+	Allowed	允许
+	answer the safety question	请回答安全问题
+	Audit log	审计日志
+	Auto (system)	自动（系统）
+	Board	看板
+	Bundled Skills	内置技能
+	Bundled Skills...	内置技能...
+	Chat	聊天
+	Chat dock	聊天面板
+	Chat panel	聊天面板
+	Clear selection	清除选择
+	Click a card to select it. Double-click a card, or select it and press Connect, to start.	单击卡片即可选择。双击卡片，或选择后按“连接”即可开始。
+	Closed	已关闭
+	Command	命令
+	Command Palette	命令面板
+	Command palette...	命令面板...
+	Command Palette...	命令面板...
+	Common Pitfalls & Safety...	常见陷阱与安全...
+	Compare the host words out of band on first connect.	首次连接时，请通过其他渠道核对主机单词。
+	Connect	连接
+	Connect selected...	连接所选...
+	Connect to the selected peer (or double-click its card)	连接所选对等端（或双击其卡片）
+	Copy	复制
+	Copy peer ID	复制对等端 ID
+	Copy this page as markdown	以 Markdown 格式复制此页
+	Ctrl+B switches between them	Ctrl+B 在两者之间切换
+	Dashboard	仪表板
+	Demote	降级
+	Edit	编辑
+	End session	结束会话
+	F1: shortcuts	F1：快捷键
+	Filter: name, id, tier or address	筛选：名称、ID、级别或地址
+	Find TetherCraft hosts on this network (UDP 21121)	在此网络上查找 TetherCraft 主机（UDP 21121）
+	First contact (verify words)	首次接触（核对单词）
+	Functions	功能
+	Get Started	入门
+	Getting Started...	入门...
+	Help	帮助
+	Help Center	帮助中心
+	Help Center. Keyboard shortcuts: F1	帮助中心。键盘快捷键：F1
+	Hosting here	本机托管
+	Japanese, Korean and Chinese appear when a CJK font is installed.	安装 CJK 字体后会显示日语、韩语和中文。
+	Keyboard Shortcuts	键盘快捷键
+	Keyboard Shortcuts...	键盘快捷键...
+	Language	语言
+	Licenses & Notices	许可与声明
+	Licenses & Notices...	许可与声明...
+	Logs	日志
+	Navigation	导航
+	Navigation: use sidebar	导航：使用侧边栏
+	Navigation: use top button bar	导航：使用顶部按钮栏
+	Needs an address	需要地址
+	No active session	无活动会话
+	none open	无
+	not scanned yet	尚未扫描
+	On this network:	此网络上：
+	open now	进行中
+	Open the Board	打开看板
+	Other Crafts	其他 Craft
+	outgoing-only for 24 hours	24 小时内仅限呼出
+	Peers	对等端
+	Pitfalls & Safety	陷阱与安全
+	Planned Extensions	计划中的扩展
+	Planned Extensions...	计划中的扩展...
+	Project Files & Docs	项目文件与文档
+	Project Files & Docs...	项目文件与文档...
+	Promote	升级
+	Quit	退出
+	Re-add the peer with --addr host:port.	请用 --addr host:port 重新添加对等端。
+	Ready to connect	可连接
+	REC off	录制关闭
+	REC on	录制开启
+	Remove	移除
+	Reset zoom	重置缩放
+	safety question answered	已回答安全问题
+	Scan LAN	扫描局域网
+	Scan the tailnet	扫描 Tailnet
+	Scanning...	正在扫描...
+	Screenshot to file	截图保存到文件
+	See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log.	查看并帮助您自己的电脑和您信任的人。每个会话都经过端到端加密，由主机按权限控制，并记入审计日志。
+	Send a Wake-on-LAN packet to this MAC address	向此 MAC 地址发送网络唤醒数据包
+	Session	会话
+	Sessions	会话
+	Settings	设置
+	Sidebar	侧边栏
+	Skin	皮肤
+	Summarize session (LLM)	总结会话（LLM）
+	Switch navigation: top bar or sidebar (Ctrl+B)	切换导航：顶部栏或侧边栏（Ctrl+B）
+	Tailnet	Tailnet
+	tailnet PCs answering	响应的 Tailnet 电脑
+	TetherCraft Help	TetherCraft 帮助
+	Tips & Tricks	技巧与窍门
+	Tips & Tricks...	技巧与窍门...
+	Tools	工具
+	Top button bar	顶部按钮栏
+	Usage	用法
+	Usage (GUI, CLI & MCP)...	用法（GUI、CLI 和 MCP）...
+	View	视图
+	Wake	唤醒
+	watched apps on hosts	主机上受监视的应用
+	Window	窗口
+	zoom {zoom}x (Ctrl+wheel)	缩放 {zoom}x（Ctrl+滚轮）
+	Zoom in	放大
+	Zoom out	缩小
+	Upload ->	上传 ->
+	<- Get	<- 获取
+	Someone wants to connect to this PC	有人想连接这台电脑
+	I know this person, continue	我认识此人，继续
+	SOMEONE IS CONNECTED TO THIS PC	有人已连接到这台电脑
+	Not recorded (trusted peer)	不录制（受信任的对等端）
+	End and block caller	结束并阻止对方
+	TetherCraft host	TetherCraft 主机
+	Scr Up	向上滚动
+	Scr Dn	向下滚动
+	Get Clip	获取剪贴板
+	Send Clip	发送剪贴板
+	Send Img	发送图片
+	Auto Clip	自动剪贴板
+	Throttle background to Low	将后台限制为低
+	+ New Session	+ 新会话
+	Session chat	会话聊天
+	Card style	卡片样式
+	Save LLM settings	保存 LLM 设置
+	I verified the words (dismiss)	我已核对单词（关闭）
+	Copy ID	复制 ID
+	no address yet	尚无地址
+	tier: {tier}	级别：{tier}
+	tags: {tags}	标签：{tags}
+	key pinned	密钥已固定
+	first contact: verify words	首次接触：核对单词
+	No session is open. Pick a PC on the Board, or scan the tailnet.	没有打开的会话。请在看板上选择一台电脑，或扫描 Tailnet。
