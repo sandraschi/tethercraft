@@ -438,3 +438,71 @@ fn board_nav_sidebar_narrow_640() {
     harness.run_steps(8);
     harness.snapshot("board_nav_sidebar_narrow_640");
 }
+
+/// i18n screenshots (CRAFT_I18N_STANDARD section 4, item 8): the window in
+/// German and in Japanese, beside the English goldens.
+fn locale_shot(name: &str, locale: &str, section: crate::ui::AppSection) {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.settings.locale = locale.to_string();
+        app.show_section(section);
+    }
+    harness.run_steps(8);
+    harness.snapshot(name);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_german() {
+    locale_shot("board_de", "de", crate::ui::AppSection::Board);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn dashboard_german() {
+    locale_shot("dashboard_de", "de", crate::ui::AppSection::Dashboard);
+}
+
+#[test]
+#[ignore = "needs GPU and a CJK system font: wgpu renderer for golden screenshots"]
+fn board_japanese() {
+    locale_shot("board_ja", "ja", crate::ui::AppSection::Board);
+}
+
+/// Every page and Help dialog in every language, at a narrow and a wide
+/// size, without a GPU: longer German words and CJK text must not break
+/// the layout asserts either.
+#[test]
+fn every_page_survives_every_language() {
+    use crate::help_center::{HelpItem, HelpTab};
+    for lang in crate::i18n::Lang::ALL {
+        for (w, h) in [(640.0, 480.0), (1280.0, 800.0)] {
+            for section in crate::ui::AppSection::ALL {
+                for dialog in [
+                    None,
+                    Some(HelpItem::Tab(HelpTab::GetStarted)),
+                    Some(HelpItem::About),
+                ] {
+                    let mut harness = egui_kittest::Harness::builder()
+                        .with_size(eframe::egui::vec2(w, h))
+                        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+                    {
+                        let app = harness.state_mut();
+                        app.settings.locale = lang.code().to_string();
+                        app.show_section(section);
+                        if let Some(item) = dialog {
+                            app.run_help_item(item);
+                        }
+                    }
+                    harness.run_steps(3);
+                }
+            }
+        }
+    }
+}
