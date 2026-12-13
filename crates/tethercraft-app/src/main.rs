@@ -18,6 +18,7 @@ mod host_panel;
 mod host_win;
 mod llm;
 mod osk;
+mod pages;
 mod service;
 mod session_helper;
 mod siren;
@@ -44,7 +45,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Daemon and onboarding state.
     Status,
+    /// Health check (CPU, RAM, GPU, disks, watched apps), here or on a peer.
     Health {
         /// Optional remote peer to check over an E2E session (omit for local machine).
         peer: Option<String>,
@@ -52,19 +55,23 @@ enum Cmd {
         #[arg(long, value_delimiter = ',')]
         watch: Vec<String>,
     },
+    /// Read or set a peer's clipboard text (permission-gated).
     Clipboard {
         #[command(subcommand)]
         op: ClipboardOp,
     },
+    /// List monitors here or on a peer, or switch the captured monitor.
     Monitors {
         #[command(subcommand)]
         op: MonitorsOp,
     },
+    /// This device id and its fingerprint words.
     Id,
+    /// Address book rows (id, alias, address, tier, key state).
     Peers,
-    PeerInfo {
-        peer: String,
-    },
+    /// One address book row.
+    PeerInfo { peer: String },
+    /// Open a session to a peer in the window, or capture one frame headless.
     Connect {
         peer: String,
         #[arg(long, default_value_t = false)]
@@ -72,22 +79,24 @@ enum Cmd {
         #[arg(long)]
         headless: Option<String>,
     },
-    Screenshot {
-        peer: String,
-        out: String,
-    },
+    /// Save one frame from a peer to a file.
+    Screenshot { peer: String, out: String },
+    /// Add, pin, forget, promote or demote an address book peer.
     Book {
         #[command(subcommand)]
         op: BookOp,
     },
+    /// Export or import the portable address book (peers only, never secrets).
     Config {
         #[command(subcommand)]
         op: ConfigOp,
     },
+    /// Audit log tail.
     Audit {
         #[arg(long)]
         peer: Option<String>,
     },
+    /// Send a Wake-on-LAN magic packet.
     Wake {
         /// Target MAC address (AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF).
         peer: String,
@@ -101,9 +110,7 @@ enum Cmd {
     },
     /// Show which route a session would take without opening one: stored addr
     /// plus rendezvous candidates when --via is set, then direct or relay.
-    Route {
-        peer: String,
-    },
+    Route { peer: String },
     /// List Tailscale peers and whether the TetherCraft port answers on each.
     Tailnet {
         #[arg(long, default_value_t = 21120)]
@@ -122,10 +129,12 @@ enum Cmd {
         #[command(subcommand)]
         op: TotpOp,
     },
+    /// List, get, put, move or remove files, or make folders, in a peer's shared folder.
     Files {
         #[command(subcommand)]
         op: FilesOp,
     },
+    /// Compare a local and a remote folder by content hash and copy the differences.
     Sync {
         peer: String,
         local: String,
@@ -141,45 +150,42 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         confirm: bool,
     },
+    /// Send one file to many peers.
     BroadcastFile {
         peers: String,
         local: String,
         remote: String,
     },
+    /// Pull a remote folder from many peers, one local folder per peer.
     CollectFiles {
         peers: String,
         remote_dir: String,
         local_dir: String,
     },
-    Batch {
-        manifest: String,
-    },
-    Restart {
-        peer: String,
-    },
-    Shutdown {
-        peer: String,
-    },
-    Lock {
-        peer: String,
-    },
+    /// Run a JSON manifest of operations against a peer.
+    Batch { manifest: String },
+    /// Restart a peer (permission-gated).
+    Restart { peer: String },
+    /// Shut down a peer (permission-gated).
+    Shutdown { peer: String },
+    /// Lock a peer's workstation.
+    Lock { peer: String },
+    /// Run a command on a peer over the terminal channel (30 s limit).
     Exec {
         peer: String,
         #[arg(last = true)]
         command: Vec<String>,
     },
-    Tunnel {
-        peer: String,
-        mapping: String,
-    },
-    Chat {
-        peer: String,
-        text: String,
-    },
+    /// Forward a local TCP port through the session.
+    Tunnel { peer: String, mapping: String },
+    /// Send one chat line to a peer.
+    Chat { peer: String, text: String },
+    /// List or inspect the session recordings kept on this PC.
     Recordings {
         #[command(subcommand)]
         op: RecordOp,
     },
+    /// Check signed update metadata from a file against a pinned key.
     UpdateCheck {
         metadata: String,
         #[arg(long)]
@@ -187,14 +193,18 @@ enum Cmd {
         #[arg(long)]
         key: String,
     },
+    /// Platform and build information.
     Platform,
+    /// Open the controller window.
     Gui,
+    /// Run the self-hosted rendezvous and relay server.
     Server {
         #[arg(long, default_value_t = 21126)]
         port: u16,
         #[arg(long, default_value_t = 21127)]
         ws_port: u16,
     },
+    /// Let other PCs connect to this one. Needs the safety question answered in the window.
     Host {
         #[arg(long, default_value_t = 21120)]
         port: u16,
@@ -227,6 +237,7 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         secrets_stdin: bool,
     },
+    /// Headless capture run against a peer.
     Serve {
         peer: String,
         #[arg(long, default_value_t = false)]
@@ -238,6 +249,7 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         input_probe: bool,
     },
+    /// Install, start, stop or uninstall the Windows host service.
     Service {
         #[command(subcommand)]
         op: ServiceOp,
@@ -522,6 +534,12 @@ fn grant_names(grants: &[tethercraft_core::Permission]) -> Vec<String> {
         .iter()
         .map(|g| format!("{g:?}").to_lowercase())
         .collect()
+}
+
+/// Every command-line verb with its help line, straight from the clap
+/// definition above, for the Tools page.
+pub(crate) fn cli_tool_rows() -> Vec<pages::ToolRow> {
+    pages::cli_rows(&<Cli as clap::CommandFactory>::command())
 }
 
 /// Open the controller GUI window. Returns after the window closes.
@@ -2766,6 +2784,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Tools page and `--help` show one line per verb. A verb without one
+    /// is a blank row there.
+    #[test]
+    fn every_cli_verb_has_a_help_line() {
+        let rows = cli_tool_rows();
+        assert!(rows.len() > 30, "verbs found: {}", rows.len());
+        let blank: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.about.trim().is_empty())
+            .map(|r| r.name.as_str())
+            .collect();
+        assert!(blank.is_empty(), "verbs without a help line: {blank:?}");
+        assert!(!rows.iter().any(|r| r.name == "service-run"));
+    }
 
     #[test]
     fn hosting_is_closed_without_a_valid_answer() {

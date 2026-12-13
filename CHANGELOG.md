@@ -12,6 +12,26 @@ Dashboard:
 - Golden screenshot `dashboard_idle` (run with `--ignored` on a GPU machine).
 - Chat dock hint uses normal text size.
 
+Logs and Tools pages:
+
+- **Logs**: this window's audit lines as a page of their own, with a filter (every word must
+  match, any case), a count, Copy shown, and Save to file (a `logs` folder next to the window's
+  settings). The bottom dock stays.
+- Audit lines now start with the local clock time.
+- **Tools**: every command-line verb with its help line and a Copy button, read from the clap
+  definition, and every MCP tool, asked from `tethercraft-mcp` itself. Neither list is typed
+  by hand, so neither can drift.
+- All 37 verbs now have a help line; 32 had none, in the window and in `tethercraft --help`.
+
+Window:
+
+- The chat dock starts closed, so it no longer takes a quarter of an idle window. It opens by
+  itself when the host writes.
+- Sidebar hints and the empty chat line use normal text size.
+- The Dashboard no longer shows a "Dashboard" heading above the "TetherCraft" title.
+- Goldens `logs_page` and `tools_page`; the six existing goldens were re-rendered because the
+  tab bar and the chat dock changed.
+
 ## 0.16.1 - 2026-12-13
 
 Security:

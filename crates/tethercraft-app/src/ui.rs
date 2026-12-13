@@ -35,16 +35,22 @@ pub enum AppSection {
     Dashboard,
     Tailnet,
     Session,
+    /// This window's audit lines, with filter and export.
+    Logs,
+    /// Every command-line verb and MCP tool.
+    Tools,
     Settings,
     Help,
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 6] = [
+    pub const ALL: [AppSection; 8] = [
         AppSection::Board,
         AppSection::Dashboard,
         AppSection::Tailnet,
         AppSection::Session,
+        AppSection::Logs,
+        AppSection::Tools,
         AppSection::Settings,
         AppSection::Help,
     ];
@@ -55,6 +61,8 @@ impl AppSection {
             AppSection::Dashboard => "Dashboard",
             AppSection::Tailnet => "Tailnet",
             AppSection::Session => "Session",
+            AppSection::Logs => "Logs",
+            AppSection::Tools => "Tools",
             AppSection::Settings => "Settings",
             AppSection::Help => "Help",
         }
@@ -228,6 +236,15 @@ pub struct ControllerUi {
     pub show_sidebar: bool,
     pub show_chat: bool,
     pub show_audit: bool,
+    /// Logs page: filter text and the last copy or save result.
+    pub logs_filter: String,
+    pub logs_notice: Option<String>,
+    /// Tools page: filter text, the verbs (read once from the clap definition)
+    /// and the MCP tools (asked once from the MCP server binary).
+    pub tools_filter: String,
+    pub tools_cli: Vec<crate::pages::ToolRow>,
+    pub tools_mcp: Option<Result<Vec<crate::pages::ToolRow>, String>>,
+    pub tools_mcp_rx: Option<mpsc::Receiver<Result<Vec<crate::pages::ToolRow>, String>>>,
     pub show_palette: bool,
     pub show_shortcuts: bool,
     pub show_files: bool,
@@ -1197,8 +1214,16 @@ impl ControllerUi {
             on_tofu: None,
             settings,
             show_sidebar: true,
-            show_chat: true,
+            // Closed until there is something to read: with no session it only
+            // took a quarter of the window. It opens when the host writes.
+            show_chat: false,
             show_audit: true,
+            logs_filter: String::new(),
+            logs_notice: None,
+            tools_filter: String::new(),
+            tools_cli: Vec::new(),
+            tools_mcp: None,
+            tools_mcp_rx: None,
             show_palette: false,
             show_shortcuts: false,
             show_files: false,
@@ -1699,11 +1724,7 @@ impl ControllerUi {
                     }
                 }
                 LiveEvent::Chat(text) => {
-                    self.chat_log.push(format!("remote: {text}"));
-                    if self.chat_log.len() > 200 {
-                        self.chat_log.remove(0);
-                    }
-                    self.push_audit("chat received from host");
+                    self.on_chat_received(&text);
                 }
                 LiveEvent::ChatAck { attended } => {
                     self.on_chat_ack(attended);
@@ -2614,7 +2635,6 @@ impl ControllerUi {
             }
         }
 
-        ui.heading("Dashboard");
         if let Some(section) = self.render_dashboard_hero(ui) {
             self.show_section(section);
             return;
@@ -2821,8 +2841,13 @@ impl ControllerUi {
         }
     }
 
+    /// One audit line, stamped with the local clock time so the Logs page and
+    /// an exported log can be read in order.
     pub fn push_audit(&mut self, line: &str) {
-        self.audit.push(line.to_string());
+        self.audit.push(format!(
+            "{} {line}",
+            chrono::Local::now().format("%H:%M:%S")
+        ));
         if self.audit.len() > 200 {
             let excess = self.audit.len() - 200;
             self.audit.drain(..excess);
@@ -2907,6 +2932,212 @@ impl ControllerUi {
                 while live.frames.try_recv().is_ok() {}
             }
         }
+    }
+
+    /// Logs page: this window's audit lines with a filter, copy and save.
+    fn render_logs(&mut self, ui: &mut egui::Ui) {
+        let skin = self.settings.skin();
+        ui.heading("Logs");
+        ui.label(
+            egui::RichText::new(
+                "What this window did since it started (the last 200 lines). Each host keeps \
+                 its own audit log: run `tethercraft audit` on that PC.",
+            )
+            .color(skin.text),
+        );
+        ui.add_space(6.0);
+        let shown: Vec<String> = crate::pages::filter_audit(&self.audit, &self.logs_filter)
+            .into_iter()
+            .cloned()
+            .collect();
+        let mut copy = false;
+        let mut save = false;
+        ui.horizontal_wrapped(|ui| {
+            let caption = ui.label("Filter");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.logs_filter)
+                    .hint_text("chat, dial, a peer name")
+                    .desired_width(260.0),
+            )
+            .labelled_by(caption.id);
+            if ui.button("Clear").clicked() {
+                self.logs_filter.clear();
+            }
+            ui.label(format!("{} of {} lines", shown.len(), self.audit.len()));
+            if ui
+                .add_enabled(!shown.is_empty(), egui::Button::new("Copy shown"))
+                .clicked()
+            {
+                copy = true;
+            }
+            if ui
+                .add_enabled(!shown.is_empty(), egui::Button::new("Save to file"))
+                .clicked()
+            {
+                save = true;
+            }
+        });
+        if copy || save {
+            let refs: Vec<&String> = shown.iter().collect();
+            let text = crate::pages::audit_export(&refs);
+            if copy {
+                ui.ctx().copy_text(text.clone());
+                self.logs_notice = Some(format!("Copied {} lines.", shown.len()));
+            }
+            if save {
+                self.logs_notice = Some(match crate::pages::save_audit(&text) {
+                    Ok(path) => format!("Saved to {}", path.display()),
+                    Err(e) => format!("Not saved: {e}"),
+                });
+            }
+        }
+        if let Some(notice) = &self.logs_notice {
+            ui.label(egui::RichText::new(notice).color(skin.accent));
+        }
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("logs_page")
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.audit.is_empty() {
+                    ui.label(
+                        "Nothing yet. Connect to a PC, send a file or a chat line, and it \
+                         shows up here.",
+                    );
+                } else if shown.is_empty() {
+                    ui.label("No line matches the filter.");
+                }
+                for line in &shown {
+                    ui.monospace(line);
+                }
+            });
+    }
+
+    /// Tools page: every command-line verb and every MCP tool, each with a
+    /// copy button. Both lists come from the programs, not from a typed copy.
+    fn render_tools(&mut self, ui: &mut egui::Ui) {
+        let skin = self.settings.skin();
+        if self.tools_cli.is_empty() {
+            self.tools_cli = crate::cli_tool_rows();
+        }
+        if self.tools_mcp.is_none() && self.tools_mcp_rx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::pages::query_mcp_tools());
+            });
+            self.tools_mcp_rx = Some(rx);
+        }
+        if let Some(rx) = &self.tools_mcp_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.tools_mcp = Some(result);
+                self.tools_mcp_rx = None;
+            }
+        }
+        ui.heading("Tools");
+        ui.label(
+            egui::RichText::new(
+                "Everything the window does is also a command and an MCP tool. Both lists \
+                 below are read from the programs themselves.",
+            )
+            .color(skin.text),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let caption = ui.label("Filter");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.tools_filter)
+                    .hint_text("files, chat, tunnel")
+                    .desired_width(260.0),
+            )
+            .labelled_by(caption.id);
+            if ui.button("Clear").clicked() {
+                self.tools_filter.clear();
+            }
+        });
+        ui.separator();
+        let mut copied: Option<String> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("tools_page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let verbs = crate::pages::filter_rows(&self.tools_cli, &self.tools_filter);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Command line: {} of {} verbs",
+                        verbs.len(),
+                        self.tools_cli.len()
+                    ))
+                    .size(18.0)
+                    .strong()
+                    .color(skin.accent),
+                );
+                ui.label("Copy puts the help command for that verb on the clipboard.");
+                egui::Grid::new("tools_cli_grid")
+                    .num_columns(3)
+                    .striped(true)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        for row in verbs {
+                            let line = format!("tethercraft {} --help", row.name);
+                            if ui.button("Copy").on_hover_text(&line).clicked() {
+                                copied = Some(line);
+                            }
+                            ui.monospace(format!("tethercraft {}", row.name));
+                            ui.label(egui::RichText::new(&row.about).color(skin.text));
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(12.0);
+                ui.label(
+                    egui::RichText::new("MCP tools")
+                        .size(18.0)
+                        .strong()
+                        .color(skin.accent),
+                );
+                match &self.tools_mcp {
+                    None => {
+                        ui.label(format!("Asking {} ...", crate::pages::mcp_binary_name()));
+                    }
+                    Some(Err(e)) => {
+                        ui.label(egui::RichText::new(format!("Not available: {e}")).color(skin.warn));
+                    }
+                    Some(Ok(rows)) => {
+                        let tools = crate::pages::filter_rows(rows, &self.tools_filter);
+                        ui.label(format!(
+                            "{} of {} tools, as {} reports them. Copy puts the tool name on the clipboard.",
+                            tools.len(),
+                            rows.len(),
+                            crate::pages::mcp_binary_name()
+                        ));
+                        egui::Grid::new("tools_mcp_grid")
+                            .num_columns(3)
+                            .striped(true)
+                            .spacing([12.0, 6.0])
+                            .show(ui, |ui| {
+                                for row in tools {
+                                    if ui.button("Copy").clicked() {
+                                        copied = Some(row.name.clone());
+                                    }
+                                    ui.monospace(&row.name);
+                                    ui.label(egui::RichText::new(&row.about).color(skin.text));
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                }
+            });
+        if let Some(text) = copied {
+            ui.ctx().copy_text(text);
+            self.push_audit("copied a tool line to the clipboard");
+        }
+    }
+
+    /// A chat line typed at the host panel arrived.
+    pub fn on_chat_received(&mut self, text: &str) {
+        self.push_chat(format!("remote: {text}"));
+        self.show_chat = true;
+        self.push_audit("chat received from host");
     }
 
     /// Record one line this side sent, waiting for the host's receipt.
@@ -3091,7 +3322,7 @@ impl ControllerUi {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if self.chat_log.is_empty() {
-                    ui.small("No chat yet. Connect to a session, then say hello.");
+                    ui.label("No chat yet. Connect to a session, then say hello.");
                 }
                 for line in &self.chat_log {
                     ui.label(line);
@@ -4075,11 +4306,11 @@ impl eframe::App for ControllerUi {
                         }
                     });
                     ui.separator();
-                    ui.small(
+                    ui.label(
                         "Click a card to select. Double-click a card (or press Connect) to start.",
                     );
                     if self.board.filter.is_empty() {
-                        ui.small("Type above to filter by name, id, tier, or address.");
+                        ui.label("Type above to filter by name, id, tier, or address.");
                     }
                 });
         }
@@ -4125,6 +4356,12 @@ impl eframe::App for ControllerUi {
                 }
                 AppSection::Tailnet => {
                     self.render_tailnet(ui);
+                }
+                AppSection::Logs => {
+                    self.render_logs(ui);
+                }
+                AppSection::Tools => {
+                    self.render_tools(ui);
                 }
                 AppSection::Settings => {
                     self.render_settings(ui);
@@ -4819,6 +5056,42 @@ mod tests {
         assert!(dashboard_cards_per_row(100.0, 176.0, 8.0, 5) == 1);
         assert!(dashboard_cards_per_row(f32::NAN, 176.0, 8.0, 5) == 1);
         assert!(dashboard_cards_per_row(808.0, 176.0, 8.0, 0) == 1);
+    }
+
+    #[test]
+    fn logs_and_tools_are_sections_of_their_own() {
+        assert!(AppSection::ALL.contains(&AppSection::Logs));
+        assert!(AppSection::ALL.contains(&AppSection::Tools));
+        assert!(AppSection::Logs.title() == "Logs");
+        assert!(AppSection::Tools.title() == "Tools");
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.show_section(AppSection::Logs);
+        assert!(ui.section == AppSection::Logs);
+        ui.show_section(AppSection::Tools);
+        assert!(ui.section == AppSection::Tools);
+    }
+
+    #[test]
+    fn chat_dock_starts_closed_and_opens_when_the_host_writes() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        assert!(!ui.show_chat);
+        ui.on_chat_received("hello");
+        assert!(ui.show_chat);
+        assert!(ui.chat_log.last().is_some_and(|l| l == "remote: hello"));
+    }
+
+    #[test]
+    fn audit_lines_carry_a_clock_time() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.push_audit("chat sent");
+        let line = ui.audit[0].clone();
+        assert!(line.ends_with(" chat sent"), "got: {line}");
+        let stamp: Vec<char> = line.chars().take(8).collect();
+        assert!(
+            stamp.len() == 8 && stamp[2] == ':' && stamp[5] == ':',
+            "got: {line}"
+        );
+        assert!(stamp.iter().filter(|c| c.is_ascii_digit()).count() == 6);
     }
 
     #[test]

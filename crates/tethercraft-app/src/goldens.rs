@@ -153,3 +153,60 @@ fn dashboard_idle_hero() {
     harness.run_steps(8);
     harness.snapshot("dashboard_idle");
 }
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn logs_page_with_filter() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        // Fixed lines: push_audit stamps the wall clock, which a golden cannot hold.
+        app.audit = vec![
+            "21:14:02 dial goliath over quic".to_string(),
+            "21:14:03 session started with goliath".to_string(),
+            "21:15:40 chat sent".to_string(),
+            "21:15:41 chat received from host".to_string(),
+            "21:17:09 file download started: notes.txt".to_string(),
+        ];
+        app.logs_filter = "chat".to_string();
+        app.show_section(crate::ui::AppSection::Logs);
+    }
+    harness.run_steps(8);
+    harness.snapshot("logs_page");
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn tools_page_lists_verbs() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        // Pinned so the golden does not depend on an MCP binary next to the
+        // test program.
+        app.tools_mcp = Some(Ok(vec![
+            crate::pages::ToolRow {
+                name: "sessions".to_string(),
+                about: "open live sessions (read-only)".to_string(),
+            },
+            crate::pages::ToolRow {
+                name: "connect".to_string(),
+                about: "dial a peer and hold the session (needs confirm)".to_string(),
+            },
+        ]));
+        app.show_section(crate::ui::AppSection::Tools);
+    }
+    harness.run_steps(8);
+    harness.snapshot("tools_page");
+}
