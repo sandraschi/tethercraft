@@ -246,8 +246,13 @@ pub struct ControllerUi {
     pub tools_mcp: Option<Result<Vec<crate::pages::ToolRow>, String>>,
     pub tools_mcp_rx: Option<mpsc::Receiver<Result<Vec<crate::pages::ToolRow>, String>>>,
     pub show_palette: bool,
+    /// Command palette filter text.
+    pub palette_query: String,
+    /// Help Center window (Help menu items 3 to 10).
+    pub help_center: crate::help_center::HelpCenter,
+    /// Keyboard Shortcuts dialog filter text.
+    pub shortcuts_query: String,
     pub show_shortcuts: bool,
-    pub show_files: bool,
     pub show_licenses: bool,
     pub show_about: bool,
     pub shot_no: u64,
@@ -505,6 +510,9 @@ pub struct DashboardKpis {
 
 /// How many Dashboard cards fit in one row of `avail` points. Never zero, never
 /// more than there are cards.
+/// Narrowest the three board columns are laid out; a thinner window clips.
+const BOARD_MIN_WIDTH: f32 = 3.0 * 120.0;
+
 pub fn dashboard_cards_per_row(avail: f32, card_w: f32, gap: f32, cards: usize) -> usize {
     let fit = ((avail + gap) / (card_w + gap)).floor();
     let fit = if fit.is_finite() && fit >= 1.0 {
@@ -513,6 +521,71 @@ pub fn dashboard_cards_per_row(avail: f32, card_w: f32, gap: f32, cards: usize) 
         1
     };
     fit.clamp(1, cards.max(1))
+}
+
+/// Rows of the Licenses & Notices dialog: component, licence, note.
+const LICENSE_ROWS: &[(&str, &str, &str)] = &[
+    ("TetherCraft", "MIT OR Apache-2.0", "This program."),
+    (
+        "OpenH264",
+        "BSD-2-Clause",
+        "Statically compiled from vendored C++ source at build time; no binary is downloaded. Cisco covers MPEG-LA royalties only for its own binary distribution: a self-built codec binary is the builder's licensing responsibility; fine for lab use, review before public release.",
+    ),
+    ("egui, eframe", "MIT OR Apache-2.0", "The window."),
+    ("egui_commonmark", "MIT OR Apache-2.0", "Renders the Help Center."),
+    ("pulldown-cmark", "MIT", "Markdown parser behind the Help Center."),
+    ("quinn, rustls", "MIT OR Apache-2.0 (rustls also ISC)", "QUIC transport and TLS 1.3."),
+    ("ed25519-dalek, spake2, chacha20poly1305", "BSD-3-Clause / MIT OR Apache-2.0", "Device keys, password login, session encryption."),
+    ("Everything else", "see ATTRIBUTION.md", "One row per dependency, checked by cargo-deny."),
+];
+
+/// The Help menu entry a key press asks for: F1 or Ctrl+/ for Keyboard
+/// Shortcuts, Ctrl+Shift+P or Ctrl+K for the Command Palette. Ctrl+/ and
+/// Ctrl+K are left to a text field that has the keyboard.
+fn help_hotkey(i: &egui::InputState, typing: bool) -> Option<crate::help_center::HelpItem> {
+    use crate::help_center::HelpItem;
+    let ctrl = i.modifiers.command;
+    if i.key_pressed(egui::Key::F1) {
+        return Some(HelpItem::KeyboardShortcuts);
+    }
+    if ctrl && i.modifiers.shift && i.key_pressed(egui::Key::P) {
+        return Some(HelpItem::CommandPalette);
+    }
+    if typing {
+        return None;
+    }
+    if ctrl && i.key_pressed(egui::Key::Slash) {
+        return Some(HelpItem::KeyboardShortcuts);
+    }
+    if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::K) {
+        return Some(HelpItem::CommandPalette);
+    }
+    None
+}
+
+/// One command palette entry's action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    Section(AppSection),
+    EndSession,
+    Screenshot,
+    Help(crate::help_center::HelpItem),
+}
+
+/// Entries whose label contains every word of `query`, any case.
+pub fn filter_palette(
+    entries: &[(String, PaletteAction)],
+    query: &str,
+) -> Vec<(String, PaletteAction)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    entries
+        .iter()
+        .filter(|(label, _)| {
+            let l = label.to_lowercase();
+            words.iter().all(|w| l.contains(w.as_str()))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Label of the sidebar toggle wherever it appears (menu, top bar).
@@ -1225,8 +1298,10 @@ impl ControllerUi {
             tools_mcp: None,
             tools_mcp_rx: None,
             show_palette: false,
+            palette_query: String::new(),
+            help_center: crate::help_center::HelpCenter::default(),
+            shortcuts_query: String::new(),
             show_shortcuts: false,
-            show_files: false,
             show_licenses: false,
             show_about: false,
             shot_no: 0,
@@ -1431,7 +1506,7 @@ impl ControllerUi {
             }
         });
         if let Some(e) = &self.tailnet.error {
-            ui.colored_label(egui::Color32::from_rgb(220, 120, 120), e);
+            ui.colored_label(self.settings.skin().danger, e);
         }
         if self.tailnet.peers.is_empty() && !self.tailnet.scanning {
             ui.label(if self.tailnet.scanned_once {
@@ -1462,9 +1537,9 @@ impl ControllerUi {
                         ui.label(&p.ip);
                         ui.label(if p.online { "online" } else { "offline" });
                         let color = match p.tethercraft.as_str() {
-                            "open" => egui::Color32::from_rgb(120, 200, 120),
-                            "closed" | "timeout" => egui::Color32::from_rgb(200, 160, 90),
-                            _ => egui::Color32::GRAY,
+                            "open" => self.settings.skin().ok,
+                            "closed" | "timeout" => self.settings.skin().warn,
+                            _ => self.settings.skin().muted,
                         };
                         ui.colored_label(color, &p.tethercraft);
                         if ui
@@ -1553,7 +1628,7 @@ impl ControllerUi {
                     ui.label(format!("Address: {}", prompt.addr));
                     if prompt.expected_key.is_some() {
                         ui.colored_label(
-                            egui::Color32::from_rgb(0, 140, 60),
+                            self.settings.skin().ok,
                             "Host key pinned (mismatch will be refused).",
                         );
                     } else {
@@ -1603,7 +1678,7 @@ impl ControllerUi {
                         );
                     });
                     if let Some(err) = &prompt.error {
-                        ui.colored_label(egui::Color32::RED, err);
+                        ui.colored_label(self.settings.skin().danger, err);
                     }
                     if busy {
                         ui.label("Connecting (SPAKE2 + E2E)...");
@@ -1849,7 +1924,7 @@ impl ControllerUi {
                     } else {
                         format!("QUIC {:.1} ms", us as f64 / 1000.0)
                     };
-                    ui.colored_label(egui::Color32::from_rgb(0, 150, 70), rtt_text);
+                    ui.colored_label(self.settings.skin().ok, rtt_text);
                 } else {
                     ui.label("TCP");
                 }
@@ -2008,7 +2083,7 @@ impl ControllerUi {
                     egui::RichText::new(format!("Pad:{pads}"))
                         .small()
                         .strong()
-                        .color(egui::Color32::from_rgb(80, 220, 140)),
+                        .color(self.settings.skin().ok),
                 )
                 .on_hover_text("Local XInput gamepad(s) forwarding to host");
             }
@@ -2256,7 +2331,7 @@ impl ControllerUi {
                         ui.text_edit_singleline(&mut modal.key_hex);
                     });
                     if let Some(err) = &modal.error {
-                        ui.colored_label(egui::Color32::RED, err);
+                        ui.colored_label(self.settings.skin().danger, err);
                     }
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -2389,7 +2464,7 @@ impl ControllerUi {
         ui: &mut egui::Ui,
         width: f32,
         label: &str,
-        status: &str,
+        (status, skin): (&str, &crate::skin::Skin),
         badges: &str,
         tex: Option<&egui::TextureHandle>,
         active: bool,
@@ -2398,9 +2473,9 @@ impl ControllerUi {
             ui.set_width(width);
             ui.horizontal(|ui| {
                 let color = match status {
-                    "live" => egui::Color32::from_rgb(120, 200, 120),
-                    "disconnected" => egui::Color32::from_rgb(200, 120, 120),
-                    _ => egui::Color32::from_rgb(200, 170, 90),
+                    "live" => skin.ok,
+                    "disconnected" => skin.danger,
+                    _ => skin.warn,
                 };
                 ui.colored_label(color, "●");
                 ui.strong(label);
@@ -2662,6 +2737,7 @@ impl ControllerUi {
         let cols = ((avail / 340.0).floor() as usize).clamp(1, 3);
         let tile_w = ((avail - 12.0 * (cols as f32 - 1.0)) / cols as f32).max(220.0);
 
+        let skin = self.settings.skin();
         ui.horizontal_wrapped(|ui| {
             // Foreground tile.
             if self.session_active {
@@ -2678,7 +2754,7 @@ impl ControllerUi {
                     ui,
                     tile_w,
                     &label,
-                    &status,
+                    (&status, &skin),
                     &badges,
                     self.texture.as_ref(),
                     true,
@@ -2699,7 +2775,7 @@ impl ControllerUi {
                     ui,
                     tile_w,
                     &p.label,
-                    &status,
+                    (&status, &skin),
                     &badges,
                     p.thumb.as_ref(),
                     false,
@@ -2931,6 +3007,103 @@ impl ControllerUi {
             if let FrameSource::Live(live) = &mut self.source {
                 while live.frames.try_recv().is_ok() {}
             }
+        }
+    }
+
+    /// Everything the command palette offers right now.
+    pub fn palette_entries(&self) -> Vec<(String, PaletteAction)> {
+        use crate::help_center::{help_item_label, help_menu, HelpItem};
+        let mut out: Vec<(String, PaletteAction)> = AppSection::ALL
+            .iter()
+            .filter(|s| **s != AppSection::Session || self.session_active)
+            .map(|s| (format!("Go to {}", s.title()), PaletteAction::Section(*s)))
+            .collect();
+        if self.session_active {
+            out.push(("End session".to_string(), PaletteAction::EndSession));
+            out.push(("Screenshot to file".to_string(), PaletteAction::Screenshot));
+        }
+        for item in help_menu() {
+            if matches!(item, HelpItem::Separator | HelpItem::CommandPalette) {
+                continue;
+            }
+            let label = help_item_label(item).trim_end_matches("...");
+            out.push((format!("Help: {label}"), PaletteAction::Help(item)));
+        }
+        out
+    }
+
+    /// Run one palette entry.
+    pub fn run_palette(&mut self, action: PaletteAction) {
+        match action {
+            PaletteAction::Section(s) => self.show_section(s),
+            PaletteAction::EndSession => self.end_session(),
+            PaletteAction::Screenshot => self.screenshot_to_file(),
+            PaletteAction::Help(item) => self.run_help_item(item),
+        }
+    }
+
+    /// Carry out one Help menu entry.
+    pub fn run_help_item(&mut self, item: crate::help_center::HelpItem) {
+        use crate::help_center::HelpItem;
+        match item {
+            HelpItem::CommandPalette => {
+                self.palette_query.clear();
+                self.show_palette = true;
+            }
+            HelpItem::KeyboardShortcuts => self.show_shortcuts = true,
+            HelpItem::Separator => {}
+            HelpItem::Tab(tab) => self.help_center.open_tab(tab),
+            HelpItem::Licenses => self.show_licenses = true,
+            HelpItem::About => self.show_about = true,
+        }
+    }
+
+    /// Switch to the named skin. Unknown names change nothing. Returns true when
+    /// the skin changed; the caller saves the settings.
+    pub fn set_skin(&mut self, name: &str) -> bool {
+        if self.settings.skin == name || !SKINS.iter().any(|s| s.name == name) {
+            return false;
+        }
+        self.settings.skin = name.to_string();
+        true
+    }
+
+    /// View > Skin: every skin, dark ones then light ones, a click applies it
+    /// at once and keeps it for the next start.
+    fn skin_menu(&mut self, ui: &mut egui::Ui) {
+        let muted = self.settings.skin().muted;
+        let (dark, light) = crate::skin::skins_dark_then_light();
+        let mut pick: Option<&'static str> = None;
+        for (title, group) in [("Dark", dark), ("Light", light)] {
+            ui.label(egui::RichText::new(title).color(muted));
+            for skin in group {
+                if ui
+                    .add(egui::Button::selectable(
+                        self.settings.skin == skin.name,
+                        skin.name,
+                    ))
+                    .clicked()
+                {
+                    pick = Some(skin.name);
+                }
+            }
+            ui.separator();
+        }
+        if ui
+            .add(egui::Button::new("Backdrops and card styles...").shortcut_text("Ctrl+,"))
+            .clicked()
+        {
+            self.show_section(AppSection::Settings);
+            ui.close();
+        }
+        if let Some(name) = pick {
+            if self.set_skin(name) {
+                if !self.settings.save() {
+                    self.push_audit("settings save failed");
+                }
+                self.push_audit(&format!("skin set to {name}"));
+            }
+            ui.close();
         }
     }
 
@@ -3615,6 +3788,8 @@ impl ControllerUi {
                         self.show_audit = !self.show_audit;
                     }
                     ui.separator();
+                    ui.menu_button("Skin", |ui| self.skin_menu(ui));
+                    ui.separator();
                     if ui.button("Zoom in").clicked() {
                         self.zoom = clamp_zoom(self.zoom * 1.25);
                         ui.close();
@@ -3669,25 +3844,22 @@ impl ControllerUi {
                     }
                 });
                 ui.menu_button("Help", |ui| {
-                    if ui.button("Command palette...").clicked() {
-                        self.show_palette = true;
-                        ui.close();
-                    }
-                    if ui.button("Keyboard shortcuts...").clicked() {
-                        self.show_shortcuts = true;
-                        ui.close();
-                    }
-                    if ui.button("Project files & docs...").clicked() {
-                        self.show_files = true;
-                        ui.close();
-                    }
-                    if ui.button("Licenses & notices...").clicked() {
-                        self.show_licenses = true;
-                        ui.close();
-                    }
-                    if ui.button("About TetherCraft...").clicked() {
-                        self.show_about = true;
-                        ui.close();
+                    use crate::help_center::{
+                        help_item_hotkey, help_item_label, help_menu, HelpItem,
+                    };
+                    for item in help_menu() {
+                        if item == HelpItem::Separator {
+                            ui.separator();
+                            continue;
+                        }
+                        let mut button = egui::Button::new(help_item_label(item));
+                        if let Some(keys) = help_item_hotkey(item) {
+                            button = button.shortcut_text(keys);
+                        }
+                        if ui.add(button).clicked() {
+                            self.run_help_item(item);
+                            ui.close();
+                        }
                     }
                 });
             });
@@ -3718,108 +3890,205 @@ impl ControllerUi {
     /// The standard five help dialogs. Each one states facts; none triggers
     /// actions except Close.
     fn render_help_dialogs(&mut self, ctx: &egui::Context) {
+        let skin = self.settings.skin();
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if esc {
+            self.show_palette = false;
+            self.show_shortcuts = false;
+            self.show_licenses = false;
+            self.show_about = false;
+        }
+        self.help_center.show(ctx, &skin);
         if self.show_palette {
-            egui::Window::new("Command palette")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
-                .show(ctx, |ui| {
-                    ui.label("Jump anywhere without touching the mouse-first bar:");
-                    for tab in AppSection::ALL {
-                        if ui.button(format!("Go to {}", tab.title())).clicked() {
-                            self.show_section(tab);
-                            self.show_palette = false;
-                        }
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(self.session_active, egui::Button::new("End session"))
-                        .clicked()
-                    {
-                        self.end_session();
-                        self.show_palette = false;
-                    }
-                    if ui
-                        .add_enabled(self.session_active, egui::Button::new("Screenshot to file"))
-                        .clicked()
-                    {
-                        self.screenshot_to_file();
-                        self.show_palette = false;
-                    }
-                    if ui.button("Close").clicked() {
-                        self.show_palette = false;
-                    }
-                });
-        }
-        if self.show_shortcuts {
-            egui::Window::new("Keyboard shortcuts")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
-                .show(ctx, |ui| {
-                    for (keys, what) in [
-                        ("Ctrl+,", "Open Settings"),
-                        ("Ctrl+B", "Show / hide the peer sidebar"),
-                        ("Ctrl+wheel", "Zoom the session view"),
-                        ("Ctrl+0", "Reset zoom"),
-                        ("Enter (in chat)", "Send the chat line"),
-                        ("Double-click a card", "Open the Connect dialog"),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.monospace(keys);
-                            ui.label(what);
-                        });
-                    }
-                    if ui.button("Close").clicked() {
-                        self.show_shortcuts = false;
-                    }
-                });
-        }
-        if self.show_files {
-            egui::Window::new("Project files & docs")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
-                .show(ctx, |ui| {
-                    ui.label("State lives next to the store; docs live in the repo:");
-                    ui.monospace(format!("store: {}", super::store_path()));
-                    ui.monospace(format!("ui prefs: {}", UiSettings::path().display()));
-                    ui.monospace(r"%PROGRAMDATA%\TetherCraft\host.json (service config)");
-                    ui.monospace("docs/GUI.md, docs/TOOLS.md, docs/FEATURES.md");
-                    ui.monospace("skills/tethercraft-remote/SKILL.md (agent skill)");
-                    if ui.button("Close").clicked() {
-                        self.show_files = false;
-                    }
-                });
-        }
-        if self.show_licenses {
-            egui::Window::new("Licenses & notices")
+            let entries = self.palette_entries();
+            let shown = filter_palette(&entries, &self.palette_query);
+            let mut run: Option<PaletteAction> = None;
+            let mut open = true;
+            egui::Window::new("Command Palette")
+                .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
+                .default_width(520.0)
+                .min_width(480.0)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
                 .show(ctx, |ui| {
-                    ui.label("TetherCraft: MIT OR Apache-2.0 (see LICENSE-MIT).");
-                    ui.label("OpenH264: BSD-2-Clause, statically compiled from vendored C++ source at build time; no binary is downloaded.");
-                    ui.label("Note: Cisco covers MPEG-LA royalties only for its own binary distribution. A self-built codec binary is the builder's licensing responsibility; fine for lab use, review before public release.");
-                    ui.label("egui/eframe: MIT OR Apache-2.0.");
-                    if ui.button("Close").clicked() {
-                        self.show_licenses = false;
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.palette_query)
+                            .hint_text("Type to filter, Enter runs the first match")
+                            .desired_width(f32::INFINITY),
+                    );
+                    field.request_focus();
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        run = shown.first().map(|(_, a)| *a);
                     }
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            if shown.is_empty() {
+                                ui.label("Nothing matches.");
+                            }
+                            for (label, action) in &shown {
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 26.0],
+                                        egui::Button::new(label.as_str()),
+                                    )
+                                    .clicked()
+                                {
+                                    run = Some(*action);
+                                }
+                            }
+                        });
                 });
+            if !open {
+                self.show_palette = false;
+            }
+            if let Some(action) = run {
+                self.show_palette = false;
+                self.run_palette(action);
+            }
+        }
+        if self.show_shortcuts {
+            let mut open = true;
+            egui::Window::new("Keyboard Shortcuts")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size([600.0, 480.0])
+                .min_size([560.0, 440.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let caption = ui.label("Filter");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.shortcuts_query)
+                                .hint_text("zoom, help, session")
+                                .desired_width(260.0),
+                        )
+                        .labelled_by(caption.id);
+                    });
+                    ui.separator();
+                    let rows = crate::help_center::filter_shortcuts(&self.shortcuts_query);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if rows.is_empty() {
+                                ui.label("No shortcut matches.");
+                            }
+                            let mut group = "";
+                            for row in rows {
+                                if row.group != group {
+                                    group = row.group;
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(group)
+                                            .size(17.0)
+                                            .strong()
+                                            .color(skin.accent),
+                                    );
+                                }
+                                ui.horizontal_top(|ui| {
+                                    ui.add_sized(
+                                        [170.0, 20.0],
+                                        egui::Label::new(
+                                            egui::RichText::new(row.keys)
+                                                .monospace()
+                                                .color(skin.text),
+                                        ),
+                                    );
+                                    ui.add(egui::Label::new(row.action).wrap());
+                                });
+                            }
+                        });
+                });
+            if !open {
+                self.show_shortcuts = false;
+            }
+        }
+        if self.show_licenses {
+            let mut open = true;
+            egui::Window::new("Licenses & Notices")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size([720.0, 520.0])
+                .min_size([640.0, 480.0])
+                .show(ctx, |ui| {
+                    ui.label(
+                        "TetherCraft is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). Every dependency's licence is listed in ATTRIBUTION.md; cargo-deny enforces the allowlist in deny.toml.",
+                    );
+                    ui.separator();
+                    egui::Grid::new("licenses_head")
+                        .num_columns(3)
+                        .min_col_width(150.0)
+                        .show(ui, |ui| {
+                            ui.strong("Component");
+                            ui.strong("Licence");
+                            ui.strong("Note");
+                            ui.end_row();
+                        });
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Grid::new("licenses_rows")
+                                .num_columns(3)
+                                .min_col_width(150.0)
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for (name, licence, note) in LICENSE_ROWS {
+                                        ui.label(*name);
+                                        ui.label(*licence);
+                                        ui.add(egui::Label::new(*note).wrap());
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                });
+            if !open {
+                self.show_licenses = false;
+            }
         }
         if self.show_about {
+            let mut open = true;
             egui::Window::new("About TetherCraft")
+                .open(&mut open)
                 .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+                .resizable(true)
+                .default_width(560.0)
+                .min_width(480.0)
                 .show(ctx, |ui| {
-                    ui.heading(format!("TetherCraft {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Pure-Rust remote desktop: native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions.");
-                    ui.label("GUI, full CLI, and confirm-gated MCP server on one command bus. No display driver, no cloud account.");
-                    if ui.button("Close").clicked() {
-                        self.show_about = false;
-                    }
+                    ui.label(
+                        egui::RichText::new(format!("TetherCraft {}", env!("CARGO_PKG_VERSION")))
+                            .size(22.0)
+                            .strong()
+                            .color(skin.accent),
+                    );
+                    ui.label("Remote desktop for your own PCs and the people you trust, written in Rust: native protocol, SPAKE2 login, pinned host keys, end-to-end encrypted sessions, permissions enforced on the host.");
+                    ui.add_space(8.0);
+                    let rows = [
+                        ("Version", env!("CARGO_PKG_VERSION").to_string()),
+                        ("Platform", format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)),
+                        ("Licence", "MIT OR Apache-2.0".to_string()),
+                        ("Unsafe code", "Only at the Windows API and C boundary (capture, codec, input, FFI); every block has a SAFETY comment".to_string()),
+                        ("Address book", super::store_path()),
+                        ("Window settings", UiSettings::path().display().to_string()),
+                        ("Service config", r"%PROGRAMDATA%\TetherCraft\host.json".to_string()),
+                        ("Source", "github.com/sandraschi/tethercraft".to_string()),
+                    ];
+                    egui::Grid::new("about_facts")
+                        .num_columns(2)
+                        .spacing([16.0, 6.0])
+                        .show(ui, |ui| {
+                            for (k, v) in rows {
+                                ui.label(egui::RichText::new(k).color(skin.muted));
+                                ui.add(egui::Label::new(v).wrap());
+                                ui.end_row();
+                            }
+                        });
                 });
+            if !open {
+                self.show_about = false;
+            }
         }
     }
 
@@ -4138,11 +4407,21 @@ impl eframe::App for ControllerUi {
             {
                 self.toggle_sidebar();
             }
+            // Help keys. Not on the Session tab: there every key goes to the
+            // remote PC, which may need F1 or Ctrl+K itself.
+            if self.section != AppSection::Session {
+                // Read before ctx.input: calling back into ctx inside its input
+                // closure locks the context twice and deadlocks.
+                let typing = ctx.wants_keyboard_input();
+                if let Some(item) = ctx.input(|i| help_hotkey(i, typing)) {
+                    self.run_help_item(item);
+                }
+            }
 
             if self.outgoing_only {
                 egui::TopBottomPanel::top("outgoing").show(ctx, |ui| {
                     ui.colored_label(
-                        egui::Color32::YELLOW,
+                        self.settings.skin().warn,
                         "Outgoing-only mode: incoming connections are disabled for 24 h. \
                      If someone is on the phone telling you what to do, hang up now.",
                     );
@@ -4155,7 +4434,7 @@ impl eframe::App for ControllerUi {
                 ui.horizontal_wrapped(|ui| {
                     let key_short = &notice.key_hex[..notice.key_hex.len().min(12)];
                     ui.colored_label(
-                        egui::Color32::from_rgb(180, 110, 0),
+                        self.settings.skin().warn,
                         format!(
                             "FIRST CONTACT (TOFU): new host key ({key_short}...) pinned for {}. Verify these words out of band: {}",
                             notice.peer_id, notice.words
@@ -4458,7 +4737,7 @@ impl eframe::App for ControllerUi {
                     }
                     if self.live_dead {
                         ui.colored_label(
-                            egui::Color32::YELLOW,
+                            self.settings.skin().warn,
                             "Remote stream ended. Press End session, then Connect again.",
                         );
                     }
@@ -4485,6 +4764,10 @@ impl eframe::App for ControllerUi {
                     let mut connect_id: Option<String> = None;
                     let selected = self.selected.clone();
                     let empty_book = self.board.cards.is_empty();
+                    // ui.columns splits (width - spacing) and debug-asserts
+                    // on a negative share, which a window dragged down to a
+                    // sliver produced. Below this width the board clips.
+                    ui.set_min_width(BOARD_MIN_WIDTH);
                     ui.columns(BoardCol::ALL.len(), |cols| {
                         for (i, col) in BoardCol::ALL.iter().enumerate() {
                             let cards = self.board.visible_in(*col);
@@ -4508,11 +4791,8 @@ impl eframe::App for ControllerUi {
                                             for peer in cards {
                                                 let is_sel =
                                                     selected.as_deref() == Some(peer.id.as_str());
-                                                let dot = if peer.has_key {
-                                                    egui::Color32::GREEN
-                                                } else {
-                                                    egui::Color32::YELLOW
-                                                };
+                                                let dot =
+                                                    if peer.has_key { skin.ok } else { skin.warn };
                                                 let base_stroke = if is_sel {
                                                     egui::Stroke::new(2.0_f32, skin.accent)
                                                 } else {
@@ -4528,10 +4808,8 @@ impl eframe::App for ControllerUi {
                                                         ui.colored_label(dot, "●");
                                                         if peer.favorite {
                                                             ui.colored_label(
-                                                                egui::Color32::from_rgb(
-                                                                    245, 200, 66,
-                                                                ),
-                                                                "*",
+                                                                skin.warn,
+                                                                egui::RichText::new("*").strong(),
                                                             );
                                                         }
                                                         ui.strong(peer.display_name());
@@ -4938,7 +5216,7 @@ mod tests {
         let ui = ControllerUi::new(Vec::new(), false, false, None);
         assert!(!ui.show_palette);
         assert!(!ui.show_shortcuts);
-        assert!(!ui.show_files);
+        assert!(!ui.help_center.open);
         assert!(!ui.show_licenses);
         assert!(!ui.show_about);
         assert!(ui.show_audit);
@@ -5092,6 +5370,34 @@ mod tests {
             "got: {line}"
         );
         assert!(stamp.iter().filter(|c| c.is_ascii_digit()).count() == 6);
+    }
+
+    #[test]
+    fn help_menu_items_open_the_right_dialog_or_tab() {
+        use crate::help_center::{HelpItem, HelpTab};
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        assert!(!ui.help_center.open);
+        ui.run_help_item(HelpItem::Tab(HelpTab::Pitfalls));
+        assert!(ui.help_center.open && ui.help_center.tab == HelpTab::Pitfalls);
+        ui.run_help_item(HelpItem::Tab(HelpTab::Docs));
+        assert!(ui.help_center.tab == HelpTab::Docs);
+        ui.run_help_item(HelpItem::CommandPalette);
+        assert!(ui.show_palette);
+        ui.run_help_item(HelpItem::KeyboardShortcuts);
+        assert!(ui.show_shortcuts);
+        ui.run_help_item(HelpItem::Licenses);
+        assert!(ui.show_licenses);
+        ui.run_help_item(HelpItem::About);
+        assert!(ui.show_about);
+    }
+
+    #[test]
+    fn set_skin_switches_known_skins_only() {
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.set_skin("Daylight Booth");
+        assert!(ui.settings.skin == "Daylight Booth");
+        ui.set_skin("No Such Skin");
+        assert!(ui.settings.skin == "Daylight Booth");
     }
 
     #[test]

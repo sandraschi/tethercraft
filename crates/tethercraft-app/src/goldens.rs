@@ -210,3 +210,125 @@ fn tools_page_lists_verbs() {
     harness.run_steps(8);
     harness.snapshot("tools_page");
 }
+
+/// One golden of a dialog over the Board, with the skin pinned.
+#[allow(dead_code)]
+fn dialog_shot(name: &str, skin: &str, open: impl FnOnce(&mut ControllerUi)) {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        // Pinned explicitly: goldens must not depend on the machine's ui.json.
+        let app = harness.state_mut();
+        app.settings.skin = skin.to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        open(app);
+    }
+    harness.run_steps(8);
+    harness.snapshot(name);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn help_center_get_started() {
+    dialog_shot("help_center", "Tether Dark", |app| {
+        app.run_help_item(crate::help_center::HelpItem::Tab(
+            crate::help_center::HelpTab::GetStarted,
+        ));
+    });
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn help_center_light_skin_usage() {
+    dialog_shot("help_center_light", "Daylight Booth", |app| {
+        app.run_help_item(crate::help_center::HelpItem::Tab(
+            crate::help_center::HelpTab::Usage,
+        ));
+    });
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn keyboard_shortcuts_dialog() {
+    dialog_shot("shortcuts", "Tether Dark", |app| {
+        app.run_help_item(crate::help_center::HelpItem::KeyboardShortcuts);
+    });
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn about_dialog() {
+    dialog_shot("about", "Tether Dark", |app| {
+        app.run_help_item(crate::help_center::HelpItem::About);
+    });
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_light_skin() {
+    dialog_shot("board_light", "Daylight Booth", |_| {});
+}
+
+/// Regression sweep, no GPU needed: every page and every Help dialog at
+/// window sizes from cramped to large, a few frames each, with debug
+/// asserts live. Sandra's debug build died on "Negative width makes no
+/// sense" at startup on her screen; the fixed 1280x800 goldens never hit it.
+#[test]
+fn every_page_and_dialog_survives_any_window_size() {
+    use crate::help_center::{HelpItem, HelpTab};
+    // Sandra hit it by dragging the window edge, which passes through
+    // slivers; the panic fires on any single frame at a bad size.
+    let sizes = [
+        (40.0, 40.0),
+        (120.0, 700.0),
+        (220.0, 700.0),
+        (1280.0, 60.0),
+        (320.0, 240.0),
+        (640.0, 480.0),
+        (900.0, 600.0),
+        (1280.0, 800.0),
+        (1920.0, 1080.0),
+        (3440.0, 1440.0),
+    ];
+    let dialogs: [Option<HelpItem>; 5] = [
+        None,
+        Some(HelpItem::CommandPalette),
+        Some(HelpItem::KeyboardShortcuts),
+        Some(HelpItem::Tab(HelpTab::Usage)),
+        Some(HelpItem::About),
+    ];
+    let looks = [
+        ("Tether Dark", "Solid", "Clean Flat"),
+        // Sandra's own ui.json when the panic hit.
+        (
+            "Baroque Velvet & Gold",
+            "Gold Damask",
+            "Baroque Double Frame",
+        ),
+        ("Daylight Booth", "Solid", "Clean Flat"),
+    ];
+    for (w, h) in sizes {
+        for (skin, backdrop, card) in looks {
+            for section in crate::ui::AppSection::ALL {
+                for dialog in dialogs {
+                    let mut harness = egui_kittest::Harness::builder()
+                        .with_size(eframe::egui::vec2(w, h))
+                        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+                    {
+                        let app = harness.state_mut();
+                        app.settings.skin = skin.to_string();
+                        app.settings.backdrop = backdrop.to_string();
+                        app.settings.card_style = card.to_string();
+                        app.show_section(section);
+                        if let Some(item) = dialog {
+                            app.run_help_item(item);
+                        }
+                    }
+                    harness.run_steps(4);
+                }
+            }
+        }
+    }
+}

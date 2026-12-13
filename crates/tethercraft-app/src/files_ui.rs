@@ -89,6 +89,8 @@ impl FileManagerUi {
                     ui.small(msg);
                     ui.separator();
                 }
+                // Same guard as the board: ui.columns asserts on a negative share.
+                ui.set_min_width(2.0 * 160.0);
                 ui.columns(2, |cols| {
                     // Left pane: Local machine.
                     cols[0].group(|ui| {

@@ -68,10 +68,12 @@ pub const SKINS: &[Skin] = &[
         panel: egui::Color32::from_rgb(226, 232, 240),
         text: egui::Color32::BLACK,
         muted: egui::Color32::from_rgb(71, 85, 105),
-        accent: egui::Color32::from_rgb(2, 132, 199),
-        warn: egui::Color32::from_rgb(180, 83, 9),
+        // Darker than the usual sky/orange/green 600 so status text reaches
+        // 4.5:1 on the grey panels too (every_skin_status_colour_reads_as_text).
+        accent: egui::Color32::from_rgb(3, 105, 161),
+        warn: egui::Color32::from_rgb(154, 52, 18),
         danger: egui::Color32::from_rgb(185, 28, 28),
-        ok: egui::Color32::from_rgb(21, 128, 61),
+        ok: egui::Color32::from_rgb(22, 101, 52),
         dark_widgets: false,
     },
     Skin {
@@ -94,11 +96,36 @@ pub const SKINS: &[Skin] = &[
         muted: egui::Color32::from_rgb(190, 150, 120),
         accent: egui::Color32::from_rgb(212, 175, 55),
         warn: egui::Color32::from_rgb(251, 191, 36),
-        danger: egui::Color32::from_rgb(220, 80, 90),
+        danger: egui::Color32::from_rgb(240, 110, 120),
         ok: egui::Color32::from_rgb(120, 200, 130),
         dark_widgets: true,
     },
 ];
+
+/// WCAG 2 contrast ratio between two opaque colours, 1.0 to 21.0. Used by
+/// the tests that hold every skin to WCAG levels.
+#[cfg(test)]
+fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
+    fn channel(c: u8) -> f32 {
+        let v = f32::from(c) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn luminance(c: egui::Color32) -> f32 {
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Skins for the View > Skin menu: dark ones first, then light ones.
+pub fn skins_dark_then_light() -> (Vec<&'static Skin>, Vec<&'static Skin>) {
+    SKINS.iter().partition(|s| s.dark_widgets)
+}
 
 /// Procedural textured underlays painted behind panel content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,6 +521,74 @@ mod tests {
             let db = (s.text.b() as i32 - s.panel.b() as i32).abs();
             assert!(dr + dg + db > 200, "low contrast skin {}", s.name);
         }
+    }
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_values() {
+        let black = egui::Color32::BLACK;
+        let white = egui::Color32::WHITE;
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, black) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, white) - 1.0).abs() < 0.01);
+        // #767676 on white is the classic 4.54:1 grey.
+        let grey = egui::Color32::from_rgb(0x76, 0x76, 0x76);
+        assert!((contrast_ratio(grey, white) - 4.54).abs() < 0.02);
+    }
+
+    /// Body text in the main colour reads at 7:1 on both the window and the
+    /// panels; secondary text at 4.5:1 (WCAG AA). This is the "never light
+    /// grey on white" rule as a number.
+    #[test]
+    fn every_skin_reads_at_wcag_levels() {
+        for s in SKINS {
+            for (bg_name, bg) in [("bg", s.bg), ("panel", s.panel)] {
+                let body = contrast_ratio(s.text, bg);
+                assert!(
+                    body >= 7.0,
+                    "{}: text on {bg_name} only {body:.2}:1",
+                    s.name
+                );
+                let muted = contrast_ratio(s.muted, bg);
+                assert!(
+                    muted >= 4.5,
+                    "{}: muted on {bg_name} only {muted:.2}:1",
+                    s.name
+                );
+            }
+        }
+    }
+
+    /// Status colours are drawn as text too (tailnet state, dial errors,
+    /// session tiles), so they need body-text contrast, not just the 3:1 for
+    /// icons.
+    #[test]
+    fn every_skin_status_colour_reads_as_text() {
+        for s in SKINS {
+            for (bg_name, bg) in [("bg", s.bg), ("panel", s.panel)] {
+                for (role, c) in [
+                    ("accent", s.accent),
+                    ("ok", s.ok),
+                    ("warn", s.warn),
+                    ("danger", s.danger),
+                ] {
+                    let r = contrast_ratio(c, bg);
+                    assert!(r >= 4.5, "{}: {role} on {bg_name} only {r:.2}:1", s.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skin_menu_lists_every_skin_once_dark_first() {
+        let (dark, light) = skins_dark_then_light();
+        assert!(dark.len() + light.len() == SKINS.len());
+        assert!(dark.iter().all(|s| s.dark_widgets));
+        assert!(light.iter().all(|s| !s.dark_widgets));
+        assert!(!light.is_empty(), "no light skin to offer");
+        let mut names: Vec<&str> = dark.iter().chain(light.iter()).map(|s| s.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert!(names.len() == SKINS.len());
     }
 
     #[test]

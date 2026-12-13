@@ -15,6 +15,8 @@ clap = { workspace = true }
 chrono = { workspace = true }
 hex = { workspace = true }
 eframe = { workspace = true }
+# Help Center renders HELP.md as markdown (CRAFT_MENU_BAR_STANDARD B.2). 0.21 is the line for egui 0.32.
+egui_commonmark = { version = "0.21.1", default-features = false, features = ["pulldown_cmark"] }
 thiserror = { workspace = true }
 tethercraft-capture = { path = "../tethercraft-capture" }
 tethercraft-codec = { path = "../tethercraft-codec" }
