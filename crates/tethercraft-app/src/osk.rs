@@ -829,7 +829,12 @@ impl OnScreenKeyboard {
 
     /// Render the touch-friendly On-Screen Keyboard dock and return any emitted
     /// `InputEvent`s.
-    pub fn render(&mut self, ui: &mut egui::Ui, mode: PointerMode) -> Vec<InputEvent> {
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        mode: PointerMode,
+        loc: crate::i18n::Lang,
+    ) -> Vec<InputEvent> {
         let mut out = Vec::new();
         let key_h = 28.0;
 
@@ -897,10 +902,10 @@ impl OnScreenKeyboard {
                     if ui.small_button("R-Click").clicked() {
                         out.push(InputEvent::MouseClick { button: 1 });
                     }
-                    if ui.small_button("Scr Up").clicked() {
+                    if ui.small_button(tl!(loc, "Scr Up")).clicked() {
                         out.push(InputEvent::MouseScroll { dx: 0, dy: 120 });
                     }
-                    if ui.small_button("Scr Dn").clicked() {
+                    if ui.small_button(tl!(loc, "Scr Dn")).clicked() {
                         out.push(InputEvent::MouseScroll { dx: 0, dy: -120 });
                     }
                 }

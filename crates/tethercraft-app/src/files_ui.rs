@@ -78,7 +78,12 @@ impl FileManagerUi {
 
     /// Render the two-pane File Manager inside an `egui::Window`.
     /// Returns any remote actions triggered this frame plus whether to keep open.
-    pub fn render(&mut self, ctx: &egui::Context, open: &mut bool) -> Vec<FileUiAction> {
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        loc: crate::i18n::Lang,
+    ) -> Vec<FileUiAction> {
         let mut actions = Vec::new();
         egui::Window::new("File Transfer (Local <-> Remote)")
             .open(open)
@@ -128,7 +133,7 @@ impl FileManagerUi {
                                                 entry.name,
                                                 fmt_bytes(entry.size)
                                             ));
-                                            if ui.small_button("Upload ->").clicked() {
+                                            if ui.small_button(tl!(loc, "Upload ->")).clicked() {
                                                 let remote =
                                                     join_remote(&self.remote_dir, &entry.name);
                                                 actions.push(FileUiAction::Upload {
@@ -196,7 +201,7 @@ impl FileManagerUi {
                                             }
                                         } else {
                                             if ui
-                                                .small_button("<- Get")
+                                                .small_button(tl!(loc, "<- Get"))
                                                 .on_hover_text("Download the whole file, replacing any local copy")
                                                 .clicked()
                                             {

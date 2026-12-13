@@ -7,6 +7,34 @@ use serde_json::json;
 use tethercraft_core::TetherError;
 use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, public_key_bytes};
 
+/// English-as-key translation: `tl!(loc, "Text")` is the locale's text, or
+/// the English when no row exists. Defined before the `mod` lines because
+/// macro_rules scope is textual. A key from a variable (a section title, a
+/// table row) calls `i18n::t` directly.
+macro_rules! tl {
+    ($loc:expr, $key:literal) => {
+        $crate::i18n::t($loc, $key)
+    };
+}
+
+/// `tlf!(loc, "{n} of {total} shown", "n" => a, "total" => b)` fills
+/// placeholders after translating, so word order can change per language.
+macro_rules! tlf {
+    ($loc:expr, $key:literal, $($name:literal => $val:expr),+ $(,)?) => {
+        $crate::i18n::fmt(
+            &$crate::i18n::t($loc, $key),
+            &[$(($name, &$val.to_string())),+],
+        )
+    };
+}
+
+/// `tln!(loc, "{n} peer", "{n} peers", count)`: CLDR plural forms.
+macro_rules! tln {
+    ($loc:expr, $one:literal, $other:literal, $n:expr) => {
+        $crate::i18n::trn($loc, $one, $other, $n as u64)
+    };
+}
+
 mod annotate;
 mod board;
 mod files_ui;
@@ -16,6 +44,7 @@ mod goldens;
 mod help_center;
 mod host_panel;
 mod host_win;
+mod i18n;
 mod llm;
 mod osk;
 mod pages;
@@ -579,6 +608,8 @@ fn run_gui(
     if let Some(l) = live {
         app.set_live(l);
     }
+    // Parse the translation catalogs before the first frame.
+    i18n::init();
     eframe::run_native(
         "TetherCraft",
         eframe::NativeOptions::default(),

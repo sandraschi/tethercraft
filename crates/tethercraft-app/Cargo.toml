@@ -17,6 +17,8 @@ hex = { workspace = true }
 eframe = { workspace = true }
 # Help Center renders HELP.md as markdown (CRAFT_MENU_BAR_STANDARD B.2). 0.21 is the line for egui 0.32.
 egui_commonmark = { version = "0.21.1", default-features = false, features = ["pulldown_cmark"] }
+# Fleet i18n engine, pinned where CRAFT_SHARED_CRATES.md pins it.
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 thiserror = { workspace = true }
 tethercraft-capture = { path = "../tethercraft-capture" }
 tethercraft-codec = { path = "../tethercraft-codec" }

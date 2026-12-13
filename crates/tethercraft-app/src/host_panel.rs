@@ -83,6 +83,8 @@ pub struct HostPanel {
     hotkey_hit: Arc<AtomicBool>,
     hotkey_global: bool,
     capture_hidden: bool,
+    /// Interface language, from the saved setting.
+    lang: crate::i18n::Lang,
 }
 
 impl HostPanel {
@@ -106,6 +108,7 @@ impl HostPanel {
             hotkey_hit: Arc::new(AtomicBool::new(false)),
             hotkey_global: false,
             capture_hidden: false,
+            lang: crate::i18n::saved_lang(),
         }
     }
 
@@ -227,7 +230,7 @@ impl HostPanel {
             .stroke(egui::Stroke::new(3.0_f32, egui::Color32::YELLOW))
             .inner_margin(12.0)
             .show(ui, |ui| {
-                ui.heading("Someone wants to connect to this PC");
+                ui.heading(tl!(self.lang, "Someone wants to connect to this PC"));
                 ui.label(format!("device: {}", req.peer_id));
                 ui.label(format!("trust: {}", req.tier));
                 ui.label(format!("their words: {}", req.words));
@@ -300,7 +303,7 @@ impl HostPanel {
                         action = Some("block");
                     }
                     ui.add_space(6.0);
-                    if ui.button("I know this person, continue").clicked() {
+                    if ui.button(tl!(self.lang, "I know this person, continue")).clicked() {
                         action = Some("continue");
                     }
                 });
@@ -310,13 +313,13 @@ impl HostPanel {
                 .stroke(egui::Stroke::new(3.0_f32, egui::Color32::WHITE))
                 .inner_margin(12.0)
                 .show(ui, |ui| {
-                    ui.heading("SOMEONE IS CONNECTED TO THIS PC");
+                    ui.heading(tl!(self.lang, "SOMEONE IS CONNECTED TO THIS PC"));
                     ui.label(format!("device: {}", live.peer_id));
                     ui.label(format!("trust: {}   connected {mins} min", live.tier));
                     ui.label(format!("their words: {}", live.words));
                     match &live.recording {
                         Some(path) => ui.label(format!("Recorded on this PC: {path}")),
-                        None => ui.label("Not recorded (trusted peer)"),
+                        None => ui.label(tl!(self.lang, "Not recorded (trusted peer)")),
                     };
                     if let Some(w) = &live.shield {
                         ui.colored_label(
@@ -358,7 +361,7 @@ impl HostPanel {
                             action = Some("end");
                         }
                         ui.add_space(16.0);
-                        if ui.button("End and block caller").clicked() {
+                        if ui.button(tl!(self.lang, "End and block caller")).clicked() {
                             action = Some("block");
                         }
                     });
@@ -386,6 +389,9 @@ impl HostPanel {
 
 impl eframe::App for HostPanel {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.lang.is_cjk() {
+            crate::i18n::ensure_cjk_fonts(ctx);
+        }
         let now = Instant::now();
         self.pump(now);
 
@@ -417,7 +423,7 @@ impl eframe::App for HostPanel {
         ctx.set_visuals(visuals);
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("TetherCraft host");
+            ui.heading(tl!(self.lang, "TetherCraft host"));
             ui.monospace(&self.summary);
             ui.separator();
             if self.pending.is_some() {

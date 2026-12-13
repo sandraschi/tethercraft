@@ -225,6 +225,8 @@ pub struct UiSettings {
     pub llm_instructions: String,
     /// Section navigation as a left sidebar instead of the top button bar.
     pub nav_sidebar: bool,
+    /// Interface language: "auto" (follow the system) or a code like "de".
+    pub locale: String,
 }
 
 impl Default for UiSettings {
@@ -241,6 +243,7 @@ impl Default for UiSettings {
             llm_model: String::new(),
             llm_instructions: "Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.".to_string(),
             nav_sidebar: false,
+            locale: "auto".to_string(),
         }
     }
 }
@@ -310,6 +313,7 @@ impl UiSettings {
                 "llm_model" => out.llm_model = v.trim().to_string(),
                 "llm_instructions" => out.llm_instructions = v.trim().to_string(),
                 "nav" => out.nav_sidebar = v.trim() == "sidebar",
+                "locale" => out.locale = v.trim().to_string(),
                 _ => {}
             }
         }
@@ -327,7 +331,7 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\nnav={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\nnav={}\nlocale={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
@@ -338,7 +342,8 @@ impl UiSettings {
             settings.llm_endpoint.trim(),
             settings.llm_model.trim(),
             settings.llm_instructions.trim(),
-            if settings.nav_sidebar { "sidebar" } else { "top" }
+            if settings.nav_sidebar { "sidebar" } else { "top" },
+            settings.locale.trim()
         );
         std::fs::write(path, text).is_ok()
     }

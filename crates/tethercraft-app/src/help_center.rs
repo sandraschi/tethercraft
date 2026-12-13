@@ -337,7 +337,7 @@ impl HelpCenter {
 
     /// Draw the Help Center (B.2): side tab list, a reading column of
     /// rendered markdown, a Copy button, resizable and movable, Esc closes.
-    pub fn show(&mut self, ctx: &egui::Context, skin: &crate::skin::Skin) {
+    pub fn show(&mut self, ctx: &egui::Context, skin: &crate::skin::Skin, loc: crate::i18n::Lang) {
         if !self.open {
             return;
         }
@@ -349,7 +349,7 @@ impl HelpCenter {
         let [w, h] = help_center_size([avail.x, avail.y]);
         let mut open = true;
         let mut copy: Option<String> = None;
-        egui::Window::new("TetherCraft Help")
+        egui::Window::new(tl!(loc, "TetherCraft Help"))
             .id(egui::Id::new("help_center"))
             .open(&mut open)
             .collapsible(false)
@@ -368,8 +368,9 @@ impl HelpCenter {
                         ui.set_width(200.0);
                         ui.spacing_mut().item_spacing.y = 6.0;
                         for tab in HelpTab::ALL {
-                            let label =
-                                egui::RichText::new(tab.title()).size(16.0).color(skin.text);
+                            let label = egui::RichText::new(crate::i18n::t(loc, tab.title()))
+                                .size(16.0)
+                                .color(skin.text);
                             if ui
                                 .add_sized(
                                     [188.0, 30.0],
@@ -387,7 +388,7 @@ impl HelpCenter {
                         let text = self.current_text();
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new(self.tab.title())
+                                egui::RichText::new(crate::i18n::t(loc, self.tab.title()))
                                     .size(22.0)
                                     .strong()
                                     .color(skin.accent),
@@ -407,8 +408,8 @@ impl HelpCenter {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .button("Copy")
-                                        .on_hover_text("Copy this page as markdown")
+                                        .button(tl!(loc, "Copy"))
+                                        .on_hover_text(tl!(loc, "Copy this page as markdown"))
                                         .clicked()
                                     {
                                         copy = Some(text.clone());
@@ -485,7 +486,7 @@ mod tests {
                         )),
                         ..Default::default()
                     };
-                    let _ = ctx.run(input, |ctx| hc.show(ctx, skin));
+                    let _ = ctx.run(input, |ctx| hc.show(ctx, skin, crate::i18n::Lang::En));
                 }
                 assert!(hc.open, "{w}x{h} {tab:?}: window closed itself");
             }

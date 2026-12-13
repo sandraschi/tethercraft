@@ -1280,7 +1280,12 @@ impl ControllerUi {
         // Tests and goldens never read the machine's ui.json: a saved skin or
         // navigation choice would change what they see.
         #[cfg(test)]
-        let settings = UiSettings::default();
+        let settings = UiSettings {
+            // English, not the machine's language: goldens must not change
+            // with the Windows display language.
+            locale: "en".to_string(),
+            ..UiSettings::default()
+        };
         #[cfg(not(test))]
         let settings = UiSettings::load();
         let llm_endpoint = settings.llm_endpoint.clone();
@@ -2004,10 +2009,10 @@ impl ControllerUi {
             ui.separator();
 
             // Bidirectional clipboard buttons + Auto Clip sync.
-            if ui.small_button("Get Clip").clicked() {
+            if ui.small_button(tl!(self.loc(), "Get Clip")).clicked() {
                 send_cmd = Some(LiveCmd::ClipboardGet);
             }
-            if ui.small_button("Send Clip").clicked() {
+            if ui.small_button(tl!(self.loc(), "Send Clip")).clicked() {
                 match tethercraft_host::clipboard::get_text() {
                     Ok(text) if !text.is_empty() => {
                         self.last_clip_hash = hash_text(&text);
@@ -2022,7 +2027,7 @@ impl ControllerUi {
                 }
             }
             if ui
-                .small_button("Send Img")
+                .small_button(tl!(self.loc(), "Send Img"))
                 .on_hover_text("Push local clipboard PNG image to host")
                 .clicked()
             {
@@ -2038,7 +2043,7 @@ impl ControllerUi {
                 }
             }
             if ui
-                .selectable_label(self.auto_clip, "Auto Clip")
+                .selectable_label(self.auto_clip, tl!(self.loc(), "Auto Clip"))
                 .on_hover_text("Automatically sync local clipboard changes to host")
                 .clicked()
             {
@@ -2579,6 +2584,7 @@ impl ControllerUi {
     /// with no session open. Returns the section the user asked to open.
     fn render_dashboard_hero(&self, ui: &mut egui::Ui) -> Option<AppSection> {
         let skin = self.settings.skin();
+        let loc = self.loc();
         let k = self.dashboard_kpis();
         let mut go: Option<AppSection> = None;
         ui.label(
@@ -2588,61 +2594,68 @@ impl ControllerUi {
                 .color(skin.accent),
         );
         ui.label(
-            egui::RichText::new(
-                "See and help your own PCs and the people you trust. Every session is \
-                 end-to-end encrypted, permission-gated on the host, and written to the audit log.",
-            )
+            egui::RichText::new(tl!(
+                loc,
+                "See and help your own PCs and the people you trust. Every session is end-to-end encrypted, permission-gated on the host, and written to the audit log."
+            ))
             .color(skin.text),
         );
         ui.add_space(8.0);
         let (host_value, host_note, host_color) = match k.hosting {
-            HostingKpi::Allowed => ("Allowed", "safety question answered", skin.ok),
-            HostingKpi::QuestionOpen => ("Closed", "answer the safety question", skin.warn),
-            HostingKpi::OutgoingOnly => ("Closed", "outgoing-only for 24 hours", skin.warn),
+            HostingKpi::Allowed => (
+                tl!(loc, "Allowed"),
+                tl!(loc, "safety question answered"),
+                skin.ok,
+            ),
+            HostingKpi::QuestionOpen => (
+                tl!(loc, "Closed"),
+                tl!(loc, "answer the safety question"),
+                skin.warn,
+            ),
+            HostingKpi::OutgoingOnly => (
+                tl!(loc, "Closed"),
+                tl!(loc, "outgoing-only for 24 hours"),
+                skin.warn,
+            ),
         };
         let tailnet_value = match k.tailnet_open {
             Some(n) => n.to_string(),
             None => "?".to_string(),
         };
         let tailnet_note = match k.tailnet_open {
-            Some(_) => "tailnet PCs answering",
-            None => "not scanned yet",
+            Some(_) => tl!(loc, "tailnet PCs answering"),
+            None => tl!(loc, "not scanned yet"),
         };
-        let cards: [(&str, String, String, egui::Color32); 5] = [
+        let cards: [(String, String, String, egui::Color32); 5] = [
             (
-                "Peers",
+                tl!(loc, "Peers"),
                 k.peers.to_string(),
-                format!("{} ready to connect", k.peers_ready),
+                tln!(
+                    loc,
+                    "{n} ready to connect",
+                    "{n} ready to connect",
+                    k.peers_ready
+                ),
                 skin.text,
             ),
             (
-                "Sessions",
+                tl!(loc, "Sessions"),
                 k.sessions.to_string(),
                 if k.sessions == 0 {
-                    "none open".to_string()
+                    tl!(loc, "none open")
                 } else {
-                    "open now".to_string()
+                    tl!(loc, "open now")
                 },
                 if k.sessions == 0 { skin.muted } else { skin.ok },
             ),
             (
-                "Agents",
+                tl!(loc, "Agents"),
                 k.agents_running.to_string(),
-                "watched apps on hosts".to_string(),
+                tl!(loc, "watched apps on hosts"),
                 skin.text,
             ),
-            (
-                "Tailnet",
-                tailnet_value,
-                tailnet_note.to_string(),
-                skin.text,
-            ),
-            (
-                "Hosting here",
-                host_value.to_string(),
-                host_note.to_string(),
-                host_color,
-            ),
+            (tl!(loc, "Tailnet"), tailnet_value, tailnet_note, skin.text),
+            (tl!(loc, "Hosting here"), host_value, host_note, host_color),
         ];
         // As many cards per row as fit; the rest go to the next row instead of
         // running off the edge behind the chat dock.
@@ -2658,7 +2671,7 @@ impl ControllerUi {
                         ui.set_width(CARD_W - 16.0);
                         ui.set_min_height(CARD_H);
                         ui.vertical(|ui| {
-                            ui.label(egui::RichText::new(*title).color(skin.muted));
+                            ui.label(egui::RichText::new(title.as_str()).color(skin.muted));
                             ui.label(
                                 egui::RichText::new(value.as_str())
                                     .size(30.0)
@@ -2674,10 +2687,10 @@ impl ControllerUi {
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Open the Board").clicked() {
+            if ui.button(tl!(loc, "Open the Board")).clicked() {
                 go = Some(AppSection::Board);
             }
-            if ui.button("Scan the tailnet").clicked() {
+            if ui.button(tl!(loc, "Scan the tailnet")).clicked() {
                 go = Some(AppSection::Tailnet);
             }
         });
@@ -2742,7 +2755,10 @@ impl ControllerUi {
         }
         let open_sessions = self.dashboard_kpis().sessions;
         if open_sessions == 0 {
-            ui.label("No session is open. Pick a PC on the Board, or scan the tailnet.");
+            ui.label(tl!(
+                self.loc(),
+                "No session is open. Pick a PC on the Board, or scan the tailnet."
+            ));
             return;
         }
         let mut throttle = false;
@@ -2751,7 +2767,7 @@ impl ControllerUi {
                 "{open_sessions} session(s); click a tile to focus it"
             ));
             if ui
-                .button("Throttle background to Low")
+                .button(tl!(self.loc(), "Throttle background to Low"))
                 .on_hover_text("Send QualitySet 15 fps / 1500 kbps to every session")
                 .clicked()
             {
@@ -2899,7 +2915,7 @@ impl ControllerUi {
             }
             ui.separator();
             if ui
-                .small_button("+ New Session")
+                .small_button(tl!(self.loc(), "+ New Session"))
                 .on_hover_text("Open another peer in a new tab (keeps current session live)")
                 .clicked()
             {
@@ -3361,6 +3377,19 @@ impl ControllerUi {
     }
 
     /// The one place the peers sidebar is shown or hidden.
+    /// The interface language: the saved choice, or the system's for
+    /// "auto". A CJK choice on a machine without a CJK face shows English
+    /// instead of boxes.
+    pub fn loc(&self) -> crate::i18n::Lang {
+        crate::i18n::resolve(&self.settings.locale)
+    }
+
+    /// Language menu choice: "auto" or a locale code. Saved at once.
+    fn set_locale(&mut self, code: &str) {
+        self.settings.locale = code.to_string();
+        let _ = self.settings.save();
+    }
+
     /// Switch the section navigation between the top button bar and the
     /// left sidebar. Does not save; `switch_nav` does.
     pub fn toggle_nav(&mut self) {
@@ -3527,7 +3556,7 @@ impl ControllerUi {
     /// delivered when the host confirms them; replies typed at the host
     /// panel appear as `remote:` lines.
     fn render_chat(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Session chat");
+        ui.heading(tl!(self.loc(), "Session chat"));
         ui.label("Lines are marked [delivered] when the host confirms them. Replies come from the person at the host panel.");
         ui.separator();
         egui::ScrollArea::vertical()
@@ -3621,7 +3650,7 @@ impl ControllerUi {
         {
             changed = true;
         }
-        egui::ComboBox::from_label("Card style")
+        egui::ComboBox::from_label(tl!(self.loc(), "Card style"))
             .selected_text(self.settings.card_style.clone())
             .show_ui(ui, |ui| {
                 for style in CardStyle::ALL {
@@ -3708,7 +3737,7 @@ impl ControllerUi {
         ui.label("Summary instructions (what to ask the model about this session):");
         ui.text_edit_multiline(&mut self.llm_instructions);
         let mut llm_changed = false;
-        if ui.button("Save LLM settings").clicked() {
+        if ui.button(tl!(self.loc(), "Save LLM settings")).clicked() {
             llm_changed = true;
         }
         if ui
@@ -3766,6 +3795,7 @@ impl ControllerUi {
     /// (a column of full-width buttons). One list for both, so they cannot
     /// drift apart.
     fn nav_entries(&mut self, ui: &mut egui::Ui, vertical: bool) {
+        let loc = self.loc();
         let width = if vertical { ui.available_width() } else { 0.0 };
         let button = |ui: &mut egui::Ui, enabled: bool, selected: bool, text: &str| {
             let b = egui::Button::selectable(selected, text);
@@ -3778,12 +3808,13 @@ impl ControllerUi {
         };
         for tab in AppSection::ALL {
             let enabled = tab != AppSection::Session || self.session_active;
-            if button(ui, enabled, self.section == tab, tab.title()).clicked() {
+            let title = crate::i18n::t(loc, tab.title());
+            if button(ui, enabled, self.section == tab, &title).clicked() {
                 self.show_section(tab);
             }
         }
-        if button(ui, true, self.help_center.open, "Help")
-            .on_hover_text("Help Center. Keyboard shortcuts: F1")
+        if button(ui, true, self.help_center.open, &tl!(loc, "Help"))
+            .on_hover_text(tl!(loc, "Help Center. Keyboard shortcuts: F1"))
             .clicked()
         {
             self.open_help_from_nav();
@@ -3792,8 +3823,9 @@ impl ControllerUi {
 
     /// Chat toggle and session state, after the section buttons.
     fn nav_status(&mut self, ui: &mut egui::Ui, vertical: bool) {
+        let loc = self.loc();
         let width = if vertical { ui.available_width() } else { 0.0 };
-        let chat = egui::Button::selectable(self.show_chat, "Chat");
+        let chat = egui::Button::selectable(self.show_chat, tl!(loc, "Chat"));
         let chat_clicked = if vertical {
             ui.add_sized([width, 24.0], chat).clicked()
         } else {
@@ -3803,7 +3835,7 @@ impl ControllerUi {
             self.show_chat = !self.show_chat;
         }
         if self.session_active {
-            let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
+            let end = egui::Button::new(tl!(loc, "End session")).fill(egui::Color32::DARK_RED);
             let end_clicked = if vertical {
                 ui.add_sized([width, 24.0], end).clicked()
             } else {
@@ -3812,12 +3844,18 @@ impl ControllerUi {
             if end_clicked {
                 self.end_session();
             }
-            ui.add(egui::Label::new(if self.recording { "REC on" } else { "REC off" }).extend());
+            let rec = if self.recording {
+                tl!(loc, "REC on")
+            } else {
+                tl!(loc, "REC off")
+            };
+            ui.add(egui::Label::new(rec).extend());
         } else {
-            ui.add(egui::Label::new("No active session").extend());
+            ui.add(egui::Label::new(tl!(loc, "No active session")).extend());
         }
         // One piece: a wrapping row must not split "zoom" from its value.
-        ui.add(egui::Label::new(format!("zoom {z:.2}x (Ctrl+wheel)", z = self.zoom)).extend());
+        let zoom = tlf!(loc, "zoom {zoom}x (Ctrl+wheel)", "zoom" => format!("{:.2}", self.zoom));
+        ui.add(egui::Label::new(zoom).extend());
     }
 
     /// Peer tools above the Board cards: filter, connect, address book
@@ -3832,37 +3870,45 @@ impl ControllerUi {
             }
         }
         let has_sel = self.selected.is_some();
+        let loc = self.loc();
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.board.filter)
-                    .hint_text("Filter: name, id, tier or address")
+                    .hint_text(tl!(loc, "Filter: name, id, tier or address"))
                     .desired_width(230.0),
             );
-            ui.label(format!(
-                "{} of {} shown",
-                self.board.total_shown(),
-                self.board.cards.len()
+            ui.label(tlf!(
+                loc,
+                "{shown} of {total} shown",
+                "shown" => self.board.total_shown(),
+                "total" => self.board.cards.len()
             ));
             ui.separator();
             if ui
-                .add_enabled(has_sel, egui::Button::new("Connect"))
-                .on_hover_text("Connect to the selected peer (or double-click its card)")
+                .add_enabled(has_sel, egui::Button::new(tl!(loc, "Connect")))
+                .on_hover_text(tl!(
+                    loc,
+                    "Connect to the selected peer (or double-click its card)"
+                ))
                 .clicked()
             {
                 if let Some(id) = self.selected.clone() {
                     self.request_connect(&id);
                 }
             }
-            if ui.button("+ Add").clicked() {
+            if ui.button(tl!(loc, "+ Add")).clicked() {
                 self.open_add_peer_modal();
             }
-            if ui.add_enabled(has_sel, egui::Button::new("Edit")).clicked() {
+            if ui
+                .add_enabled(has_sel, egui::Button::new(tl!(loc, "Edit")))
+                .clicked()
+            {
                 if let Some(id) = self.selected.clone() {
                     self.open_edit_peer_modal(&id);
                 }
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new("Remove"))
+                .add_enabled(has_sel, egui::Button::new(tl!(loc, "Remove")))
                 .clicked()
             {
                 if let Some(id) = self.selected.clone() {
@@ -3870,7 +3916,7 @@ impl ControllerUi {
                 }
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new("Promote"))
+                .add_enabled(has_sel, egui::Button::new(tl!(loc, "Promote")))
                 .clicked()
             {
                 if let Some(id) = self.selected.clone() {
@@ -3878,7 +3924,7 @@ impl ControllerUi {
                 }
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new("Demote"))
+                .add_enabled(has_sel, egui::Button::new(tl!(loc, "Demote")))
                 .clicked()
             {
                 if let Some(id) = self.selected.clone() {
@@ -3887,12 +3933,17 @@ impl ControllerUi {
             }
             ui.separator();
             let scanning = self.lan_scan_rx.is_some();
+            let scan_label = if scanning {
+                tl!(loc, "Scanning...")
+            } else {
+                tl!(loc, "Scan LAN")
+            };
             if ui
-                .add_enabled(
-                    !scanning,
-                    egui::Button::new(if scanning { "Scanning..." } else { "Scan LAN" }),
-                )
-                .on_hover_text("Find TetherCraft hosts on this network (UDP 21121)")
+                .add_enabled(!scanning, egui::Button::new(scan_label))
+                .on_hover_text(tl!(
+                    loc,
+                    "Find TetherCraft hosts on this network (UDP 21121)"
+                ))
                 .clicked()
             {
                 let (tx, rx) = mpsc::channel();
@@ -3905,7 +3956,7 @@ impl ControllerUi {
                 ctx.request_repaint();
             }
             if !self.lan_peers.is_empty() {
-                ui.label(format!("{} found", self.lan_peers.len()));
+                ui.label(tln!(loc, "{n} found", "{n} found", self.lan_peers.len()));
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.wol_mac)
@@ -3913,8 +3964,8 @@ impl ControllerUi {
                     .hint_text("MAC AA:BB:CC:..."),
             );
             if ui
-                .button("Wake")
-                .on_hover_text("Send a Wake-on-LAN packet to this MAC address")
+                .button(tl!(loc, "Wake"))
+                .on_hover_text(tl!(loc, "Send a Wake-on-LAN packet to this MAC address"))
                 .clicked()
             {
                 match tethercraft_net::lan::parse_mac(&self.wol_mac)
@@ -3928,11 +3979,11 @@ impl ControllerUi {
         let mut add_lan: Option<tethercraft_net::lan::LanPeer> = None;
         if !self.lan_peers.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label("On this network:");
+                ui.label(tl!(loc, "On this network:"));
                 for lp in &self.lan_peers {
                     if ui
                         .small_button(format!("+ {} ({})", lp.name, lp.addr))
-                        .on_hover_text("Add this host to the address book")
+                        .on_hover_text(tl!(loc, "Add this host to the address book"))
                         .clicked()
                     {
                         add_lan = Some(lp.clone());
@@ -3955,13 +4006,21 @@ impl ControllerUi {
                 error: None,
             });
         }
-        ui.small("Click a card to select it. Double-click a card, or select it and press Connect, to start.");
+        ui.small(tl!(
+            loc,
+            "Click a card to select it. Double-click a card, or select it and press Connect, to start."
+        ));
         ui.add_space(4.0);
     }
 
-    /// Standard craft menu bar: Session, Edit, View, Command, Window, Help.
-    /// Every item does something real; panels toggle, dialogs inform.
+    /// Standard craft menu bar: Session, Edit, View, Command, Window,
+    /// Language, Help. Every item does something real; panels toggle,
+    /// dialogs inform. Labels go through the catalogs (tl!).
     fn render_menu_bar(&mut self, ctx: &egui::Context) {
+        let loc = self.loc();
+        if loc.is_cjk() {
+            crate::i18n::ensure_cjk_fonts(ctx);
+        }
         let mut quit = false;
         let mut connect_selected = false;
         let mut copy_id = false;
@@ -3969,44 +4028,51 @@ impl ControllerUi {
         let mut summarize = false;
         egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("Session", |ui| {
-                    if ui.button("Connect selected...").clicked() {
+                ui.menu_button(tl!(loc, "Session"), |ui| {
+                    if ui.button(tl!(loc, "Connect selected...")).clicked() {
                         connect_selected = true;
                         ui.close();
                     }
                     if ui
-                        .add_enabled(self.session_active, egui::Button::new("End session"))
+                        .add_enabled(
+                            self.session_active,
+                            egui::Button::new(tl!(loc, "End session")),
+                        )
                         .clicked()
                     {
                         self.end_session();
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Quit").clicked() {
+                    if ui.button(tl!(loc, "Quit")).clicked() {
                         quit = true;
                         ui.close();
                     }
                 });
-                ui.menu_button("Edit", |ui| {
+                ui.menu_button(tl!(loc, "Edit"), |ui| {
                     if ui
-                        .add_enabled(self.selected.is_some(), egui::Button::new("Copy peer ID"))
+                        .add_enabled(
+                            self.selected.is_some(),
+                            egui::Button::new(tl!(loc, "Copy peer ID")),
+                        )
                         .clicked()
                     {
                         copy_id = true;
                         ui.close();
                     }
-                    if ui.button("Clear selection").clicked() {
+                    if ui.button(tl!(loc, "Clear selection")).clicked() {
                         self.selected = None;
                         ui.close();
                     }
                 });
-                ui.menu_button("View", |ui| {
+                ui.menu_button(tl!(loc, "View"), |ui| {
                     for tab in AppSection::ALL {
                         let enabled = tab != AppSection::Session || self.session_active;
+                        let title = crate::i18n::t(loc, tab.title());
                         if ui
                             .add_enabled(
                                 enabled,
-                                egui::Button::selectable(self.section == tab, tab.title()),
+                                egui::Button::selectable(self.section == tab, title),
                             )
                             .clicked()
                         {
@@ -4015,61 +4081,70 @@ impl ControllerUi {
                         }
                     }
                     if ui
-                        .add(egui::Button::new("Help Center").shortcut_text("F1: shortcuts"))
+                        .add(
+                            egui::Button::new(tl!(loc, "Help Center"))
+                                .shortcut_text(tl!(loc, "F1: shortcuts")),
+                        )
                         .clicked()
                     {
                         self.open_help_from_nav();
                         ui.close();
                     }
                     ui.separator();
-                    ui.menu_button("Navigation", |ui| {
+                    ui.menu_button(tl!(loc, "Navigation"), |ui| {
                         let sidebar = self.settings.nav_sidebar;
-                        if ui.radio(!sidebar, "Top button bar").clicked() && sidebar {
+                        if ui.radio(!sidebar, tl!(loc, "Top button bar")).clicked() && sidebar {
                             self.switch_nav();
                             ui.close();
                         }
-                        if ui.radio(sidebar, "Sidebar").clicked() && !sidebar {
+                        if ui.radio(sidebar, tl!(loc, "Sidebar")).clicked() && !sidebar {
                             self.switch_nav();
                             ui.close();
                         }
                         ui.separator();
-                        ui.weak("Ctrl+B switches between them");
+                        ui.weak(tl!(loc, "Ctrl+B switches between them"));
                     });
-                    if ui.selectable_label(self.show_audit, "Audit log").clicked() {
+                    if ui
+                        .selectable_label(self.show_audit, tl!(loc, "Audit log"))
+                        .clicked()
+                    {
                         self.show_audit = !self.show_audit;
                     }
                     ui.separator();
-                    ui.menu_button("Skin", |ui| self.skin_menu(ui));
+                    ui.menu_button(tl!(loc, "Skin"), |ui| self.skin_menu(ui));
                     ui.separator();
-                    if ui.button("Zoom in").clicked() {
+                    if ui.button(tl!(loc, "Zoom in")).clicked() {
                         self.zoom = clamp_zoom(self.zoom * 1.25);
                         ui.close();
                     }
-                    if ui.button("Zoom out").clicked() {
+                    if ui.button(tl!(loc, "Zoom out")).clicked() {
                         self.zoom = clamp_zoom(self.zoom / 1.25);
                         ui.close();
                     }
-                    if ui.button("Reset zoom").clicked() {
+                    if ui.button(tl!(loc, "Reset zoom")).clicked() {
                         self.zoom = 1.0;
                         ui.close();
                     }
                 });
-                ui.menu_button("Command", |ui| {
+                ui.menu_button(tl!(loc, "Command"), |ui| {
                     if ui
-                        .add_enabled(self.session_active, egui::Button::new("Screenshot to file"))
+                        .add_enabled(
+                            self.session_active,
+                            egui::Button::new(tl!(loc, "Screenshot to file")),
+                        )
                         .clicked()
                     {
                         screenshot = true;
                         ui.close();
                     }
-                    if ui.button("Chat panel").clicked() {
+                    if ui.button(tl!(loc, "Chat panel")).clicked() {
                         self.show_chat = true;
                         ui.close();
                     }
                     if ui
                         .add_enabled(
                             !self.llm_busy(),
-                            egui::Button::new("Summarize session (LLM)"),
+                            egui::Button::new(tl!(loc, "Summarize session (LLM)")),
                         )
                         .clicked()
                     {
@@ -4077,33 +4152,64 @@ impl ControllerUi {
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Command palette...").clicked() {
+                    if ui.button(tl!(loc, "Command palette...")).clicked() {
                         self.show_palette = true;
                         ui.close();
                     }
                 });
-                ui.menu_button("Window", |ui| {
+                ui.menu_button(tl!(loc, "Window"), |ui| {
                     let nav_label = if self.settings.nav_sidebar {
-                        "Navigation: use top button bar"
+                        tl!(loc, "Navigation: use top button bar")
                     } else {
-                        "Navigation: use sidebar"
+                        tl!(loc, "Navigation: use sidebar")
                     };
                     if ui
                         .add(egui::Button::new(nav_label).shortcut_text("Ctrl+B"))
-                        .on_hover_text(NAV_TOGGLE_LABEL)
+                        .on_hover_text(crate::i18n::t(loc, NAV_TOGGLE_LABEL))
                         .clicked()
                     {
                         self.switch_nav();
                         ui.close();
                     }
-                    if ui.selectable_label(self.show_chat, "Chat dock").clicked() {
+                    if ui
+                        .selectable_label(self.show_chat, tl!(loc, "Chat dock"))
+                        .clicked()
+                    {
                         self.show_chat = !self.show_chat;
                     }
-                    if ui.selectable_label(self.show_audit, "Audit log").clicked() {
+                    if ui
+                        .selectable_label(self.show_audit, tl!(loc, "Audit log"))
+                        .clicked()
+                    {
                         self.show_audit = !self.show_audit;
                     }
                 });
-                ui.menu_button("Help", |ui| {
+                ui.menu_button(tl!(loc, "Language"), |ui| {
+                    let current = self.settings.locale.trim().to_ascii_lowercase();
+                    let auto = current.is_empty() || current == "auto";
+                    if ui.radio(auto, tl!(loc, "Auto (system)")).clicked() {
+                        self.set_locale("auto");
+                        ui.close();
+                    }
+                    ui.separator();
+                    for lang in crate::i18n::offered_here() {
+                        if ui
+                            .radio(!auto && current == lang.code(), lang.display_name())
+                            .clicked()
+                        {
+                            self.set_locale(lang.code());
+                            ui.close();
+                        }
+                    }
+                    if !crate::i18n::cjk_available() {
+                        ui.separator();
+                        ui.weak(tl!(
+                            loc,
+                            "Japanese, Korean and Chinese appear when a CJK font is installed."
+                        ));
+                    }
+                });
+                ui.menu_button(tl!(loc, "Help"), |ui| {
                     use crate::help_center::{
                         help_item_hotkey, help_item_label, help_menu, HelpItem,
                     };
@@ -4112,7 +4218,8 @@ impl ControllerUi {
                             ui.separator();
                             continue;
                         }
-                        let mut button = egui::Button::new(help_item_label(item));
+                        let label = crate::i18n::t(loc, help_item_label(item));
+                        let mut button = egui::Button::new(label);
                         if let Some(keys) = help_item_hotkey(item) {
                             button = button.shortcut_text(keys);
                         }
@@ -4158,13 +4265,15 @@ impl ControllerUi {
             self.show_licenses = false;
             self.show_about = false;
         }
-        self.help_center.show(ctx, &skin);
+        let loc = self.loc();
+        self.help_center.show(ctx, &skin, loc);
         if self.show_palette {
             let entries = self.palette_entries();
             let shown = filter_palette(&entries, &self.palette_query);
             let mut run: Option<PaletteAction> = None;
             let mut open = true;
-            egui::Window::new("Command Palette")
+            egui::Window::new(tl!(loc, "Command Palette"))
+                .id(egui::Id::new("dialog_command_palette"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -4211,7 +4320,8 @@ impl ControllerUi {
         }
         if self.show_shortcuts {
             let mut open = true;
-            egui::Window::new("Keyboard Shortcuts")
+            egui::Window::new(tl!(loc, "Keyboard Shortcuts"))
+                .id(egui::Id::new("dialog_keyboard_shortcuts"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -4267,7 +4377,8 @@ impl ControllerUi {
         }
         if self.show_licenses {
             let mut open = true;
-            egui::Window::new("Licenses & Notices")
+            egui::Window::new(tl!(loc, "Licenses & Notices"))
+                .id(egui::Id::new("dialog_licenses"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -4310,7 +4421,8 @@ impl ControllerUi {
         }
         if self.show_about {
             let mut open = true;
-            egui::Window::new("About TetherCraft")
+            egui::Window::new(tl!(loc, "About TetherCraft"))
+                .id(egui::Id::new("dialog_about"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -4679,7 +4791,7 @@ impl eframe::App for ControllerUi {
                             notice.peer_id, notice.words
                         ),
                     );
-                    if ui.small_button("I verified the words (dismiss)").clicked() {
+                    if ui.small_button(tl!(self.loc(), "I verified the words (dismiss)")).clicked() {
                         dismiss_tofu = true;
                     }
                 });
@@ -4764,7 +4876,8 @@ impl eframe::App for ControllerUi {
                     }
                     if self.show_osk {
                         ui.separator();
-                        let osk_evs = self.osk.render(ui, self.pointer_mode);
+                        let osk_loc = self.loc();
+                        let osk_evs = self.osk.render(ui, self.pointer_mode, osk_loc);
                         if !osk_evs.is_empty() {
                             if let FrameSource::Live(live) = &self.source {
                                 if !live.view_only {
@@ -4846,6 +4959,7 @@ impl eframe::App for ControllerUi {
                     // columns, cards sorted by name, peer tools on top.
                     let board_ctx = ui.ctx().clone();
                     self.render_board_toolbar(ui, &board_ctx);
+                    let loc = self.loc();
                     let skin = self.settings.skin();
                     let card_style = self.settings.card_style();
                     let opacity = self.settings.card_opacity.clamp(0.5, 1.0);
@@ -4869,92 +4983,105 @@ impl eframe::App for ControllerUi {
                     let ncols = if stacked { 1 } else { BoardCol::ALL.len() };
                     let inner_max_h = if stacked { f32::INFINITY } else { 420.0 };
                     ui.set_min_width(BOARD_COLUMN_MIN);
-                    let mut draw_board =
-                        |ui: &mut egui::Ui| {
-                            ui.columns(ncols, |cols| {
-                                for (i, col) in BoardCol::ALL.iter().enumerate() {
-                                    let slot = if stacked { 0 } else { i };
-                                    let cards = self.board.visible_in(*col);
-                                    let count = self.board.count_in(*col);
-                                    // Transparent container: the procedural backdrop
-                                    // behind the board must stay visible. Only the
-                                    // cards themselves get an opaque fill.
-                                    egui::Frame::group(cols[slot].style())
-                                        .fill(egui::Color32::TRANSPARENT)
-                                        .show(&mut cols[slot], |ui| {
-                                            ui.set_width(ui.available_width().max(0.0));
-                                            ui.horizontal(|ui| {
-                                                ui.strong(col.title());
-                                                ui.small(format!("({count})"));
-                                            });
-                                            // Same height for every hint, one line or
-                                            // two, so the cards line up across columns.
-                                            let hint_h = 2.0
-                                                * ui.text_style_height(&egui::TextStyle::Small)
-                                                + ui.spacing().item_spacing.y;
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(ui.available_width().max(0.0), hint_h),
-                                                egui::Layout::top_down(egui::Align::Min),
-                                                |ui| {
-                                                    ui.set_min_height(hint_h);
-                                                    ui.small(col.hint());
-                                                },
-                                            );
-                                            ui.separator();
-                                            egui::ScrollArea::vertical()
-                                        .id_salt(format!("board_col_{i}"))
-                                        .max_height(inner_max_h)
-                                        .show(ui, |ui| {
-                                            for peer in cards {
-                                                let is_sel =
-                                                    selected.as_deref() == Some(peer.id.as_str());
-                                                let dot =
-                                                    if peer.has_key { skin.ok } else { skin.warn };
-                                                let base_stroke = if is_sel {
-                                                    egui::Stroke::new(2.0_f32, skin.accent)
-                                                } else {
-                                                    ui.style()
-                                                        .visuals
-                                                        .widgets
-                                                        .noninteractive
-                                                        .bg_stroke
-                                                };
-                                                let mut show_body = |ui: &mut egui::Ui| {
-                                                    ui.set_min_size(egui::vec2(170.0, 132.0));
-                                                    ui.horizontal(|ui| {
-                                                        status_dot(ui, dot);
-                                                        if peer.favorite {
-                                                            ui.colored_label(
-                                                                skin.warn,
-                                                                egui::RichText::new("*").strong(),
-                                                            );
-                                                        }
-                                                        ui.strong(peer.display_name());
-                                                    });
-                                                    ui.monospace(&peer.id);
-                                                    ui.small(peer.addr.clone().unwrap_or_else(
-                                                        || "no address yet".to_string(),
-                                                    ));
-                                                    ui.small(format!("tier: {}", peer.tier));
-                                                    if !peer.tags.is_empty() {
-                                                        ui.small(format!("tags: {}", peer.tags));
-                                                    }
-                                                    ui.small(if peer.has_key {
-                                                        "key pinned"
+                    let mut draw_board = |ui: &mut egui::Ui| {
+                        ui.columns(ncols, |cols| {
+                            for (i, col) in BoardCol::ALL.iter().enumerate() {
+                                let slot = if stacked { 0 } else { i };
+                                let cards = self.board.visible_in(*col);
+                                let count = self.board.count_in(*col);
+                                // Transparent container: the procedural backdrop
+                                // behind the board must stay visible. Only the
+                                // cards themselves get an opaque fill.
+                                egui::Frame::group(cols[slot].style())
+                                    .fill(egui::Color32::TRANSPARENT)
+                                    .show(&mut cols[slot], |ui| {
+                                        ui.set_width(ui.available_width().max(0.0));
+                                        ui.horizontal(|ui| {
+                                            ui.strong(crate::i18n::t(loc, col.title()));
+                                            ui.small(format!("({count})"));
+                                        });
+                                        // Same height for every hint, one line or
+                                        // two, so the cards line up across columns.
+                                        let hint_h = 2.0
+                                            * ui.text_style_height(&egui::TextStyle::Small)
+                                            + ui.spacing().item_spacing.y;
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(ui.available_width().max(0.0), hint_h),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_min_height(hint_h);
+                                                ui.small(crate::i18n::t(loc, col.hint()));
+                                            },
+                                        );
+                                        ui.separator();
+                                        egui::ScrollArea::vertical()
+                                            .id_salt(format!("board_col_{i}"))
+                                            .max_height(inner_max_h)
+                                            .show(ui, |ui| {
+                                                for peer in cards {
+                                                    let is_sel = selected.as_deref()
+                                                        == Some(peer.id.as_str());
+                                                    let dot = if peer.has_key {
+                                                        skin.ok
                                                     } else {
-                                                        "first contact: verify words"
-                                                    });
-                                                    ui.horizontal(|ui| {
-                                                        if ui.small_button("Connect").clicked() {
-                                                            pick = Some(peer.id.clone());
-                                                            go = true;
+                                                        skin.warn
+                                                    };
+                                                    let base_stroke = if is_sel {
+                                                        egui::Stroke::new(2.0_f32, skin.accent)
+                                                    } else {
+                                                        ui.style()
+                                                            .visuals
+                                                            .widgets
+                                                            .noninteractive
+                                                            .bg_stroke
+                                                    };
+                                                    let mut show_body = |ui: &mut egui::Ui| {
+                                                        ui.set_min_size(egui::vec2(170.0, 132.0));
+                                                        ui.horizontal(|ui| {
+                                                            status_dot(ui, dot);
+                                                            if peer.favorite {
+                                                                ui.colored_label(
+                                                                    skin.warn,
+                                                                    egui::RichText::new("*")
+                                                                        .strong(),
+                                                                );
+                                                            }
+                                                            ui.strong(peer.display_name());
+                                                        });
+                                                        ui.monospace(&peer.id);
+                                                        ui.small(peer.addr.clone().unwrap_or_else(
+                                                            || tl!(loc, "no address yet"),
+                                                        ));
+                                                        // The tier value is the stored identifier
+                                                        // (stranger, trusted_helper), not translated.
+                                                        ui.small(tlf!(loc, "tier: {tier}", "tier" => peer.tier));
+                                                        if !peer.tags.is_empty() {
+                                                            ui.small(tlf!(
+                                                                loc,
+                                                                "tags: {tags}",
+                                                                "tags" => peer.tags
+                                                            ));
                                                         }
-                                                        if ui.small_button("Copy ID").clicked() {
-                                                            connect_id = Some(peer.id.clone());
-                                                        }
-                                                    });
-                                                };
-                                                let frame_resp = match card_style {
+                                                        ui.small(if peer.has_key {
+                                                            tl!(loc, "key pinned")
+                                                        } else {
+                                                            tl!(loc, "first contact: verify words")
+                                                        });
+                                                        ui.horizontal(|ui| {
+                                                            if ui.small_button(tl!(loc, "Connect")).clicked()
+                                                            {
+                                                                pick = Some(peer.id.clone());
+                                                                go = true;
+                                                            }
+                                                            if ui
+                                                                .small_button(tl!(loc, "Copy ID"))
+                                                                .clicked()
+                                                            {
+                                                                connect_id = Some(peer.id.clone());
+                                                            }
+                                                        });
+                                                    };
+                                                    let frame_resp = match card_style {
                                                     CardStyle::Shadow => {
                                                         egui::Frame::group(ui.style())
                                                             .fill(card_fill)
@@ -5019,56 +5146,57 @@ impl eframe::App for ControllerUi {
                                                             show_body(ui);
                                                         }),
                                                 };
-                                                let mut resp = frame_resp
-                                                    .response
-                                                    .interact(egui::Sense::click());
-                                                if card_style == CardStyle::Bracket {
-                                                    let r = resp.rect;
-                                                    let bar_w = 5.0;
-                                                    let elbow = 22.0;
-                                                    let bar = egui::Color32::from_rgba_unmultiplied(
-                                                        skin.accent.r(),
-                                                        skin.accent.g(),
-                                                        skin.accent.b(),
-                                                        230,
-                                                    );
-                                                    ui.painter().rect_filled(
-                                                        egui::Rect::from_min_max(
-                                                            egui::Pos2::new(r.min.x, r.min.y),
-                                                            egui::Pos2::new(
-                                                                r.min.x + bar_w,
-                                                                r.max.y,
+                                                    let mut resp = frame_resp
+                                                        .response
+                                                        .interact(egui::Sense::click());
+                                                    if card_style == CardStyle::Bracket {
+                                                        let r = resp.rect;
+                                                        let bar_w = 5.0;
+                                                        let elbow = 22.0;
+                                                        let bar =
+                                                            egui::Color32::from_rgba_unmultiplied(
+                                                                skin.accent.r(),
+                                                                skin.accent.g(),
+                                                                skin.accent.b(),
+                                                                230,
+                                                            );
+                                                        ui.painter().rect_filled(
+                                                            egui::Rect::from_min_max(
+                                                                egui::Pos2::new(r.min.x, r.min.y),
+                                                                egui::Pos2::new(
+                                                                    r.min.x + bar_w,
+                                                                    r.max.y,
+                                                                ),
                                                             ),
-                                                        ),
-                                                        1.0_f32,
-                                                        bar,
-                                                    );
-                                                    ui.painter().rect_filled(
-                                                        egui::Rect::from_min_max(
-                                                            egui::Pos2::new(r.min.x, r.min.y),
-                                                            egui::Pos2::new(
-                                                                (r.min.x + elbow).min(r.max.x),
-                                                                r.min.y + bar_w,
+                                                            1.0_f32,
+                                                            bar,
+                                                        );
+                                                        ui.painter().rect_filled(
+                                                            egui::Rect::from_min_max(
+                                                                egui::Pos2::new(r.min.x, r.min.y),
+                                                                egui::Pos2::new(
+                                                                    (r.min.x + elbow).min(r.max.x),
+                                                                    r.min.y + bar_w,
+                                                                ),
                                                             ),
-                                                        ),
-                                                        1.0_f32,
-                                                        bar,
-                                                    );
-                                                    resp = resp.interact(egui::Sense::click());
+                                                            1.0_f32,
+                                                            bar,
+                                                        );
+                                                        resp = resp.interact(egui::Sense::click());
+                                                    }
+                                                    if resp.clicked() {
+                                                        pick = Some(peer.id.clone());
+                                                    }
+                                                    if resp.double_clicked() {
+                                                        pick = Some(peer.id.clone());
+                                                        go = true;
+                                                    }
                                                 }
-                                                if resp.clicked() {
-                                                    pick = Some(peer.id.clone());
-                                                }
-                                                if resp.double_clicked() {
-                                                    pick = Some(peer.id.clone());
-                                                    go = true;
-                                                }
-                                            }
-                                        });
-                                        });
-                                }
-                            });
-                        };
+                                            });
+                                    });
+                            }
+                        });
+                    };
                     if stacked {
                         egui::ScrollArea::vertical()
                             .id_salt("board_stacked")
@@ -5100,7 +5228,8 @@ impl eframe::App for ControllerUi {
         self.render_peer_modal(ctx);
         if self.show_file_transfer && self.session_active {
             let mut open = self.show_file_transfer;
-            let actions = self.file_mgr.render(ctx, &mut open);
+            let files_loc = self.loc();
+            let actions = self.file_mgr.render(ctx, &mut open, files_loc);
             self.show_file_transfer = open;
             if let FrameSource::Live(live) = &self.source {
                 for act in actions {
