@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+Navigation and Help (Sandra's request, 2026-12-13):
+
+- **Top button bar or sidebar.** The section navigation is either a row of buttons under the
+  menu bar (default) or a column on the left. `Ctrl+B`, View > Navigation and Window switch
+  between them; the choice is saved in `ui.json` (`nav=top|sidebar`). The "Peers sidebar"
+  is gone.
+- The peer tools from that panel (filter, Connect, + Add, Edit, Remove, Promote, Demote,
+  Scan LAN with one-click add, Wake-on-LAN) are a toolbar above the Board cards.
+- **One Help.** The separate Help page next to the standard Help menu is gone; Help in the
+  navigation, View > Help Center and the Help menu all open the Help Center. Its ten topics
+  (QUIC, GPU and audio, the RustDesk comparison, relay, service and CLI and the rest) moved
+  into HELP.md under "In Depth", so the Help Center shows them; a test keeps them there.
+- Tests and goldens no longer read the machine's `ui.json`.
+- Goldens `board_nav_sidebar`, `board_nav_sidebar_narrow_640`; the rest re-rendered for the
+  Board toolbar.
+
 - `llms.txt` (35-line index for LLM agents) and `llms-full.txt` (every CLI verb and MCP
   tool, safety rules, ports, files, architecture, troubleshooting), as the fleet
   documentation standard requires. Tests fail when a verb or tool is added without being

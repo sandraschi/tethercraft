@@ -256,7 +256,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         group: "Window",
         keys: "Ctrl+B",
-        action: "Show or hide the peers sidebar",
+        action: "Switch the section navigation between the top button bar and the sidebar",
     },
     Shortcut {
         group: "Window",
@@ -548,6 +548,37 @@ mod tests {
             let n = words(get(h));
             assert!(n >= 60, "{h} has only {n} words");
         }
+    }
+
+    /// The ten topics of the retired Help page live on in HELP.md.
+    #[test]
+    fn help_md_keeps_the_old_help_page_topics() {
+        let depth = section(HELP_MD, "In Depth").unwrap_or_default();
+        for title in [
+            "Quick Start",
+            "Peer Board",
+            "QUIC, GPU & Audio",
+            "Trust & Safety",
+            "Use Cases",
+            "Why not RustDesk?",
+            "Relay (NAT)",
+            "Service & CLI",
+            "Skins & Chat",
+            "Troubleshooting",
+        ] {
+            assert!(
+                depth.contains(&format!("### {title}")),
+                "missing topic {title}"
+            );
+        }
+        assert!(
+            depth.contains("--password-file"),
+            "the password rule is still there"
+        );
+        assert!(
+            !depth.contains("left sidebar includes"),
+            "old sidebar wording"
+        );
     }
 
     #[test]

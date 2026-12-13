@@ -2,22 +2,27 @@
 
 `tethercraft` with no args (or `tethercraft gui`, or double-clicking
 `start.bat`) opens the native egui window. A top menu bar (Session, Edit,
-View, Command, Window, Help), eight tabbed sections (Board, Dashboard,
-Tailnet, Session, Logs, Tools, Settings, Help), plus a sidebar, a right-side
-chat dock, and an audit tail. Looks are locked by golden screenshots
+View, Command, Window, Help), seven sections (Board, Dashboard, Tailnet,
+Session, Logs, Tools, Settings) plus a Help entry that opens the Help
+Center, a right-side chat dock, and an audit tail. The section navigation
+is either a top button bar (default) or a left sidebar: `Ctrl+B`, View >
+Navigation or Window switches between them, and the choice is saved in
+`ui.json`. Looks are locked by golden screenshots
 (`cargo test -p tethercraft-app -- --ignored goldens`,
 `UPDATE_SNAPSHOTS=1` to bless new ones after inspecting the `.new.png`).
 
 ## Menu bar
 
 Session (connect selected, end session, quit), Edit (copy peer ID, clear
-selection), View (section tabs, sidebar and audit toggles, zoom, and a Skin
-submenu listing every skin, dark ones first), Command (screenshot the
-on-screen frame to a temp file, open Chat, summarize the session with the
-LLM, command palette), Window (sidebar and audit toggles), Help (in the
+selection), View (every section, Help Center, a Navigation submenu with
+Top button bar and Sidebar, the audit toggle, zoom, and a Skin submenu
+listing every skin, dark ones first), Command (screenshot the on-screen
+frame to a temp file, open Chat, summarize the session with the LLM,
+command palette), Window (switch navigation, chat dock and audit
+toggles), Help (in the
 fleet standard order: Command Palette `Ctrl+Shift+P`, Keyboard Shortcuts
 `F1`, the Help Center pages, Licenses & Notices, About). `Ctrl+,` opens
-Settings, `Ctrl+B` toggles the sidebar.
+Settings, `Ctrl+B` switches the navigation between top bar and sidebar.
 
 The Command Palette filters as you type and Enter runs the first match.
 Keyboard Shortcuts is grouped and filterable. About lists the version,
@@ -33,7 +38,11 @@ Click selects, double-click (or per-card Connect) opens the in-window dial
 dialog: masked password, optional `--via` relay, view-only toggle,
 non-blocking handshake. First contact shows a TOFU banner with the 8
 fingerprint words until dismissed. Copy ID puts the id on the clipboard;
-the sidebar search box filters by name, id, tier, or address. Card
+the filter box filters by name, id, tier, or address.
+
+The toolbar above the cards holds the peer tools: filter, Connect,
++ Add, Edit, Remove, Promote, Demote, Scan LAN (UDP 21121 discovery, with
+one-click add for what it finds) and Wake-on-LAN by MAC address. Card
 decorations (Settings, Appearance, Card style): Clean Flat, Bold Drop
 Shadow, Neon Outer Glow, Baroque Double Frame, LCARS Bracket.
 
@@ -143,7 +152,7 @@ changelog). Pages are rendered markdown in a reading column with Copy;
   no model set the buttons say so.
 - **About**: version, transport tier, store and config paths.
 
-Toggle the sidebar from the top bar. The R1 install gate (20-second wait,
+The R1 install gate (20-second wait,
 answer stored in `onboarding.txt`) runs on first launch; yes or not-sure
 enables 24 h outgoing-only with a banner.
 

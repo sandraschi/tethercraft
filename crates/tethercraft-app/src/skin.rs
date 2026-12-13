@@ -223,6 +223,8 @@ pub struct UiSettings {
     pub llm_endpoint: String,
     pub llm_model: String,
     pub llm_instructions: String,
+    /// Section navigation as a left sidebar instead of the top button bar.
+    pub nav_sidebar: bool,
 }
 
 impl Default for UiSettings {
@@ -238,6 +240,7 @@ impl Default for UiSettings {
             llm_endpoint: "http://127.0.0.1:11434".to_string(),
             llm_model: String::new(),
             llm_instructions: "Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.".to_string(),
+            nav_sidebar: false,
         }
     }
 }
@@ -266,6 +269,8 @@ impl UiSettings {
         std::path::PathBuf::from(format!("{base}/tethercraft/ui.json"))
     }
 
+    /// The window's settings from disk. Tests use `Default` instead.
+    #[cfg_attr(test, allow(dead_code))]
     pub fn load() -> Self {
         Self::load_from(&Self::path())
     }
@@ -304,6 +309,7 @@ impl UiSettings {
                 "llm_endpoint" => out.llm_endpoint = v.trim().to_string(),
                 "llm_model" => out.llm_model = v.trim().to_string(),
                 "llm_instructions" => out.llm_instructions = v.trim().to_string(),
+                "nav" => out.nav_sidebar = v.trim() == "sidebar",
                 _ => {}
             }
         }
@@ -321,7 +327,7 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\nnav={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
@@ -331,7 +337,8 @@ impl UiSettings {
             if settings.hud_auto_hide { 1 } else { 0 },
             settings.llm_endpoint.trim(),
             settings.llm_model.trim(),
-            settings.llm_instructions.trim()
+            settings.llm_instructions.trim(),
+            if settings.nav_sidebar { "sidebar" } else { "top" }
         );
         std::fs::write(path, text).is_ok()
     }
@@ -508,6 +515,28 @@ fn hash01(mut x: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The navigation choice (top button bar or sidebar) survives a restart.
+    #[test]
+    fn ui_settings_keep_the_navigation_choice() {
+        let dir = std::env::temp_dir().join(format!("tc-nav-{}", std::process::id()));
+        let path = dir.join("ui.json");
+        let mut s = UiSettings::default();
+        assert!(!s.nav_sidebar, "the top button bar is the default");
+        s.nav_sidebar = true;
+        assert!(UiSettings::save_to(&path, &s));
+        assert!(
+            UiSettings::load_from(&path).nav_sidebar,
+            "sidebar saved and read back"
+        );
+        s.nav_sidebar = false;
+        assert!(UiSettings::save_to(&path, &s));
+        assert!(
+            !UiSettings::load_from(&path).nav_sidebar,
+            "top bar saved and read back"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn skins_unique_and_high_contrast() {

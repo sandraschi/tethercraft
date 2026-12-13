@@ -400,3 +400,41 @@ fn board_baroque_narrow_900() {
     harness.run_steps(8);
     harness.snapshot("board_baroque_narrow_900");
 }
+
+/// Navigation as a left sidebar (Ctrl+B), Board with its peer toolbar.
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_nav_sidebar() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.settings.nav_sidebar = true;
+        app.show_section(crate::ui::AppSection::Board);
+    }
+    harness.run_steps(8);
+    harness.snapshot("board_nav_sidebar");
+}
+
+/// Navigation as a left sidebar on a narrow window.
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_nav_sidebar_narrow_640() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(640.0, 700.0))
+        .build_eframe(|_cc| ControllerUi::new(demo_peers(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = "Tether Dark".to_string();
+        app.settings.backdrop = "Solid".to_string();
+        app.settings.card_style = "Clean Flat".to_string();
+        app.settings.nav_sidebar = true;
+        app.show_section(crate::ui::AppSection::Board);
+    }
+    harness.run_steps(8);
+    harness.snapshot("board_nav_sidebar_narrow_640");
+}

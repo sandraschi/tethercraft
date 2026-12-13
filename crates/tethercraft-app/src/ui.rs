@@ -19,7 +19,6 @@ use tethercraft_input::InputEvent;
 
 pub use super::board::{BoardCol, BoardState, PeerCard};
 use super::files_ui::{FileManagerUi, FileUiAction};
-use super::help::{render_help, HelpTopic};
 use super::skin::{apply_skin, paint_backdrop, Backdrop, CardStyle, UiSettings, SKINS};
 
 /// How long the R1 screen waits before the answer buttons activate.
@@ -40,11 +39,13 @@ pub enum AppSection {
     /// Every command-line verb and MCP tool.
     Tools,
     Settings,
-    Help,
 }
 
 impl AppSection {
-    pub const ALL: [AppSection; 8] = [
+    /// Help is not a section: it is the Help menu and the Help Center
+    /// (CRAFT_MENU_BAR_STANDARD 2.3 B); the navigation has a Help entry that
+    /// opens it.
+    pub const ALL: [AppSection; 7] = [
         AppSection::Board,
         AppSection::Dashboard,
         AppSection::Tailnet,
@@ -52,7 +53,6 @@ impl AppSection {
         AppSection::Logs,
         AppSection::Tools,
         AppSection::Settings,
-        AppSection::Help,
     ];
 
     pub fn title(self) -> &'static str {
@@ -64,7 +64,6 @@ impl AppSection {
             AppSection::Logs => "Logs",
             AppSection::Tools => "Tools",
             AppSection::Settings => "Settings",
-            AppSection::Help => "Help",
         }
     }
 }
@@ -210,7 +209,6 @@ pub struct ControllerUi {
     pub tailnet: TailnetState,
     pub selected: Option<String>,
     pub section: AppSection,
-    pub help_topic: HelpTopic,
     pub zoom: f32,
     pub session_active: bool,
     pub recording: bool,
@@ -233,7 +231,6 @@ pub struct ControllerUi {
     pub tofu_notice: Option<TofuNotice>,
     pub on_tofu: Option<TofuCallback>,
     pub settings: UiSettings,
-    pub show_sidebar: bool,
     pub show_chat: bool,
     pub show_audit: bool,
     /// Logs page: filter text and the last copy or save result.
@@ -512,6 +509,9 @@ pub struct DashboardKpis {
 /// more than there are cards.
 /// Width one board column needs: a 170 px card, the card frame (the
 /// Baroque double frame is the widest) and the column frame around it.
+/// Width of the navigation sidebar (Ctrl+B switches to it from the top bar).
+const NAV_SIDEBAR_WIDTH: f32 = 168.0;
+
 const BOARD_COLUMN_MIN: f32 = 210.0;
 // A column must hold the 170 px card inside the widest card style.
 const _: () = assert!(BOARD_COLUMN_MIN >= 170.0 + 40.0);
@@ -611,7 +611,8 @@ pub fn filter_palette(
 }
 
 /// Label of the sidebar toggle wherever it appears (menu, top bar).
-pub const SIDEBAR_TOGGLE_LABEL: &str = "Peers sidebar (Ctrl+B)";
+/// The one label for the navigation switch, in every menu and tooltip.
+pub const NAV_TOGGLE_LABEL: &str = "Switch navigation: top bar or sidebar (Ctrl+B)";
 
 /// Suffix on a chat line of ours once the host confirmed it.
 const CHAT_DELIVERED: &str = "  [delivered]";
@@ -1276,6 +1277,11 @@ impl ControllerUi {
         needs_answer: bool,
         marker_path: Option<PathBuf>,
     ) -> Self {
+        // Tests and goldens never read the machine's ui.json: a saved skin or
+        // navigation choice would change what they see.
+        #[cfg(test)]
+        let settings = UiSettings::default();
+        #[cfg(not(test))]
         let settings = UiSettings::load();
         let llm_endpoint = settings.llm_endpoint.clone();
         let llm_model = settings.llm_model.clone();
@@ -1285,7 +1291,6 @@ impl ControllerUi {
             tailnet: TailnetState::default(),
             selected: None,
             section: AppSection::Board,
-            help_topic: HelpTopic::QuickStart,
             zoom: 1.0,
             session_active: false,
             recording: false,
@@ -1308,7 +1313,6 @@ impl ControllerUi {
             tofu_notice: None,
             on_tofu: None,
             settings,
-            show_sidebar: true,
             // Closed until there is something to read: with no session it only
             // took a quarter of the window. It opens when the host writes.
             show_chat: false,
@@ -3357,8 +3361,23 @@ impl ControllerUi {
     }
 
     /// The one place the peers sidebar is shown or hidden.
-    pub fn toggle_sidebar(&mut self) {
-        self.show_sidebar = !self.show_sidebar;
+    /// Switch the section navigation between the top button bar and the
+    /// left sidebar. Does not save; `switch_nav` does.
+    pub fn toggle_nav(&mut self) {
+        self.settings.nav_sidebar = !self.settings.nav_sidebar;
+    }
+
+    /// Ctrl+B and the menus: switch and remember the choice.
+    fn switch_nav(&mut self) {
+        self.toggle_nav();
+        let _ = self.settings.save();
+    }
+
+    /// The Help entry in the navigation opens the Help Center.
+    pub fn open_help_from_nav(&mut self) {
+        self.run_help_item(crate::help_center::HelpItem::Tab(
+            crate::help_center::HelpTab::GetStarted,
+        ));
     }
 
     fn push_chat(&mut self, line: String) {
@@ -3743,6 +3762,203 @@ impl ControllerUi {
         }
     }
 
+    /// Section buttons plus Help, for the top bar (a row) or the sidebar
+    /// (a column of full-width buttons). One list for both, so they cannot
+    /// drift apart.
+    fn nav_entries(&mut self, ui: &mut egui::Ui, vertical: bool) {
+        let width = if vertical { ui.available_width() } else { 0.0 };
+        let button = |ui: &mut egui::Ui, enabled: bool, selected: bool, text: &str| {
+            let b = egui::Button::selectable(selected, text);
+            if vertical {
+                ui.add_enabled_ui(enabled, |ui| ui.add_sized([width, 28.0], b))
+                    .inner
+            } else {
+                ui.add_enabled(enabled, b)
+            }
+        };
+        for tab in AppSection::ALL {
+            let enabled = tab != AppSection::Session || self.session_active;
+            if button(ui, enabled, self.section == tab, tab.title()).clicked() {
+                self.show_section(tab);
+            }
+        }
+        if button(ui, true, self.help_center.open, "Help")
+            .on_hover_text("Help Center. Keyboard shortcuts: F1")
+            .clicked()
+        {
+            self.open_help_from_nav();
+        }
+    }
+
+    /// Chat toggle and session state, after the section buttons.
+    fn nav_status(&mut self, ui: &mut egui::Ui, vertical: bool) {
+        let width = if vertical { ui.available_width() } else { 0.0 };
+        let chat = egui::Button::selectable(self.show_chat, "Chat");
+        let chat_clicked = if vertical {
+            ui.add_sized([width, 24.0], chat).clicked()
+        } else {
+            ui.add(chat).clicked()
+        };
+        if chat_clicked {
+            self.show_chat = !self.show_chat;
+        }
+        if self.session_active {
+            let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
+            let end_clicked = if vertical {
+                ui.add_sized([width, 24.0], end).clicked()
+            } else {
+                ui.add(end).clicked()
+            };
+            if end_clicked {
+                self.end_session();
+            }
+            ui.add(egui::Label::new(if self.recording { "REC on" } else { "REC off" }).extend());
+        } else {
+            ui.add(egui::Label::new("No active session").extend());
+        }
+        // One piece: a wrapping row must not split "zoom" from its value.
+        ui.add(egui::Label::new(format!("zoom {z:.2}x (Ctrl+wheel)", z = self.zoom)).extend());
+    }
+
+    /// Peer tools above the Board cards: filter, connect, address book
+    /// edits, LAN scan and Wake-on-LAN. They used to fill a "Peers" side
+    /// panel; they only matter on the Board.
+    fn render_board_toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // LAN discovery (UDP port 21121) result, when a scan finishes.
+        if let Some(rx) = &self.lan_scan_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.lan_peers = found;
+                self.lan_scan_rx = None;
+            }
+        }
+        let has_sel = self.selected.is_some();
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.board.filter)
+                    .hint_text("Filter: name, id, tier or address")
+                    .desired_width(230.0),
+            );
+            ui.label(format!(
+                "{} of {} shown",
+                self.board.total_shown(),
+                self.board.cards.len()
+            ));
+            ui.separator();
+            if ui
+                .add_enabled(has_sel, egui::Button::new("Connect"))
+                .on_hover_text("Connect to the selected peer (or double-click its card)")
+                .clicked()
+            {
+                if let Some(id) = self.selected.clone() {
+                    self.request_connect(&id);
+                }
+            }
+            if ui.button("+ Add").clicked() {
+                self.open_add_peer_modal();
+            }
+            if ui.add_enabled(has_sel, egui::Button::new("Edit")).clicked() {
+                if let Some(id) = self.selected.clone() {
+                    self.open_edit_peer_modal(&id);
+                }
+            }
+            if ui
+                .add_enabled(has_sel, egui::Button::new("Remove"))
+                .clicked()
+            {
+                if let Some(id) = self.selected.clone() {
+                    self.remove_peer_card(&id);
+                }
+            }
+            if ui
+                .add_enabled(has_sel, egui::Button::new("Promote"))
+                .clicked()
+            {
+                if let Some(id) = self.selected.clone() {
+                    self.step_peer_tier(&id, true);
+                }
+            }
+            if ui
+                .add_enabled(has_sel, egui::Button::new("Demote"))
+                .clicked()
+            {
+                if let Some(id) = self.selected.clone() {
+                    self.step_peer_tier(&id, false);
+                }
+            }
+            ui.separator();
+            let scanning = self.lan_scan_rx.is_some();
+            if ui
+                .add_enabled(
+                    !scanning,
+                    egui::Button::new(if scanning { "Scanning..." } else { "Scan LAN" }),
+                )
+                .on_hover_text("Find TetherCraft hosts on this network (UDP 21121)")
+                .clicked()
+            {
+                let (tx, rx) = mpsc::channel();
+                self.lan_scan_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let peers = tethercraft_net::lan::discover_lan(Duration::from_millis(1200))
+                        .unwrap_or_default();
+                    let _ = tx.send(peers);
+                });
+                ctx.request_repaint();
+            }
+            if !self.lan_peers.is_empty() {
+                ui.label(format!("{} found", self.lan_peers.len()));
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.wol_mac)
+                    .desired_width(130.0)
+                    .hint_text("MAC AA:BB:CC:..."),
+            );
+            if ui
+                .button("Wake")
+                .on_hover_text("Send a Wake-on-LAN packet to this MAC address")
+                .clicked()
+            {
+                match tethercraft_net::lan::parse_mac(&self.wol_mac)
+                    .and_then(|mac| tethercraft_net::lan::send_wol(mac, "255.255.255.255:9"))
+                {
+                    Ok(()) => self.push_audit(&format!("sent WoL to {}", self.wol_mac)),
+                    Err(e) => self.push_audit(&format!("WoL failed: {e}")),
+                }
+            }
+        });
+        let mut add_lan: Option<tethercraft_net::lan::LanPeer> = None;
+        if !self.lan_peers.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("On this network:");
+                for lp in &self.lan_peers {
+                    if ui
+                        .small_button(format!("+ {} ({})", lp.name, lp.addr))
+                        .on_hover_text("Add this host to the address book")
+                        .clicked()
+                    {
+                        add_lan = Some(lp.clone());
+                    }
+                }
+            });
+        }
+        if let Some(lp) = add_lan {
+            let addr = if lp.quic {
+                format!("quic://{}", lp.addr)
+            } else {
+                lp.addr
+            };
+            self.peer_modal = Some(PeerModal {
+                id: lp.name.to_lowercase(),
+                alias: lp.name,
+                addr,
+                key_hex: lp.id,
+                editing: false,
+                error: None,
+            });
+        }
+        ui.small("Click a card to select it. Double-click a card, or select it and press Connect, to start.");
+        ui.add_space(4.0);
+    }
+
     /// Standard craft menu bar: Session, Edit, View, Command, Window, Help.
     /// Every item does something real; panels toggle, dialogs inform.
     fn render_menu_bar(&mut self, ctx: &egui::Context) {
@@ -3798,14 +4014,27 @@ impl ControllerUi {
                             ui.close();
                         }
                     }
-                    ui.separator();
                     if ui
-                        .selectable_label(self.show_sidebar, SIDEBAR_TOGGLE_LABEL)
+                        .add(egui::Button::new("Help Center").shortcut_text("F1: shortcuts"))
                         .clicked()
                     {
-                        self.toggle_sidebar();
+                        self.open_help_from_nav();
                         ui.close();
                     }
+                    ui.separator();
+                    ui.menu_button("Navigation", |ui| {
+                        let sidebar = self.settings.nav_sidebar;
+                        if ui.radio(!sidebar, "Top button bar").clicked() && sidebar {
+                            self.switch_nav();
+                            ui.close();
+                        }
+                        if ui.radio(sidebar, "Sidebar").clicked() && !sidebar {
+                            self.switch_nav();
+                            ui.close();
+                        }
+                        ui.separator();
+                        ui.weak("Ctrl+B switches between them");
+                    });
                     if ui.selectable_label(self.show_audit, "Audit log").clicked() {
                         self.show_audit = !self.show_audit;
                     }
@@ -3854,12 +4083,21 @@ impl ControllerUi {
                     }
                 });
                 ui.menu_button("Window", |ui| {
+                    let nav_label = if self.settings.nav_sidebar {
+                        "Navigation: use top button bar"
+                    } else {
+                        "Navigation: use sidebar"
+                    };
                     if ui
-                        .selectable_label(self.show_sidebar, SIDEBAR_TOGGLE_LABEL)
+                        .add(egui::Button::new(nav_label).shortcut_text("Ctrl+B"))
+                        .on_hover_text(NAV_TOGGLE_LABEL)
                         .clicked()
                     {
-                        self.toggle_sidebar();
+                        self.switch_nav();
                         ui.close();
+                    }
+                    if ui.selectable_label(self.show_chat, "Chat dock").clicked() {
+                        self.show_chat = !self.show_chat;
                     }
                     if ui.selectable_label(self.show_audit, "Audit log").clicked() {
                         self.show_audit = !self.show_audit;
@@ -4373,47 +4611,26 @@ impl eframe::App for ControllerUi {
         }
 
         if !self.fullscreen {
-            egui::TopBottomPanel::top("top").show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    // Window sections, fleet-style horizontal tabs.
-                    for tab in AppSection::ALL {
-                        let enabled = tab != AppSection::Session || self.session_active;
-                        if ui
-                            .add_enabled(
-                                enabled,
-                                egui::Button::selectable(self.section == tab, tab.title()),
-                            )
-                            .clicked()
-                        {
-                            self.show_section(tab);
-                        }
-                    }
-                    ui.separator();
-                    if ui
-                        .add(egui::Button::selectable(self.show_sidebar, "Sidebar"))
-                        .on_hover_text(SIDEBAR_TOGGLE_LABEL)
-                        .clicked()
-                    {
-                        self.toggle_sidebar();
-                    }
-                    if ui
-                        .add(egui::Button::selectable(self.show_chat, "Chat"))
-                        .clicked()
-                    {
-                        self.show_chat = !self.show_chat;
-                    }
-                    if self.session_active {
-                        let end = egui::Button::new("End session").fill(egui::Color32::DARK_RED);
-                        if ui.add(end).clicked() {
-                            self.end_session();
-                        }
-                        ui.label(if self.recording { "REC on" } else { "REC off" });
-                    } else {
-                        ui.label("No active session");
-                    }
-                    ui.label(format!("zoom {z:.2}x (Ctrl+wheel)", z = self.zoom));
+            if self.settings.nav_sidebar {
+                // Sidebar navigation: the same entries as the top bar, stacked.
+                egui::SidePanel::left("nav")
+                    .resizable(false)
+                    .exact_width(NAV_SIDEBAR_WIDTH)
+                    .show(ctx, |ui| {
+                        ui.add_space(6.0);
+                        self.nav_entries(ui, true);
+                        ui.separator();
+                        self.nav_status(ui, true);
+                    });
+            } else {
+                egui::TopBottomPanel::top("top").show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        self.nav_entries(ui, false);
+                        ui.separator();
+                        self.nav_status(ui, false);
+                    });
                 });
-            });
+            }
 
             self.poll_dial_result(ctx);
             self.poll_tailnet(ctx);
@@ -4427,7 +4644,7 @@ impl eframe::App for ControllerUi {
             if !ctx.wants_keyboard_input()
                 && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B))
             {
-                self.toggle_sidebar();
+                self.switch_nav();
             }
             // Help keys. Not on the Session tab: there every key goes to the
             // remote PC, which may need F1 or Ctrl+K itself.
@@ -4473,149 +4690,6 @@ impl eframe::App for ControllerUi {
             }
         }
 
-        if self.show_sidebar && !self.fullscreen {
-            egui::SidePanel::left("peers")
-                .resizable(true)
-                .default_width(210.0)
-                .width_range(150.0..=360.0)
-                .show(ctx, |ui| {
-                    ui.heading("Peers");
-                    ui.text_edit_singleline(&mut self.board.filter);
-                    ui.label(format!(
-                        "{} of {} shown",
-                        self.board.total_shown(),
-                        self.board.cards.len()
-                    ));
-                    if ui.button("Connect").clicked() {
-                        if let Some(id) = self.selected.clone() {
-                            self.request_connect(&id);
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.small_button("+ Add").clicked() {
-                            self.open_add_peer_modal();
-                        }
-                        let has_sel = self.selected.is_some();
-                        if ui
-                            .add_enabled(has_sel, egui::Button::new("Edit").small())
-                            .clicked()
-                        {
-                            if let Some(id) = self.selected.clone() {
-                                self.open_edit_peer_modal(&id);
-                            }
-                        }
-                        if ui
-                            .add_enabled(has_sel, egui::Button::new("Remove").small())
-                            .clicked()
-                        {
-                            if let Some(id) = self.selected.clone() {
-                                self.remove_peer_card(&id);
-                            }
-                        }
-                    });
-                    if let Some(id) = self.selected.clone() {
-                        ui.horizontal(|ui| {
-                            if ui.small_button("Promote").clicked() {
-                                self.step_peer_tier(&id, true);
-                            }
-                            if ui.small_button("Demote").clicked() {
-                                self.step_peer_tier(&id, false);
-                            }
-                        });
-                    }
-                    ui.separator();
-                    // LAN discovery (UDP port 21121) + Wake-on-LAN.
-                    if let Some(rx) = &self.lan_scan_rx {
-                        if let Ok(found) = rx.try_recv() {
-                            self.lan_peers = found;
-                            self.lan_scan_rx = None;
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        let scanning = self.lan_scan_rx.is_some();
-                        if ui
-                            .add_enabled(
-                                !scanning,
-                                egui::Button::new(if scanning {
-                                    "Scanning..."
-                                } else {
-                                    "Scan LAN"
-                                })
-                                .small(),
-                            )
-                            .clicked()
-                        {
-                            let (tx, rx) = mpsc::channel();
-                            self.lan_scan_rx = Some(rx);
-                            std::thread::spawn(move || {
-                                let peers =
-                                    tethercraft_net::lan::discover_lan(Duration::from_millis(1200))
-                                        .unwrap_or_default();
-                                let _ = tx.send(peers);
-                            });
-                            ctx.request_repaint();
-                        }
-                        if !self.lan_peers.is_empty() {
-                            ui.small(format!("{} found", self.lan_peers.len()));
-                        }
-                    });
-                    let mut add_lan: Option<tethercraft_net::lan::LanPeer> = None;
-                    for lp in &self.lan_peers {
-                        ui.horizontal(|ui| {
-                            ui.small(format!("{} ({})", lp.name, lp.addr));
-                            if ui
-                                .small_button("+")
-                                .on_hover_text("Add discovered peer")
-                                .clicked()
-                            {
-                                add_lan = Some(lp.clone());
-                            }
-                        });
-                    }
-                    if let Some(lp) = add_lan {
-                        let addr = if lp.quic {
-                            format!("quic://{}", lp.addr)
-                        } else {
-                            lp.addr
-                        };
-                        self.peer_modal = Some(PeerModal {
-                            id: lp.name.to_lowercase(),
-                            alias: lp.name,
-                            addr,
-                            key_hex: lp.id,
-                            editing: false,
-                            error: None,
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.wol_mac)
-                                .desired_width(115.0)
-                                .hint_text("MAC AA:BB:CC:..."),
-                        );
-                        if ui
-                            .small_button("Wake")
-                            .on_hover_text("Send Wake-on-LAN packet")
-                            .clicked()
-                        {
-                            match tethercraft_net::lan::parse_mac(&self.wol_mac).and_then(|mac| {
-                                tethercraft_net::lan::send_wol(mac, "255.255.255.255:9")
-                            }) {
-                                Ok(()) => self.push_audit(&format!("sent WoL to {}", self.wol_mac)),
-                                Err(e) => self.push_audit(&format!("WoL failed: {e}")),
-                            }
-                        }
-                    });
-                    ui.separator();
-                    ui.label(
-                        "Click a card to select. Double-click a card (or press Connect) to start.",
-                    );
-                    if self.board.filter.is_empty() {
-                        ui.label("Type above to filter by name, id, tier, or address.");
-                    }
-                });
-        }
-
         if self.show_chat && !self.fullscreen {
             egui::SidePanel::right("chat")
                 .resizable(true)
@@ -4648,9 +4722,6 @@ impl eframe::App for ControllerUi {
                 );
             }
             match self.section {
-                AppSection::Help => {
-                    render_help(ui, &mut self.help_topic);
-                }
                 AppSection::Dashboard => {
                     let ctx = ui.ctx().clone();
                     self.render_dashboard(ui, &ctx);
@@ -4772,7 +4843,9 @@ impl eframe::App for ControllerUi {
                 }
                 AppSection::Board => {
                     // Peer kanban: Ready / First contact / Needs address
-                    // columns, cards sorted by name, filter from the sidebar.
+                    // columns, cards sorted by name, peer tools on top.
+                    let board_ctx = ui.ctx().clone();
+                    self.render_board_toolbar(ui, &board_ctx);
                     let skin = self.settings.skin();
                     let card_style = self.settings.card_style();
                     let opacity = self.settings.card_opacity.clamp(0.5, 1.0);
@@ -5255,8 +5328,8 @@ mod tests {
         assert!(ui.section == AppSection::Board);
         ui.show_section(AppSection::Session);
         assert!(ui.section == AppSection::Board);
-        ui.show_section(AppSection::Help);
-        assert!(ui.section == AppSection::Help);
+        ui.show_section(AppSection::Settings);
+        assert!(ui.section == AppSection::Settings);
         ui.select("p1");
         ui.start_session();
         assert!(ui.section == AppSection::Session);
@@ -5311,15 +5384,36 @@ mod tests {
         assert!(notices == 1);
     }
 
+    /// Sandra, 2026-12-13: no "Peers sidebar"; Ctrl+B switches the section
+    /// navigation between a top button bar and a left sidebar.
     #[test]
-    fn sidebar_toggle_has_one_implementation() {
+    fn ctrl_b_switches_navigation_between_top_bar_and_sidebar() {
         let mut ui = ControllerUi::new(Vec::new(), false, false, None);
-        assert!(ui.show_sidebar);
-        ui.toggle_sidebar();
-        assert!(!ui.show_sidebar);
-        ui.toggle_sidebar();
-        assert!(ui.show_sidebar);
-        assert!(SIDEBAR_TOGGLE_LABEL.contains("Ctrl+B"));
+        let start = ui.settings.nav_sidebar;
+        ui.toggle_nav();
+        assert_ne!(ui.settings.nav_sidebar, start, "one press switches");
+        ui.toggle_nav();
+        assert_eq!(
+            ui.settings.nav_sidebar, start,
+            "a second press switches back"
+        );
+        assert!(NAV_TOGGLE_LABEL.contains("Ctrl+B"), "{NAV_TOGGLE_LABEL}");
+        assert!(!NAV_TOGGLE_LABEL.contains("Peers"), "{NAV_TOGGLE_LABEL}");
+    }
+
+    /// Help is the standard Help menu and Help Center, not a page of its own.
+    #[test]
+    fn help_is_the_help_center_not_a_page() {
+        assert!(
+            AppSection::ALL.iter().all(|s| s.title() != "Help"),
+            "a Help section page is back"
+        );
+        let mut ui = ControllerUi::new(Vec::new(), false, false, None);
+        ui.open_help_from_nav();
+        assert!(
+            ui.help_center.open,
+            "the navigation Help entry opens the Help Center"
+        );
     }
 
     fn peer(id: &str, addr: Option<&str>, has_key: bool) -> PeerCard {

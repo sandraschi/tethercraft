@@ -13,7 +13,6 @@ mod files_ui;
 mod gamepad_poll;
 #[cfg(test)]
 mod goldens;
-mod help;
 mod help_center;
 mod host_panel;
 mod host_win;
