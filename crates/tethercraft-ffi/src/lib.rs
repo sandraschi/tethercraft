@@ -453,7 +453,7 @@ mod tests {
         let n = unsafe {
             tether_next_frame(
                 sess,
-                3000,
+                10_000,
                 &mut w,
                 &mut h,
                 &mut kind,

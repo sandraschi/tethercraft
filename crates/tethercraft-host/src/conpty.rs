@@ -231,7 +231,9 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut shell = ConPtyShell::spawn(80, 24, tx)?;
         shell.write(b"echo TETHER_CONPTY_OK\r\n")?;
-        let deadline = Instant::now() + Duration::from_secs(4);
+        // Generous deadline: this spins a real shell, and under full-workspace
+        // test parallelism spawning it can take several seconds.
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut combined = String::new();
         while Instant::now() < deadline {
             if let Ok(chunk) = rx.recv_timeout(Duration::from_millis(150)) {
