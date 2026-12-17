@@ -79,7 +79,7 @@ every step is written to the record.
 
 ## Part 2: Engineering and acceptance specification
 
-### Status per area (2026-12-13, release 0.17.0)
+### Status per area (2026-12-17, release 0.18.0)
 
 Rows of section 6 carry their current grade in [FEATURES.md](FEATURES.md) (Implemented only with
 a test or a measurement). The plan with dated ticks is [TIERED_PLAN.md](TIERED_PLAN.md).
