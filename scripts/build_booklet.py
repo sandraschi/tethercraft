@@ -67,7 +67,17 @@ def trim_clean(text: str, limit: int) -> str:
     if last_dot >= limit // 2:
         return cut[: last_dot + 1].strip()
     last_sp = cut.rfind(" ")
-    return (cut[:last_sp] if last_sp > 20 else cut).rstrip(" ,;-")
+    return (cut[:last_sp] if last_sp > 20 else cut).rstrip(" ,;-+&(")
+
+
+def fit_lines(text: str, limit: int) -> str:
+    """Keep whole lines up to limit characters, so no bullet is cut mid-word."""
+    kept: list[str] = []
+    for line in text.split("\n"):
+        if kept and len("\n".join([*kept, line])) > limit:
+            break
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
@@ -151,16 +161,16 @@ def collect_chapters(repo: Path, max_chapters: int = 16) -> list[dict]:
             elif s.startswith("## "):
                 bullets.append(clean_md(s[3:]))
             elif s.startswith("- ") and len(bullets) < 10:
-                bullets.append(clean_md(s[2:])[:130])
+                bullets.append(trim_clean(clean_md(s[2:]), 130))
             elif not s.startswith("#") and len(paras) < 3:
                 c = clean_md(s)
                 if len(c) >= 20:
                     paras.append(c)
         chapters.append(
             {
-                "title": title[:60],
+                "title": trim_clean(title, 72),
                 "file": md_path.name,
-                "summary": " ".join(paras)[:460] or f"Documentation chapter from {md_path.name}.",
+                "summary": trim_clean(" ".join(paras), 460) or f"Documentation chapter from {md_path.name}.",
                 "bullets": bullets[:10],
                 "raw_md": raw,
             }
@@ -440,19 +450,19 @@ def build_steps(
             add_image(steps, next_sp, [M, 66, W - M, 232], shot)
             cap = f"UI View: {shot.stem.replace('_', ' ').title()}"
             add_text(steps, next_sp, [M, 235, W - M, 249], cap, "FooterText")
-            add_text(steps, next_sp, [M, 253, W - M, 368], ch["summary"][:290], "BodyText")
+            add_text(steps, next_sp, [M, 253, W - M, 368], trim_clean(ch["summary"], 290), "BodyText")
             add_rect(steps, next_sp, [M, 376, W - M, 544], "TintCyan")
             b_txt = "KEY TOPICS & HIGHLIGHTS\n" + (
                 "\n".join(f"- {b}" for b in ch["bullets"][:6]) if ch["bullets"] else f"- Source: {ch['file']}"
             )
-            add_text(steps, next_sp, [M + 10, 384, W - M - 10, 538], b_txt[:540], "CalloutText")
+            add_text(steps, next_sp, [M + 10, 384, W - M - 10, 538], fit_lines(b_txt, 540), "CalloutText")
         else:
             add_text(steps, next_sp, [M, 72, W - M, 275], ch["summary"], "BodyText")
             add_rect(steps, next_sp, [M, 290, W - M, 540], "TintCyan")
             b_txt = "KEY TOPICS & HIGHLIGHTS\n" + (
                 "\n".join(f"- {b}" for b in ch["bullets"]) if ch["bullets"] else f"- Source: {ch['file']}"
             )
-            add_text(steps, next_sp, [M + 10, 300, W - M - 10, 532], b_txt[:950], "CalloutText")
+            add_text(steps, next_sp, [M + 10, 300, W - M - 10, 532], fit_lines(b_txt, 950), "CalloutText")
 
         add_text(
             steps, next_sp, [M, 560, W - M, 580], f"{title} v{version} Manual  |  Page {next_sp + 1}", "FooterText"
