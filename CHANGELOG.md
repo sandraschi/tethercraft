@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0 - 2026-12-24
+
+Changes since v0.18.0 (commit subjects, newest first):
+
+- fix(relay): do not swallow the peer's first bytes with the claim reply
+- fix(scripts): make Get-FileHash resolve under Windows PowerShell 5.1
+- docs: refresh version claims to 0.18.0 and list current UI
+- tests: widen ConPTY and FFI frame timeouts for parallel runs
+
 ## Unreleased
 
 ## 0.18.0 - 2026-12-13

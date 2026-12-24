@@ -1,3 +1,24 @@
+# TetherCraft v0.19.0
+
+Changes since v0.18.0:
+
+- fix(relay): do not swallow the peer's first bytes with the claim reply
+- fix(scripts): make Get-FileHash resolve under Windows PowerShell 5.1
+- docs: refresh version claims to 0.18.0 and list current UI
+- tests: widen ConPTY and FFI frame timeouts for parallel runs
+
+## Install
+
+Download the per-user `tethercraft-0.19.0-setup.exe` (no admin rights, adds a
+Start Menu entry and an uninstaller) or the plain `.exe` files below.
+`SHA256SUMS.txt` lists the checksums. The owner's manual is attached as PDF
+(print, A5) and EPUB (phone, tablet, e-reader). The exes are unsigned:
+Windows SmartScreen may ask, choose "More info" then "Run anyway".
+
+---
+
+_Previous release notes, kept for reference (full history in CHANGELOG.md):_
+
 # TetherCraft v0.18.0
 
 A window release. No wire change: a 0.18.0 controller and a 0.17.0 or 0.16.1 host work together,
