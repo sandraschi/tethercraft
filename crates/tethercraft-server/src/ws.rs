@@ -8,7 +8,7 @@
 //! same threat model as `bridge_pair` (item 9). E2E stays inside
 //! `SessionStream` on host and browser.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -36,13 +36,7 @@ fn tcp_send_json(stream: &mut TcpStream, v: &serde_json::Value) -> Result<(), Te
 }
 
 fn tcp_read_json(stream: &mut TcpStream) -> Result<serde_json::Value, TetherError> {
-    let dup = stream
-        .try_clone()
-        .map_err(|e| TetherError::Invalid(format!("ws relay clone: {e}")))?;
-    let mut reader = BufReader::new(dup);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
+    let line = tethercraft_core::relay_line::read_line_unbuffered(stream)
         .map_err(|e| TetherError::Invalid(format!("ws relay read: {e}")))?;
     if line.trim().is_empty() {
         return Err(TetherError::Invalid("ws relay closed".to_string()));

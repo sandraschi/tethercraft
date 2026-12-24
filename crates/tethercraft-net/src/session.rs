@@ -44,17 +44,7 @@ fn send_json_line(stream: &mut TcpStream, v: &serde_json::Value) -> Result<(), T
 }
 
 fn read_json_line(stream: &mut TcpStream) -> Result<serde_json::Value, TetherError> {
-    use std::io::BufRead as _;
-    // Fresh reader per line on purpose: the socket turns into a raw byte
-    // stream right after the claim handshake, so nothing may be buffered.
-    let mut reader = std::io::BufReader::new(
-        stream
-            .try_clone()
-            .map_err(|e| TetherError::Invalid(format!("relay clone: {e}")))?,
-    );
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
+    let line = tethercraft_core::relay_line::read_line_unbuffered(stream)
         .map_err(|e| TetherError::Invalid(format!("relay read: {e}")))?;
     if line.trim().is_empty() {
         return Err(TetherError::Invalid("relay closed".to_string()));
@@ -1521,6 +1511,29 @@ impl StreamDecoder {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    /// The claim reply and the peer's first frame in one segment: the reply
+    /// parses and every session byte is still on the socket.
+    #[test]
+    fn relay_reply_leaves_session_bytes_on_the_socket() {
+        use std::io::{Read as _, Write as _};
+        let listener = listen("127.0.0.1:0").unwrap_or_else(|_| std::process::exit(116));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener
+                .accept()
+                .unwrap_or_else(|_| std::process::exit(117));
+            s.write_all(b"{\"ok\":true}\n\x00\x00\x00\x05hello").is_ok()
+        });
+        let mut c = dial(&format!("127.0.0.1:{port}"), Duration::from_secs(5))
+            .unwrap_or_else(|_| std::process::exit(118));
+        assert!(server.join().unwrap_or(false));
+        let reply = read_json_line(&mut c).unwrap_or_default();
+        assert!(reply["ok"] == true);
+        let mut rest = [0u8; 9];
+        assert!(c.read_exact(&mut rest).is_ok(), "session bytes were lost");
+        assert!(&rest == b"\x00\x00\x00\x05hello");
+    }
 
     fn test_key(byte: u8) -> SigningKey {
         SigningKey::from_bytes(&[byte; 32])

@@ -86,27 +86,28 @@ fn ws_client_reaches_host_session() {
         res.is_ok()
     });
 
-    // 4. Browser-style client over WebSocket.
-    let (mut ws, _resp) = match tungstenite::connect(format!("ws://127.0.0.1:{ws_port}")) {
-        Ok(v) => v,
-        Err(_) => {
-            stop.store(true, Ordering::Relaxed);
-            return;
-        }
-    };
-    if let tungstenite::stream::MaybeTlsStream::Plain(sock) = ws.get_ref() {
-        let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
-    }
+    // 4. Browser-style client over WebSocket. The host registers on its own
+    // thread, and the relay refuses a bridge until it has, so retry.
     let bridge = serde_json::json!({"id": "web-1", "to": "host-ws"}).to_string();
-    if ws.send(Message::Text(bridge)).is_err() {
-        stop.store(true, Ordering::Relaxed);
-        return;
+    let bridge_deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut bridged = None;
+    while bridged.is_none() && std::time::Instant::now() < bridge_deadline {
+        if let Ok((mut ws, _resp)) = tungstenite::connect(format!("ws://127.0.0.1:{ws_port}")) {
+            if let tungstenite::stream::MaybeTlsStream::Plain(sock) = ws.get_ref() {
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
+            }
+            let sent = ws.send(Message::Text(bridge.clone())).is_ok();
+            if sent && matches!(ws.read(), Ok(Message::Text(t)) if t.contains("\"ok\":true")) {
+                bridged = Some(ws);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    let ok = match ws.read() {
-        Ok(Message::Text(t)) => t.contains("\"ok\":true"),
-        _ => false,
+    assert!(bridged.is_some(), "gateway must accept the bridge");
+    let Some(mut ws) = bridged else {
+        return;
     };
-    assert!(ok, "gateway must accept the bridge");
 
     let mut hs = match tethercraft_web::WebHandshake::new(
         "tethercraft-web",

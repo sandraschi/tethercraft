@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod deploy;
 pub mod mobile;
+pub mod relay_line;
 pub mod risk;
 pub mod trust;
 
