@@ -93,15 +93,64 @@ impl Store {
         }
         // pubkey_hex may be empty: a keyless `book add` defers to TOFU on
         // first contact, which fills it in and warns loudly.
+        // Security: if a peer_id already exists with a different non-empty key,
+        // demote to 'stranger' and drop any pending R3 promotion so replacing a
+        // key can never inherit an existing trusted tier.
+        let existing_key: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT pubkey_hex FROM peers WHERE peer_id=?1",
+                params![peer_id],
+                |r| r.get(0),
+            )
+            .ok();
+        let key_changed = matches!(
+            existing_key.as_deref(),
+            Some(old) if !old.is_empty() && !old.eq_ignore_ascii_case(pubkey_hex)
+        );
         self.conn
             .execute(
                 "INSERT INTO peers(peer_id, alias, pubkey_hex, tier, addr)
                  VALUES(?1, ?2, ?3, 'stranger', ?4)
-                 ON CONFLICT(peer_id) DO UPDATE SET alias=excluded.alias, pubkey_hex=excluded.pubkey_hex, addr=excluded.addr",
+                 ON CONFLICT(peer_id) DO UPDATE SET
+                   alias=excluded.alias,
+                   pubkey_hex=excluded.pubkey_hex,
+                   addr=excluded.addr,
+                   tier=CASE
+                     WHEN peers.pubkey_hex != '' AND lower(peers.pubkey_hex) != lower(excluded.pubkey_hex)
+                     THEN 'stranger'
+                     ELSE peers.tier
+                   END",
                 params![peer_id, alias, pubkey_hex, addr],
             )
             .map_err(|e| TetherError::Storage(format!("add_peer: {e}")))?;
+        if key_changed {
+            let _ = self.clear_promotion(peer_id);
+        }
         Ok(())
+    }
+
+    /// Record an unknown incoming peer on first contact without ever
+    /// overwriting an existing peer row (key, alias, address, or trust tier).
+    /// Returns `Ok(true)` if a new stranger row was inserted, `Ok(false)` if
+    /// `peer_id` already existed (collision).
+    pub fn record_first_contact(
+        &self,
+        peer_id: &str,
+        pubkey_hex: &str,
+    ) -> Result<bool, TetherError> {
+        if peer_id.is_empty() {
+            return Err(TetherError::Invalid("peer id required".to_string()));
+        }
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO peers(peer_id, alias, pubkey_hex, tier, addr)
+                 VALUES(?1, NULL, ?2, 'stranger', NULL)",
+                params![peer_id, pubkey_hex],
+            )
+            .map_err(|e| TetherError::Storage(format!("record_first_contact: {e}")))?;
+        Ok(n > 0)
     }
 
     pub fn set_peer_favorite(&self, peer_id: &str, favorite: bool) -> Result<(), TetherError> {
@@ -457,6 +506,72 @@ mod tests {
             assert_eq!(peers[0].tags, "homelab, gpu");
             assert_eq!(peers[1].peer_id, "alpha");
             assert!(!peers[1].favorite);
+        }
+    }
+
+    #[test]
+    fn add_peer_key_change_drops_trust_and_first_contact_never_overwrites() {
+        let opened = Store::open_in_memory();
+        assert!(opened.is_ok());
+        if let Ok(s) = opened {
+            let alice_key = "11".repeat(32);
+            let attacker_key = "22".repeat(32);
+            assert!(s
+                .add_peer("alice", Some("Alice"), &alice_key, Some("10.0.0.2:21120"))
+                .is_ok());
+            assert!(s.set_tier("alice", "trusted_helper").is_ok());
+
+            // First-contact incoming stranger claiming peer_id "alice" must NOT
+            // overwrite Alice's key or touch her trust tier.
+            assert_eq!(
+                s.record_first_contact("alice", &attacker_key).ok(),
+                Some(false)
+            );
+            let row = s.find_by_key(&alice_key).ok().flatten();
+            assert!(row.is_some());
+            if let Some(r) = row {
+                assert_eq!(r.peer_id, "alice");
+                assert_eq!(r.tier, "trusted_helper");
+                assert_eq!(r.alias.as_deref(), Some("Alice"));
+            }
+            assert!(s.find_by_key(&attacker_key).ok().flatten().is_none());
+
+            // A brand-new stranger id is recorded as stranger.
+            assert_eq!(
+                s.record_first_contact("new-caller", &attacker_key).ok(),
+                Some(true)
+            );
+            let new_row = s.find_by_key(&attacker_key).ok().flatten();
+            assert!(new_row.is_some());
+            if let Some(r) = new_row {
+                assert_eq!(r.peer_id, "new-caller");
+                assert_eq!(r.tier, "stranger");
+            }
+
+            // Updating alias/addr with the SAME key preserves trust tier.
+            assert!(s
+                .add_peer(
+                    "alice",
+                    Some("Alice Laptop"),
+                    &alice_key,
+                    Some("10.0.0.3:21120")
+                )
+                .is_ok());
+            let same_key_row = s.find_by_key(&alice_key).ok().flatten();
+            assert_eq!(
+                same_key_row.as_ref().map(|r| r.tier.as_str()),
+                Some("trusted_helper")
+            );
+
+            // Rotating to a DIFFERENT key via add_peer MUST demote to stranger
+            // and clear any pending promotion.
+            assert!(s.begin_promotion("alice", Utc::now()).is_ok());
+            assert!(s
+                .add_peer("alice", Some("Alice"), &attacker_key, None)
+                .is_ok());
+            let rotated = s.find_by_key(&attacker_key).ok().flatten();
+            assert_eq!(rotated.as_ref().map(|r| r.tier.as_str()), Some("stranger"));
+            assert!(s.promotion_started("alice").ok().flatten().is_none());
         }
     }
 }

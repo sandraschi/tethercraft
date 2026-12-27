@@ -820,10 +820,13 @@ pub fn serve_session(
         .borrow()
         .clone()
         .unwrap_or_else(|| ("stranger".to_string(), true));
-    // Trust on first use: record unknown keys as strangers. A known key keeps
-    // its stored tier instead of resetting to stranger.
+    // Trust on first use: record unknown keys as strangers without ever
+    // overwriting an existing peer_id (prevents a stranger with the password
+    // from hijacking a trusted peer's id and inheriting its tier).
     if first_contact {
-        let _ = store.add_peer(&auth.peer_id, None, &peer_hex, None);
+        if let Ok(false) = store.record_first_contact(&auth.peer_id, &peer_hex) {
+            audit(store, &auth.peer_id, "tofu", "peer-id-collision-ignored");
+        }
     }
     let control = Arc::new(SessionControl::default());
     let session_started_utc = Utc::now();
