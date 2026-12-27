@@ -5,6 +5,7 @@
 //! and validated on the host against path traversal (`Permission::File`).
 
 use eframe::egui;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use tethercraft_proto::DirEntry;
 
@@ -25,8 +26,70 @@ pub enum FileUiAction {
         local_src: PathBuf,
         remote: String,
     },
+    /// Append only the missing suffix of a partial remote file.
+    ResumeUpload {
+        local_src: PathBuf,
+        remote: String,
+        offset: u64,
+    },
+    /// Cancel the currently running upload or download.
+    CancelTransfer,
     Mkdir(String),
     Delete(String),
+}
+
+/// One queued file transfer waiting for the active transfer to finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedTransfer {
+    Download {
+        remote: String,
+        local_dest: PathBuf,
+    },
+    ResumeDownload {
+        remote: String,
+        local_dest: PathBuf,
+    },
+    Upload {
+        local_src: PathBuf,
+        remote: String,
+    },
+    ResumeUpload {
+        local_src: PathBuf,
+        remote: String,
+        offset: u64,
+    },
+}
+
+impl QueuedTransfer {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Download { remote, .. } => format!("Download {remote}"),
+            Self::ResumeDownload { remote, .. } => format!("Resume download {remote}"),
+            Self::Upload { remote, .. } => format!("Upload {remote}"),
+            Self::ResumeUpload { remote, offset, .. } => {
+                format!("Resume upload {remote} (+{})", fmt_bytes(*offset))
+            }
+        }
+    }
+
+    pub fn into_action(self) -> FileUiAction {
+        match self {
+            Self::Download { remote, local_dest } => FileUiAction::Download { remote, local_dest },
+            Self::ResumeDownload { remote, local_dest } => {
+                FileUiAction::ResumeDownload { remote, local_dest }
+            }
+            Self::Upload { local_src, remote } => FileUiAction::Upload { local_src, remote },
+            Self::ResumeUpload {
+                local_src,
+                remote,
+                offset,
+            } => FileUiAction::ResumeUpload {
+                local_src,
+                remote,
+                offset,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +108,7 @@ pub struct FileManagerUi {
     pub new_folder: String,
     pub status: Option<String>,
     pub transfer_progress: Option<(String, u64, u64)>,
+    pub queue: VecDeque<QueuedTransfer>,
 }
 
 impl FileManagerUi {
@@ -61,9 +125,47 @@ impl FileManagerUi {
             new_folder: String::new(),
             status: None,
             transfer_progress: None,
+            queue: VecDeque::new(),
         };
         s.refresh_local();
         s
+    }
+
+    /// Start immediately if idle, or enqueue behind the active transfer.
+    pub fn enqueue_or_start(&mut self, item: QueuedTransfer) -> Option<FileUiAction> {
+        if self.transfer_progress.is_none() {
+            self.transfer_progress = Some((item.label(), 0, 0));
+            Some(item.into_action())
+        } else {
+            self.queue.push_back(item);
+            None
+        }
+    }
+
+    /// Pop the next queued transfer when no transfer is active.
+    pub fn pop_next_transfer(&mut self) -> Option<FileUiAction> {
+        if self.transfer_progress.is_some() {
+            return None;
+        }
+        let next = self.queue.pop_front()?;
+        self.transfer_progress = Some((next.label(), 0, 0));
+        Some(next.into_action())
+    }
+
+    /// Cancel the currently active transfer (queued items remain unless cleared).
+    pub fn cancel_active(&mut self) -> FileUiAction {
+        self.transfer_progress = None;
+        self.status = Some("transfer cancelled".to_string());
+        FileUiAction::CancelTransfer
+    }
+
+    /// Partial remote file size for `name` if a smaller non-empty file exists
+    /// in the currently listed remote directory (eligible for upload resume).
+    pub fn partial_remote_offset(&self, name: &str, local_size: u64) -> Option<u64> {
+        self.remote_entries
+            .iter()
+            .find(|r| !r.is_dir && r.name == name && r.size > 0 && r.size < local_size)
+            .map(|r| r.size)
     }
 
     pub fn refresh_local(&mut self) {
@@ -94,6 +196,7 @@ impl FileManagerUi {
                     ui.small(msg);
                     ui.separator();
                 }
+                let mut queued_requests: Vec<QueuedTransfer> = Vec::new();
                 // Same guard as the board: ui.columns asserts on a negative share.
                 ui.set_min_width(2.0 * 160.0);
                 ui.columns(2, |cols| {
@@ -136,10 +239,34 @@ impl FileManagerUi {
                                             if ui.small_button(tl!(loc, "Upload ->")).clicked() {
                                                 let remote =
                                                     join_remote(&self.remote_dir, &entry.name);
-                                                actions.push(FileUiAction::Upload {
+                                                queued_requests.push(QueuedTransfer::Upload {
                                                     local_src: self.local_dir.join(&entry.name),
                                                     remote,
                                                 });
+                                            }
+                                            if let Some(offset) =
+                                                self.partial_remote_offset(&entry.name, entry.size)
+                                            {
+                                                if ui
+                                                    .small_button("Resume ->")
+                                                    .on_hover_text(format!(
+                                                        "Append only the missing bytes after {}",
+                                                        fmt_bytes(offset)
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    let remote =
+                                                        join_remote(&self.remote_dir, &entry.name);
+                                                    queued_requests.push(
+                                                        QueuedTransfer::ResumeUpload {
+                                                            local_src: self
+                                                                .local_dir
+                                                                .join(&entry.name),
+                                                            remote,
+                                                            offset,
+                                                        },
+                                                    );
+                                                }
                                             }
                                         }
                                     });
@@ -205,7 +332,7 @@ impl FileManagerUi {
                                                 .on_hover_text("Download the whole file, replacing any local copy")
                                                 .clicked()
                                             {
-                                                actions.push(FileUiAction::Download {
+                                                queued_requests.push(QueuedTransfer::Download {
                                                     remote: full_remote.clone(),
                                                     local_dest: self.local_dir.join(&entry.name),
                                                 });
@@ -215,10 +342,14 @@ impl FileManagerUi {
                                                 .on_hover_text("Keep the local partial file and fetch only the missing bytes")
                                                 .clicked()
                                             {
-                                                actions.push(FileUiAction::ResumeDownload {
-                                                    remote: full_remote.clone(),
-                                                    local_dest: self.local_dir.join(&entry.name),
-                                                });
+                                                queued_requests.push(
+                                                    QueuedTransfer::ResumeDownload {
+                                                        remote: full_remote.clone(),
+                                                        local_dest: self
+                                                            .local_dir
+                                                            .join(&entry.name),
+                                                    },
+                                                );
                                             }
                                             ui.label(format!(
                                                 "{} ({})",
@@ -234,18 +365,61 @@ impl FileManagerUi {
                             });
                     });
                 });
+                for req in queued_requests {
+                    if let Some(act) = self.enqueue_or_start(req) {
+                        actions.push(act);
+                    }
+                }
+                let mut cancel_clicked = false;
                 if let Some((label, done, total)) = &self.transfer_progress {
                     let frac = if *total > 0 {
                         (*done as f32 / *total as f32).clamp(0.0, 1.0)
                     } else {
-                        1.0
+                        0.0
                     };
                     ui.separator();
-                    ui.add(egui::ProgressBar::new(frac).text(format!(
-                        "{label}: {} / {}",
-                        fmt_bytes(*done),
-                        fmt_bytes(*total)
-                    )));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::ProgressBar::new(frac).desired_width(580.0).text(
+                            if *total > 0 {
+                                format!("{label}: {} / {}", fmt_bytes(*done), fmt_bytes(*total))
+                            } else {
+                                format!("{label}...")
+                            },
+                        ));
+                        if ui.small_button("Cancel").clicked() {
+                            cancel_clicked = true;
+                        }
+                    });
+                }
+                if cancel_clicked {
+                    actions.push(self.cancel_active());
+                    if let Some(next) = self.pop_next_transfer() {
+                        actions.push(next);
+                    }
+                }
+                if !self.queue.is_empty() {
+                    ui.separator();
+                    let mut remove_idx: Option<usize> = None;
+                    let mut clear_all = false;
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("Queue ({}):", self.queue.len()));
+                        if ui.small_button("Clear").clicked() {
+                            clear_all = true;
+                        }
+                    });
+                    for (idx, item) in self.queue.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.small(format!("{}. {}", idx + 1, item.label()));
+                            if ui.small_button("x").clicked() {
+                                remove_idx = Some(idx);
+                            }
+                        });
+                    }
+                    if clear_all {
+                        self.queue.clear();
+                    } else if let Some(i) = remove_idx {
+                        let _ = self.queue.remove(i);
+                    }
                 }
             });
         actions
@@ -325,5 +499,56 @@ mod tests {
         assert!(fmt_bytes(512) == "512 B");
         assert!(fmt_bytes(2048) == "2.0 KB");
         assert!(fmt_bytes(2 * 1024 * 1024) == "2.0 MB");
+    }
+
+    #[test]
+    fn queue_starts_first_and_buffers_subsequent_transfers() {
+        let mut fm = FileManagerUi::new();
+        let a = fm.enqueue_or_start(QueuedTransfer::Upload {
+            local_src: PathBuf::from("a.bin"),
+            remote: "a.bin".to_string(),
+        });
+        assert!(matches!(a, Some(FileUiAction::Upload { .. })));
+        assert!(fm.transfer_progress.is_some());
+
+        let b = fm.enqueue_or_start(QueuedTransfer::Download {
+            remote: "b.bin".to_string(),
+            local_dest: PathBuf::from("b.bin"),
+        });
+        assert!(b.is_none());
+        assert_eq!(fm.queue.len(), 1);
+
+        let act = fm.cancel_active();
+        assert!(matches!(act, FileUiAction::CancelTransfer));
+        assert!(fm.transfer_progress.is_none());
+
+        let next = fm.pop_next_transfer();
+        assert!(matches!(next, Some(FileUiAction::Download { .. })));
+        assert!(fm.queue.is_empty());
+    }
+
+    #[test]
+    fn partial_remote_offset_detects_resumable_upload() {
+        let mut fm = FileManagerUi::new();
+        fm.set_remote_listing(
+            String::new(),
+            vec![
+                DirEntry {
+                    name: "video.mp4".to_string(),
+                    is_dir: false,
+                    size: 4096,
+                    mtime: 0,
+                },
+                DirEntry {
+                    name: "done.mp4".to_string(),
+                    is_dir: false,
+                    size: 8192,
+                    mtime: 0,
+                },
+            ],
+        );
+        assert_eq!(fm.partial_remote_offset("video.mp4", 10_000), Some(4096));
+        assert_eq!(fm.partial_remote_offset("done.mp4", 8192), None);
+        assert_eq!(fm.partial_remote_offset("missing.mp4", 10_000), None);
     }
 }

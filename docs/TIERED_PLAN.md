@@ -44,8 +44,8 @@ handovers. Ticks before that date were checked against those sources, not re-run
 - [x] Audio from the host (WASAPI, compressed for QUIC datagrams, 2026-12-04).
 - [x] Chat both ways with delivery receipts (0.16.1, 2026-12-13).
 - [x] Terminal with a real Windows pseudo-console (2026-12-04).
-- [x] File manager: browse, upload, download, resume of downloads (2026-12-11).
-      [ ] Upload resume in the window, queue and cancel.
+- [x] File manager: browse, upload, download, resume of downloads (2026-12-11),
+      upload resume in the window, transfer queue and cancel (2026-12-27, unit tests in `files_ui.rs`).
 - [ ] Clipboard files (Partial).
 - [x] TCP tunnels (Partial in FEATURES.md: no RDP-over-tunnel recipe yet).
 - [x] TOTP generation and checking on the CLI (2026-12-04). [ ] Trusted devices.

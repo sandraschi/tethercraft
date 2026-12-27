@@ -464,6 +464,14 @@ pub enum LiveCmd {
         local_src: PathBuf,
         remote: String,
     },
+    /// Upload only the suffix missing from an existing partial remote file.
+    FileUploadResume {
+        local_src: PathBuf,
+        remote: String,
+        offset: u64,
+    },
+    /// Cancel any in-flight file upload or download.
+    CancelTransfer,
     FileMkdir(String),
     FileDelete(String),
     TermOpen {
@@ -665,6 +673,7 @@ pub struct LiveSource {
     pub cmd: mpsc::Sender<LiveCmd>,
     pub events: mpsc::Receiver<LiveEvent>,
     pub audio_muted: Arc<AtomicBool>,
+    pub cancel_transfer: Arc<AtomicBool>,
     pub is_quic: bool,
     pub rtt_us: Arc<std::sync::atomic::AtomicU32>,
     pub view_only: bool,
@@ -728,6 +737,8 @@ pub fn connect_live_pinned(
     let ev_tx_cmd = ev_tx.clone();
     let audio_muted = Arc::new(AtomicBool::new(false));
     let audio_muted_rx = audio_muted.clone();
+    let cancel_transfer = Arc::new(AtomicBool::new(false));
+    let cancel_transfer_cmd = cancel_transfer.clone();
     let is_quic = sess.is_quic();
     let rtt_us = Arc::new(std::sync::atomic::AtomicU32::new(
         sess.rtt()
@@ -1115,18 +1126,48 @@ pub fn connect_live_pinned(
                         }
                     }
                 }
-                LiveCmd::FileUpload { local_src, remote } => {
-                    use std::io::Read as _;
+                LiveCmd::CancelTransfer => {
+                    cancel_transfer_cmd.store(false, Ordering::Relaxed);
+                    if let Ok(mut map) = pending_gets.lock() {
+                        map.clear();
+                    }
+                }
+                LiveCmd::FileUpload { .. } | LiveCmd::FileUploadResume { .. } => {
+                    use std::io::{Read as _, Seek as _, SeekFrom};
+                    let (local_src, remote, start_offset) = match cmd {
+                        LiveCmd::FileUpload { local_src, remote } => (local_src, remote, 0u64),
+                        LiveCmd::FileUploadResume {
+                            local_src,
+                            remote,
+                            offset,
+                        } => (local_src, remote, offset),
+                        _ => unreachable!(),
+                    };
+                    cancel_transfer_cmd.store(false, Ordering::Relaxed);
                     match std::fs::File::open(&local_src)
                         .and_then(|f| f.metadata().map(|m| (f, m.len())))
                     {
                         Ok((mut file, total)) if total <= tethercraft_proto::MAX_TRANSFER_BYTES => {
-                            let label = format!("Upload {remote}");
+                            let resume_off = start_offset.min(total);
+                            if resume_off > 0 {
+                                if let Err(e) = file.seek(SeekFrom::Start(resume_off)) {
+                                    let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                                        ok: false,
+                                        message: format!("seek local file: {e}"),
+                                    });
+                                    continue;
+                                }
+                            }
+                            let label = if resume_off > 0 {
+                                format!("Resume upload {remote}")
+                            } else {
+                                format!("Upload {remote}")
+                            };
                             let start = tethercraft_proto::FilePutReq {
                                 req_id,
                                 path: remote,
                                 total,
-                                offset: 0,
+                                offset: resume_off,
                             };
                             if let Ok(p) = session::json_bytes(&start) {
                                 if cmd_sess
@@ -1136,13 +1177,14 @@ pub fn connect_live_pinned(
                                     break;
                                 }
                             }
-                            let mut offset = 0u64;
+                            let mut offset = resume_off;
                             let mut chunk_buf = vec![0u8; tethercraft_proto::FILE_BLOCK_BYTES];
                             let mut failed = false;
-                            if total == 0 {
+                            let mut cancelled = false;
+                            if total == 0 || offset >= total {
                                 let blk = tethercraft_proto::FileBlock {
                                     req_id,
-                                    offset: 0,
+                                    offset,
                                     data_hex: String::new(),
                                     eof: true,
                                 };
@@ -1155,6 +1197,10 @@ pub fn connect_live_pinned(
                                 }
                             } else {
                                 while offset < total {
+                                    if cancel_transfer_cmd.swap(false, Ordering::Relaxed) {
+                                        cancelled = true;
+                                        break;
+                                    }
                                     match file.read(&mut chunk_buf) {
                                         Ok(0) => break,
                                         Ok(n) => {
@@ -1195,6 +1241,12 @@ pub fn connect_live_pinned(
                                         }
                                     }
                                 }
+                            }
+                            if cancelled {
+                                let _ = ev_tx_cmd.send(LiveEvent::FileDone {
+                                    ok: false,
+                                    message: "upload cancelled".to_string(),
+                                });
                             }
                             if failed {
                                 break;
@@ -1256,6 +1308,7 @@ pub fn connect_live_pinned(
         cmd: cmd_tx,
         events: ev_rx,
         audio_muted,
+        cancel_transfer,
         is_quic,
         rtt_us,
         view_only,
@@ -1817,6 +1870,35 @@ impl ControllerUi {
                             let _ = live
                                 .cmd
                                 .send(LiveCmd::FileList(self.file_mgr.remote_dir.clone()));
+                        }
+                    }
+                    if let Some(next) = self.file_mgr.pop_next_transfer() {
+                        if let FrameSource::Live(live) = &self.source {
+                            let cmd = match next {
+                                FileUiAction::Download { remote, local_dest } => {
+                                    LiveCmd::FileDownload { remote, local_dest }
+                                }
+                                FileUiAction::ResumeDownload { remote, local_dest } => {
+                                    LiveCmd::FileDownloadResume { remote, local_dest }
+                                }
+                                FileUiAction::Upload { local_src, remote } => {
+                                    LiveCmd::FileUpload { local_src, remote }
+                                }
+                                FileUiAction::ResumeUpload {
+                                    local_src,
+                                    remote,
+                                    offset,
+                                } => LiveCmd::FileUploadResume {
+                                    local_src,
+                                    remote,
+                                    offset,
+                                },
+                                FileUiAction::CancelTransfer => LiveCmd::CancelTransfer,
+                                FileUiAction::ListRemote(d) => LiveCmd::FileList(d),
+                                FileUiAction::Mkdir(p) => LiveCmd::FileMkdir(p),
+                                FileUiAction::Delete(p) => LiveCmd::FileDelete(p),
+                            };
+                            let _ = live.cmd.send(cmd);
                         }
                     }
                 }
@@ -4687,31 +4769,48 @@ impl eframe::App for ControllerUi {
 
         // R1 gate: modal, cannot be dismissed except by answering.
         if self.onboarding_open {
+            let loc = self.loc();
             let waited = self
                 .onboarding_opened_at
                 .map(|t| t.elapsed() >= Duration::from_secs(ONBOARDING_WAIT_SECS))
                 .unwrap_or(false);
-            egui::Window::new("Did someone tell you to install this?")
+            egui::Window::new(tl!(loc, "Did someone tell you to install this?"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label("Did someone call, email, text, or show a pop-up telling you to install TetherCraft?");
-                    ui.label("Microsoft, Apple, banks, and the police never call you to install remote software.");
+                    ui.label(tl!(
+                        loc,
+                        "Did someone call, email, text, or show a pop-up telling you to install TetherCraft?"
+                    ));
+                    ui.label(tl!(
+                        loc,
+                        "Microsoft, Apple, banks, and the police never call you to install remote software."
+                    ));
                     if !waited {
                         let left = ONBOARDING_WAIT_SECS.saturating_sub(
                             self.onboarding_opened_at
                                 .map(|t| t.elapsed().as_secs())
                                 .unwrap_or(0),
                         );
-                        ui.label(format!("Read this first. Buttons activate in {left} s."));
+                        ui.label(tlf!(
+                            loc,
+                            "Read this first. Buttons activate in {secs} s.",
+                            "secs" => &left.to_string()
+                        ));
                     }
                     ui.horizontal(|ui| {
                         let now = Utc::now();
-                        if ui.add_enabled(waited, egui::Button::new("Yes / not sure")).clicked() {
+                        if ui
+                            .add_enabled(waited, egui::Button::new(tl!(loc, "Yes / not sure")))
+                            .clicked()
+                        {
                             self.answer_onboarding(true, now);
                         }
-                        if ui.add_enabled(waited, egui::Button::new("No")).clicked() {
+                        if ui
+                            .add_enabled(waited, egui::Button::new(tl!(loc, "No")))
+                            .clicked()
+                        {
                             self.answer_onboarding(false, now);
                         }
                     });
@@ -5243,6 +5342,19 @@ impl eframe::App for ControllerUi {
                         }
                         FileUiAction::Upload { local_src, remote } => {
                             LiveCmd::FileUpload { local_src, remote }
+                        }
+                        FileUiAction::ResumeUpload {
+                            local_src,
+                            remote,
+                            offset,
+                        } => LiveCmd::FileUploadResume {
+                            local_src,
+                            remote,
+                            offset,
+                        },
+                        FileUiAction::CancelTransfer => {
+                            live.cancel_transfer.store(true, Ordering::Relaxed);
+                            LiveCmd::CancelTransfer
                         }
                         FileUiAction::Mkdir(p) => LiveCmd::FileMkdir(p),
                         FileUiAction::Delete(p) => LiveCmd::FileDelete(p),
