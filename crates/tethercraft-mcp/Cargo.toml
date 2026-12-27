@@ -9,6 +9,9 @@ name = "tethercraft-mcp"
 path = "src/main.rs"
 
 [dependencies]
+craft-biz = { workspace = true }
+craft-mcp-connect = { workspace = true }
+clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }

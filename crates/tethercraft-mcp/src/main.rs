@@ -6,20 +6,21 @@
 //! a file path (`password_file`), never from the params inline and never
 //! from the command line.
 
+use clap::{Parser, Subcommand};
+use craft_biz::mcp::ParamCheck;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use tethercraft_input::InputEvent;
 use tethercraft_net::session;
 use tethercraft_proto::{Envelope, MessageKind};
 use tethercraft_store::Store;
 
-/// MCP protocol revisions this server speaks, newest first. `initialize`
-/// echoes the client's revision when it is one of these, else the newest.
-const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+mod mcp_host;
 
 /// Sent to the client in `initialize`; MCP clients show it to the model.
-const INSTRUCTIONS: &str = "TetherCraft remote access over an end-to-end encrypted session. \
+pub(crate) const INSTRUCTIONS: &str =
+    "TetherCraft remote access over an end-to-end encrypted session. \
 Read tools (status, capabilities, health, peers, peer_info, sessions, audit, monitor_list) \
 are open. To act on a PC: pick a peer id from `peers`, call `connect` with that peer, the \
 path of a file holding the session password (`password_file`, never the password itself) \
@@ -68,7 +69,7 @@ fn int_prop(description: &str) -> Value {
 
 /// The tool catalogue with JSON Schemas. One list serves MCP `tools/list`,
 /// the legacy line protocol and the app's Tools page.
-fn tool_defs() -> Vec<Value> {
+pub(crate) fn tool_defs() -> Vec<Value> {
     use ToolKind::{Act, Destructive, Read};
     let s = string_prop("Live session name: the peer id passed to connect.");
     let c = json!({
@@ -292,104 +293,11 @@ fn tool_list() -> Value {
     json!({"tools": tool_defs()})
 }
 
-fn rpc_error(id: Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
-fn initialize_result(params: &Value) -> Value {
-    let asked = params
-        .get("protocolVersion")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let version = PROTOCOL_VERSIONS
-        .iter()
-        .find(|v| **v == asked)
-        .copied()
-        .unwrap_or(PROTOCOL_VERSIONS[0]);
-    json!({
-        "protocolVersion": version,
-        "capabilities": {"tools": {"listChanged": false}},
-        "serverInfo": {
-            "name": "tethercraft-mcp",
-            "title": "TetherCraft",
-            "version": env!("CARGO_PKG_VERSION")
-        },
-        "instructions": INSTRUCTIONS
-    })
-}
-
-/// Turn `handle`'s reply into an MCP tool result. Tool failures, including
-/// the confirm gate, are results with `isError`, so the model sees them.
-fn tool_result(name: &str, out: Value) -> Value {
-    let text_of = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string());
-    if let Some(result) = out.get("result") {
-        let mut r = json!({
-            "content": [{"type": "text", "text": text_of(result)}],
-            "isError": false
-        });
-        if result.is_object() {
-            r["structuredContent"] = result.clone();
-        }
-        return r;
-    }
-    let text = if out.get("needs_confirm").is_some() {
-        format!(
-            "Not done: {name} needs confirm=true. Check the request with the user, then call again with confirm=true. Nothing was sent to the host."
-        )
-    } else {
-        match out.get("error") {
-            Some(Value::String(e)) => format!("{name} failed: {e}"),
-            Some(e) => format!("{name} failed: {e}"),
-            None => text_of(&out),
-        }
-    };
-    json!({"content": [{"type": "text", "text": text}], "isError": true})
-}
-
-fn tools_call(state: &mut McpState, params: &Value) -> Result<Value, (i64, String)> {
-    let name = params
-        .get("name")
-        .and_then(|v| v.as_str())
-        .ok_or((-32602, "tools/call needs params.name".to_string()))?;
-    if !tool_defs().iter().any(|t| t["name"] == name) {
-        return Err((-32602, format!("unknown tool {name}")));
-    }
-    let args = params
-        .get("arguments")
-        .filter(|v| v.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    Ok(tool_result(name, handle(state, name, &args)))
-}
-
-/// MCP over JSON-RPC 2.0. Returns None for notifications.
-fn jsonrpc(state: &mut McpState, req: &Value) -> Option<Value> {
-    // A message without an id is a notification: never answered, even
-    // when the method is unknown.
-    let id = req.get("id")?.clone();
-    let method = match req.get("method").and_then(|v| v.as_str()) {
-        Some(m) => m,
-        None => return Some(rpc_error(id, -32600, "request has no method")),
-    };
-    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
-    let outcome = match method {
-        "initialize" => Ok(initialize_result(&params)),
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(tool_list()),
-        "tools/call" => tools_call(state, &params),
-        _ => Err((-32601, format!("method not found: {method}"))),
-    };
-    Some(match outcome {
-        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err((code, message)) => rpc_error(id, code, &message),
-    })
-}
-
 fn ok_result(v: Value) -> Value {
     json!({"result": v})
 }
 
-struct LiveSession {
+pub(crate) struct LiveSession {
     sess: session::SessionStream,
     decoder: session::StreamDecoder,
     req: u64,
@@ -406,9 +314,9 @@ impl LiveSession {
     }
 }
 
-struct McpState {
-    store: Store,
-    sessions: HashMap<String, LiveSession>,
+pub(crate) struct McpState {
+    pub(crate) store: Store,
+    pub(crate) sessions: HashMap<String, LiveSession>,
 }
 
 fn needs_confirm(params: &Value) -> bool {
@@ -449,7 +357,7 @@ fn store_path() -> String {
     format!("{base}/tethercraft/store.sqlite3")
 }
 
-fn open_store() -> Store {
+pub(crate) fn open_store() -> Store {
     Store::open_file(&store_path())
         .unwrap_or_else(|_| Store::open_in_memory().unwrap_or_else(|_| std::process::exit(1)))
 }
@@ -506,7 +414,7 @@ fn end_session(sess: &mut session::SessionStream) {
     let _ = sess.send_envelope(&end);
 }
 
-fn handle(state: &mut McpState, method: &str, params: &Value) -> Value {
+pub(crate) fn handle(state: &mut McpState, method: &str, params: &Value) -> Value {
     match method {
         "tools/list" => ok_result(tool_list()),
         "status" => {
@@ -1043,56 +951,105 @@ fn live_tool(state: &mut McpState, method: &str, params: &Value, name: &str) -> 
     }
 }
 
-/// One request line in, at most one reply line out (None: nothing to send).
-/// Lines carrying `"jsonrpc"` get MCP; older lines without it keep the
-/// original method-is-the-tool shape so existing scripts still work.
-fn dispatch_line(state: &mut McpState, line: &str) -> Option<String> {
-    // Windows PowerShell may prefix piped input with a byte-order mark.
-    let line = line.trim_start_matches('\u{feff}');
-    if line.trim().is_empty() {
-        return None;
-    }
-    let req: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => {
-            return Some(rpc_error(Value::Null, -32700, &format!("parse error: {e}")).to_string())
-        }
-    };
-    if !req.is_object() {
-        return Some(
-            rpc_error(Value::Null, -32600, "expected one JSON-RPC request object").to_string(),
-        );
-    }
-    if req.get("jsonrpc").is_some() {
-        return jsonrpc(state, &req).map(|v| v.to_string());
-    }
-    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(Value::Null);
-    Some(handle(state, method, &params).to_string())
+#[derive(Parser)]
+#[command(
+    name = "tethercraft-mcp",
+    about = "TetherCraft MCP Server (stdio or loopback Streamable HTTP)",
+    version = env!("CARGO_PKG_VERSION")
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+    /// Compact Core tool mode (8 core tools + find_commands/describe_command/call_command/batch)
+    #[arg(long, global = true)]
+    compact: bool,
+    /// List all 30 tools explicitly (overrides TETHERCRAFT_MCP_COMPACT)
+    #[arg(long, global = true)]
+    all_tools: bool,
+    /// Omit structuredContent on tool replies
+    #[arg(long, global = true)]
+    no_structured: bool,
+    /// Argument validation level: off (default), warn, or strict
+    #[arg(long, global = true, default_value = "off")]
+    param_check: String,
+    /// Confine local MCP file arguments (password_file, screenshot, file_get/put) to DIR (repeatable)
+    #[arg(long = "allow-path", global = true)]
+    allow_paths: Vec<PathBuf>,
+    /// Fail at startup if no usable --allow-path is given
+    #[arg(long, global = true)]
+    require_allow_path: bool,
+    /// Serve MCP Streamable HTTP on loopback HOST:PORT (e.g. 127.0.0.1:8765)
+    #[arg(long, global = true)]
+    http: Option<String>,
+    /// Write Streamable HTTP {url, token, pid} metadata JSON to PATH (required for generated tokens)
+    #[arg(long, global = true)]
+    http_info_file: Option<PathBuf>,
+    /// Read explicit Streamable HTTP Bearer token from PATH (or set TETHERCRAFT_MCP_TOKEN)
+    #[arg(long, global = true)]
+    http_token_file: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Atomically configure installed AI clients (Antigravity, Claude, Cursor, OpenCode, Codex, ...)
+    Setup {
+        /// Preview changes without writing any client config file
+        #[arg(long)]
+        dry_run: bool,
+        /// Target only one client (antigravity, claude-desktop, claude-code, cursor, opencode, codex, gemini, windsurf, vscode, copilot, zed)
+        #[arg(long)]
+        client: Option<String>,
+        /// Overwrite existing custom entries
+        #[arg(long)]
+        force: bool,
+        /// Remove managed TetherCraft entries instead of adding them
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 fn main() {
-    let stdin = io::stdin();
-    let mut out = io::stdout();
-    let mut state = McpState {
-        store: open_store(),
-        sessions: HashMap::new(),
-    };
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
-        if let Some(reply) = dispatch_line(&mut state, &line) {
-            let _ = writeln!(out, "{reply}");
-            let _ = out.flush();
+    let cli = Cli::parse();
+    let res = match cli.command {
+        Some(Commands::Setup {
+            dry_run,
+            client,
+            force,
+            remove,
+        }) => mcp_host::run_mcp_setup(dry_run, client.as_deref(), force, remove),
+        None => {
+            let param_check = match ParamCheck::parse(&cli.param_check) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("tethercraft-mcp: {e}");
+                    std::process::exit(2);
+                }
+            };
+            mcp_host::run_mcp(mcp_host::McpRunConfig {
+                compact: cli.compact,
+                all_tools: cli.all_tools,
+                structured: !cli.no_structured,
+                param_check,
+                allow_paths: cli.allow_paths,
+                require_allow_path: cli.require_allow_path,
+                http_bind: cli.http,
+                http_info_file: cli.http_info_file,
+                http_token_file: cli.http_token_file,
+            })
         }
+    };
+    if let Err(e) = res {
+        eprintln!("tethercraft-mcp: {e}");
+        std::process::exit(1);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp_host::TetherCraftHost;
+    use craft_biz::confine::Confinement;
+    use craft_biz::mcp::{Server, ServerOptions, ToolMode};
 
     fn mem_state() -> McpState {
         McpState {
@@ -1101,23 +1058,32 @@ mod tests {
         }
     }
 
-    /// Send one JSON-RPC line and parse the reply. Null when the server
-    /// stays silent or answers something that is not JSON, so every field
-    /// assertion below fails on either.
-    fn rpc(s: &mut McpState, req: Value) -> Value {
-        dispatch_line(s, &req.to_string())
-            .and_then(|r| serde_json::from_str(&r).ok())
-            .unwrap_or(Value::Null)
+    fn mem_server(opts: ServerOptions) -> Server<TetherCraftHost> {
+        let store = Store::open_in_memory().unwrap_or_else(|_| std::process::exit(1));
+        Server::new(
+            TetherCraftHost::new(store, Confinement::unrestricted()),
+            opts,
+        )
     }
 
-    /// True when the server sends nothing back for this line.
-    fn silent(s: &mut McpState, req: Value) -> bool {
-        dispatch_line(s, &req.to_string()).is_none()
+    fn default_server() -> Server<TetherCraftHost> {
+        mem_server(ServerOptions {
+            structured_content: true,
+            ..ServerOptions::default()
+        })
     }
 
-    fn call(s: &mut McpState, id: u64, name: &str, args: Value) -> Value {
+    fn rpc(srv: &mut Server<TetherCraftHost>, req: Value) -> Value {
+        srv.handle_line(&req.to_string()).unwrap_or(Value::Null)
+    }
+
+    fn silent(srv: &mut Server<TetherCraftHost>, req: Value) -> bool {
+        srv.handle_line(&req.to_string()).is_none()
+    }
+
+    fn call(srv: &mut Server<TetherCraftHost>, id: u64, name: &str, args: Value) -> Value {
         rpc(
-            s,
+            srv,
             json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
                    "params": {"name": name, "arguments": args}}),
         )
@@ -1125,9 +1091,9 @@ mod tests {
 
     #[test]
     fn mcp_initialize_answers_with_capabilities_and_echoes_id() {
-        let mut s = mem_state();
+        let mut srv = default_server();
         let r = rpc(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
@@ -1138,24 +1104,31 @@ mod tests {
         assert_eq!(r["id"], 7);
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert!(r["result"]["capabilities"]["tools"].is_object());
+        assert!(r["result"]["capabilities"]["resources"].is_object());
+        assert!(r["result"]["capabilities"]["prompts"].is_object());
         assert_eq!(r["result"]["serverInfo"]["name"], "tethercraft-mcp");
         assert_eq!(
             r["result"]["serverInfo"]["version"],
             env!("CARGO_PKG_VERSION")
         );
+        assert!(r["result"]["instructions"]
+            .as_str()
+            .unwrap_or("")
+            .contains("TetherCraft"));
     }
 
     #[test]
     fn mcp_initialize_negotiates_the_protocol_version() {
-        let mut s = mem_state();
+        let mut srv = default_server();
         for (asked, got) in [
+            ("2026-07-28", "2026-07-28"),
             ("2025-06-18", "2025-06-18"),
             ("2025-03-26", "2025-03-26"),
             ("2024-11-05", "2024-11-05"),
-            ("1999-01-01", "2025-06-18"),
+            ("1999-01-01", "2026-07-28"),
         ] {
             let r = rpc(
-                &mut s,
+                &mut srv,
                 json!({"jsonrpc": "2.0", "id": "a", "method": "initialize",
                        "params": {"protocolVersion": asked}}),
             );
@@ -1166,32 +1139,38 @@ mod tests {
 
     #[test]
     fn mcp_notifications_get_no_reply() {
-        let mut s = mem_state();
+        let mut srv = default_server();
         assert!(silent(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
         ));
         assert!(silent(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
                    "params": {"requestId": 3}})
         ));
-        // Even an unknown method sent as a notification stays silent.
-        assert!(silent(&mut s, json!({"jsonrpc": "2.0", "method": "nope"})));
+        assert!(silent(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "method": "nope"})
+        ));
     }
 
     #[test]
     fn mcp_ping_answers_empty_result() {
-        let mut s = mem_state();
-        let r = rpc(&mut s, json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
+        let mut srv = default_server();
+        let r = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+        );
         assert_eq!(r["result"], json!({}));
     }
 
     #[test]
-    fn mcp_tools_list_has_schemas_for_every_tool() {
+    fn mcp_tools_list_has_schemas_and_annotations_for_every_tool() {
+        let mut srv = default_server();
         let mut s = mem_state();
         let r = rpc(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         );
         assert_eq!(r["id"], 2);
@@ -1203,6 +1182,10 @@ mod tests {
             assert!(
                 !t["description"].as_str().unwrap_or("").is_empty(),
                 "{name}"
+            );
+            assert!(
+                t["annotations"]["readOnlyHint"].is_boolean(),
+                "{name} missing readOnlyHint"
             );
             let schema = &t["inputSchema"];
             assert_eq!(schema["type"], "object", "{name} inputSchema");
@@ -1218,15 +1201,12 @@ mod tests {
                     "{name}: required {req} not a property"
                 );
             }
-            // Every confirm-gated tool must ask for confirm in its schema,
-            // or clients have no way to learn the gate exists.
             let gated = handle(&mut s, name, &json!({"session": "x"}))
                 .get("needs_confirm")
                 .is_some();
             if gated {
                 assert!(props.contains_key("confirm"), "{name} gates on confirm");
             }
-            // Every listed tool is a real dispatch target.
             let out = handle(&mut s, name, &json!({})).to_string();
             assert!(
                 !out.contains("unknown method"),
@@ -1236,9 +1216,123 @@ mod tests {
     }
 
     #[test]
+    fn mcp_compact_core_mode_and_meta_tools_work() {
+        let mut srv = mem_server(ServerOptions {
+            tool_mode: ToolMode::Core,
+            compact_json: true,
+            structured_content: true,
+            ..ServerOptions::default()
+        });
+        let r = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        );
+        let tools = r["result"]["tools"].as_array().cloned().unwrap_or_default();
+        assert_eq!(tools.len(), 12, "8 core + 4 meta-tools");
+
+        let found = call(&mut srv, 2, "find_commands", json!({"query": "clipboard"}));
+        let text = found["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(text.contains("clipboard_get"), "{text}");
+
+        let called = call(
+            &mut srv,
+            3,
+            "call_command",
+            json!({"id": "status", "params": {}}),
+        );
+        assert_eq!(called["result"]["isError"], false);
+        assert!(called["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("chacha20-poly1305"));
+    }
+
+    #[test]
+    fn mcp_resources_prompts_and_completions_work() {
+        let mut srv = default_server();
+        let res_list = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+        );
+        assert_eq!(
+            res_list["result"]["resources"].as_array().map(Vec::len),
+            Some(3)
+        );
+        let tmpl = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "resources/templates/list"}),
+        );
+        assert_eq!(
+            tmpl["result"]["resourceTemplates"].as_array().map(Vec::len),
+            Some(1)
+        );
+        let status_res = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                   "params": {"uri": "tethercraft://status"}}),
+        );
+        assert!(status_res["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("chacha20-poly1305"));
+
+        let prompts = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}),
+        );
+        assert_eq!(
+            prompts["result"]["prompts"].as_array().map(Vec::len),
+            Some(3)
+        );
+        let got_prompt = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 5, "method": "prompts/get",
+                   "params": {"name": "safe-connect", "arguments": {"peer": "alice"}}}),
+        );
+        assert!(got_prompt["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("alice"));
+
+        let comp = rpc(
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 6, "method": "completion/complete",
+                   "params": {"ref": {"type": "ref/prompt", "name": "remote-triage"},
+                              "argument": {"name": "focus", "value": "au"}}}),
+        );
+        assert_eq!(comp["result"]["completion"]["values"], json!(["audit"]));
+    }
+
+    #[test]
+    fn mcp_confinement_blocks_escaped_local_paths() {
+        let dir = std::env::temp_dir().join(format!("tc-mcp-confine-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = Store::open_in_memory().unwrap_or_else(|_| std::process::exit(1));
+        let conf = Confinement::roots(std::slice::from_ref(&dir))
+            .unwrap_or_else(|_| Confinement::unrestricted());
+        let mut srv = Server::new(
+            TetherCraftHost::new(store, conf),
+            ServerOptions {
+                structured_content: true,
+                ..ServerOptions::default()
+            },
+        );
+        let r = call(
+            &mut srv,
+            1,
+            "connect",
+            json!({"peer": "alice", "password_file": r"\\evil-host\share\pw.txt", "confirm": true}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mcp_tools_call_wraps_the_result_as_content() {
-        let mut s = mem_state();
-        let r = call(&mut s, 3, "status", json!({}));
+        let mut srv = default_server();
+        let r = call(&mut srv, 3, "status", json!({}));
         assert_eq!(r["jsonrpc"], "2.0");
         assert_eq!(r["id"], 3);
         assert_eq!(r["result"]["isError"], false);
@@ -1252,9 +1346,9 @@ mod tests {
 
     #[test]
     fn mcp_tools_call_without_arguments_works() {
-        let mut s = mem_state();
+        let mut srv = default_server();
         let r = rpc(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                    "params": {"name": "sessions"}}),
         );
@@ -1263,14 +1357,19 @@ mod tests {
 
     #[test]
     fn mcp_confirm_gate_and_tool_errors_are_is_error_results() {
-        let mut s = mem_state();
-        let r = call(&mut s, 5, "exec", json!({"session": "x", "command": "dir"}));
+        let mut srv = default_server();
+        let r = call(
+            &mut srv,
+            5,
+            "exec",
+            json!({"session": "x", "command": "dir"}),
+        );
         assert_eq!(r["result"]["isError"], true);
         let text = r["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default();
         assert!(text.contains("confirm"), "gate explains itself: {text}");
-        let r = call(&mut s, 6, "disconnect", json!({"session": "ghost"}));
+        let r = call(&mut srv, 6, "disconnect", json!({"session": "ghost"}));
         assert_eq!(r["result"]["isError"], true);
         assert!(
             r.get("error").is_none(),
@@ -1280,17 +1379,17 @@ mod tests {
 
     #[test]
     fn mcp_unknown_tool_and_method_are_protocol_errors() {
-        let mut s = mem_state();
-        let r = call(&mut s, 8, "no_such_tool", json!({}));
+        let mut srv = default_server();
+        let r = call(&mut srv, 8, "no_such_tool", json!({}));
         assert_eq!(r["id"], 8);
         assert_eq!(r["error"]["code"], -32602);
         let r = rpc(
-            &mut s,
-            json!({"jsonrpc": "2.0", "id": 9, "method": "resources/list"}),
+            &mut srv,
+            json!({"jsonrpc": "2.0", "id": 9, "method": "no_such_method"}),
         );
         assert_eq!(r["error"]["code"], -32601);
         let r = rpc(
-            &mut s,
+            &mut srv,
             json!({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {}}),
         );
         assert_eq!(r["error"]["code"], -32602, "tools/call without a name");
@@ -1298,10 +1397,8 @@ mod tests {
 
     #[test]
     fn mcp_bad_json_is_a_parse_error_with_null_id() {
-        let mut s = mem_state();
-        let r: Value = dispatch_line(&mut s, "{not json")
-            .and_then(|r| serde_json::from_str(&r).ok())
-            .unwrap_or_default();
+        let mut srv = default_server();
+        let r = srv.handle_line("{not json").unwrap_or_default();
         assert_eq!(r["jsonrpc"], "2.0");
         assert!(
             r.get("id").is_some_and(Value::is_null),
@@ -1314,14 +1411,12 @@ mod tests {
     /// pipes into a program; the release smoke pipes `initialize` that way.
     #[test]
     fn a_leading_byte_order_mark_is_ignored() {
-        let mut s = mem_state();
+        let mut srv = default_server();
         let line = format!(
             "\u{feff}{}",
             json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})
         );
-        let r: Value = dispatch_line(&mut s, &line)
-            .and_then(|r| serde_json::from_str(&r).ok())
-            .unwrap_or_default();
+        let r = srv.handle_line(&line).unwrap_or_default();
         assert_eq!(r["result"], json!({}), "got {r}");
     }
 
@@ -1341,14 +1436,6 @@ mod tests {
         assert!(doc.contains("### Tools (30)"), "tool count in the heading");
     }
 
-    #[test]
-    fn legacy_lines_without_jsonrpc_keep_the_old_shape() {
-        let mut s = mem_state();
-        let r = rpc(&mut s, json!({"method": "status"}));
-        assert!(r.is_object());
-        assert!(r.get("jsonrpc").is_none());
-        assert_eq!(r["result"]["peers"], 0);
-    }
     #[test]
     fn tool_list_has_sessions() {
         let mut s = mem_state();

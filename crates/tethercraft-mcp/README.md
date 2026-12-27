@@ -1,18 +1,35 @@
-# `tethercraft-mcp` (L2 MCP Stdio Server)
+# `tethercraft-mcp` (L2 MCP Server)
 
-Standard Model Context Protocol server for **TetherCraft** over standard input
-and output (JSON-RPC 2.0, protocol 2025-06-18; 2025-03-26 and 2024-11-05 also
-accepted). Any MCP client can launch it, for example Claude Desktop:
+Standard Model Context Protocol server for **TetherCraft** built on
+`craft-biz::mcp` and `craft-mcp-connect` (JSON-RPC 2.0, protocol `2026-07-28`;
+`2025-06-18`, `2025-03-26`, and `2024-11-05` also accepted). Bare invocation
+runs stdio MCP, so any MCP client can launch it with zero arguments, for
+example Claude Desktop:
 
 ```json
 { "mcpServers": { "tethercraft": {
   "command": "C:\\Users\\you\\AppData\\Local\\Programs\\TetherCraft\\tethercraft-mcp.exe" } } }
 ```
 
-It offers 30 tools, each with an input schema: read-only tools for status,
-peers, health, sessions, audit and monitors, and session tools to connect to a
-peer and then move files, run commands, chat, take screenshots, open tunnels
-and restart, shut down or lock the host.
+Or auto-register across all 11 supported AI clients (Antigravity, Claude
+Desktop, Claude Code, Cursor, OpenCode, Codex, Gemini CLI, Windsurf, VS Code,
+Copilot, Zed):
+
+```powershell
+tethercraft-mcp setup --dry-run
+tethercraft-mcp setup
+```
+
+It offers 30 annotated tools (or 12 tools under `--compact`: 8 core tools plus
+`find_commands`, `describe_command`, `call_command`, and `batch`), MCP
+resources (`tethercraft://status`, `tethercraft://peers`, `tethercraft://audit`,
+`tethercraft://peer/{id}`) with `resources/subscribe`, workflow `prompts`, and
+`completion/complete`. Optional flags:
+
+- `--compact` / `--all-tools` (or `TETHERCRAFT_MCP_COMPACT=1`)
+- `--param-check off|warn|strict`
+- `--allow-path DIR` / `--require-allow-path` (Windows lexical path confinement on local file paths)
+- `--http 127.0.0.1:PORT` with mandatory Bearer auth (`--http-token-file`, `TETHERCRAFT_MCP_TOKEN`, or generated token to `--http-info-file`) and `Origin`/`Host` 403 checks
 
 Safety rules the server keeps:
 

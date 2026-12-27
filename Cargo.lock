@@ -946,6 +946,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-biz"
+version = "0.3.11"
+source = "git+https://github.com/sandraschi/craft-biz?rev=c26ddd828c47848bd7d4d2f085feff780677a27b#c26ddd828c47848bd7d4d2f085feff780677a27b"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "craft-i18n"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=249a41bd9306a1b34330ac94e596a1a8b881378a#249a41bd9306a1b34330ac94e596a1a8b881378a"
@@ -966,6 +978,18 @@ dependencies = [
  "unicode-bidi",
  "windows-registry",
  "writeable",
+]
+
+[[package]]
+name = "craft-mcp-connect"
+version = "0.3.11"
+source = "git+https://github.com/sandraschi/craft-biz?rev=c26ddd828c47848bd7d4d2f085feff780677a27b#c26ddd828c47848bd7d4d2f085feff780677a27b"
+dependencies = [
+ "craft-biz",
+ "getrandom 0.4.3",
+ "hex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4158,6 +4182,9 @@ name = "tethercraft-mcp"
 version = "0.19.0"
 dependencies = [
  "chrono",
+ "clap",
+ "craft-biz",
+ "craft-mcp-connect",
  "hex",
  "serde",
  "serde_json",
@@ -4588,6 +4615,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",
