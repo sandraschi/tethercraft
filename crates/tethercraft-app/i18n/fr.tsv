@@ -139,3 +139,9 @@
 	key pinned	clé épinglée
 	first contact: verify words	premier contact : vérifier les mots
 	No session is open. Pick a PC on the Board, or scan the tailnet.	Aucune session ouverte. Choisissez un PC dans le tableau ou analysez le tailnet.
+	Did someone tell you to install this?	Quelqu'un vous a-t-il demandé d'installer ceci ?
+	Did someone call, email, text, or show a pop-up telling you to install TetherCraft?	Quelqu'un vous a-t-il appelé, envoyé un e-mail, un SMS ou affiché une fenêtre pour installer TetherCraft ?
+	Microsoft, Apple, banks, and the police never call you to install remote software.	Microsoft, Apple, les banques et la police ne vous appellent jamais pour installer un logiciel de contrôle à distance.
+	Read this first. Buttons activate in {secs} s.	Lisez ceci d'abord. Les boutons s'activent dans {secs} s.
+	Yes / not sure	Oui / pas sûr
+	No	Non

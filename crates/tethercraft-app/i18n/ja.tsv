@@ -139,3 +139,9 @@
 	key pinned	鍵を固定済み
 	first contact: verify words	初回接続：単語を確認
 	No session is open. Pick a PC on the Board, or scan the tailnet.	開いているセッションはありません。ボードで PC を選ぶか、Tailnet をスキャンしてください。
+	Did someone tell you to install this?	誰かにこれをインストールするよう言われましたか？
+	Did someone call, email, text, or show a pop-up telling you to install TetherCraft?	電話、メール、メッセージ、またはポップアップで TetherCraft のインストールを指示されましたか？
+	Microsoft, Apple, banks, and the police never call you to install remote software.	Microsoft、Apple、銀行、警察がリモートソフトのインストールを電話で求めることは決してありません。
+	Read this first. Buttons activate in {secs} s.	まずお読みください。ボタンは {secs} 秒後に有効になります。
+	Yes / not sure	はい / わからない
+	No	いいえ

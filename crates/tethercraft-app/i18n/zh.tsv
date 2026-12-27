@@ -139,3 +139,9 @@
 	key pinned	密钥已固定
 	first contact: verify words	首次接触：核对单词
 	No session is open. Pick a PC on the Board, or scan the tailnet.	没有打开的会话。请在看板上选择一台电脑，或扫描 Tailnet。
+	Did someone tell you to install this?	是否有人让您安装此软件？
+	Did someone call, email, text, or show a pop-up telling you to install TetherCraft?	是否有人通过电话、电子邮件、短信或弹窗让您安装 TetherCraft？
+	Microsoft, Apple, banks, and the police never call you to install remote software.	Microsoft、Apple、银行和警方绝不会致电让您安装远程控制软件。
+	Read this first. Buttons activate in {secs} s.	请先阅读。按钮将在 {secs} 秒后启用。
+	Yes / not sure	是 / 不确定
+	No	否
