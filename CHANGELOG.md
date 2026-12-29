@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- fix(mcp): `tethercraft-mcp setup` hands the folder lock (`--allow-path`, `--require-allow-path`)
+  and the other server options on to the client. Before, it registered the client without them, so
+  the server ran unlocked. Run `setup` again with your lock and `--force` to correct an entry.
+- fix(mcp): `setup` fails when it left an entry as it was, or when a named folder does not exist.
+
 ## 0.19.0 - 2026-12-24
 
 Changes since v0.18.0 (commit subjects, newest first):
@@ -8,8 +15,6 @@ Changes since v0.18.0 (commit subjects, newest first):
 - fix(scripts): make Get-FileHash resolve under Windows PowerShell 5.1
 - docs: refresh version claims to 0.18.0 and list current UI
 - tests: widen ConPTY and FFI frame timeouts for parallel runs
-
-## Unreleased
 
 ## 0.18.0 - 2026-12-13
 

@@ -25,7 +25,7 @@ use craft_biz::confine::Confinement;
 use craft_biz::mcp::{
     annotate_tool, CompletionRef, ParamCheck, Server, ServerOptions, ToolEffect, ToolHost, ToolMode,
 };
-use craft_biz::mcp_setup::{run_setup, ClientKind, ServerEntry, SetupOptions};
+use craft_biz::mcp_setup::{run_setup, ClientKind, ServerEntry, SetupAction, SetupOptions};
 use craft_mcp_connect::http::{resolve_token, spawn_http, HttpConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -397,15 +397,20 @@ fn env_truthy(var: &str) -> bool {
     })
 }
 
+/// The folder lock for these options; an error when a named folder cannot be used.
+pub fn confinement(allow_paths: &[PathBuf], require: bool) -> Result<Confinement, String> {
+    if require {
+        Confinement::roots_required(allow_paths)
+    } else if !allow_paths.is_empty() {
+        Confinement::roots(allow_paths)
+    } else {
+        Ok(Confinement::unrestricted())
+    }
+}
+
 /// Build the configured MCP [`Server`] and run stdio or Streamable HTTP (`--http`).
 pub fn run_mcp(cfg: McpRunConfig) -> Result<(), String> {
-    let confinement = if cfg.require_allow_path {
-        Confinement::roots_required(&cfg.allow_paths)?
-    } else if !cfg.allow_paths.is_empty() {
-        Confinement::roots(&cfg.allow_paths)?
-    } else {
-        Confinement::unrestricted()
-    };
+    let confinement = confinement(&cfg.allow_paths, cfg.require_allow_path)?;
 
     let tool_mode = if cfg.all_tools {
         ToolMode::All
@@ -451,18 +456,20 @@ pub fn run_mcp(cfg: McpRunConfig) -> Result<(), String> {
 }
 
 /// Register or remove `tethercraft` across installed AI clients (`tethercraft-mcp setup`).
+/// `args` are the options the client starts the server with, the folder lock among them.
 pub fn run_mcp_setup(
     dry_run: bool,
     client: Option<&str>,
     force: bool,
     remove: bool,
+    args: Vec<String>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("cannot resolve tethercraft-mcp executable path: {e}"))?;
     let entry = ServerEntry {
         server_name: "tethercraft".to_string(),
         command: exe.to_string_lossy().to_string(),
-        args: Vec::new(),
+        args,
     };
     let filter = match client {
         Some(name) => Some(ClientKind::parse(name)?),
@@ -482,15 +489,24 @@ pub fn run_mcp_setup(
         return Ok(());
     }
     let mut errors = 0usize;
+    let mut left = Vec::new();
     for res in outcomes {
         match res {
-            Ok(out) => println!(
-                "[{:?}] {} ({}): {}",
-                out.action,
-                out.client,
-                out.config_path.display(),
-                out.detail
-            ),
+            Ok(out) => {
+                println!(
+                    "[{:?}] {} ({}): {}",
+                    out.action,
+                    out.client,
+                    out.config_path.display(),
+                    out.detail
+                );
+                if matches!(
+                    out.action,
+                    SetupAction::SkippedCustom | SetupAction::SkippedUnparseable
+                ) {
+                    left.push(out.client);
+                }
+            }
             Err(e) => {
                 errors += 1;
                 eprintln!("[error] {e}");
@@ -499,6 +515,12 @@ pub fn run_mcp_setup(
     }
     if errors > 0 {
         Err(format!("{errors} client setup operation(s) failed"))
+    } else if !left.is_empty() {
+        Err(format!(
+            "left as they were: {}. An entry with other options (such as another folder lock) \
+             is only replaced or removed with --force.",
+            left.join(", ")
+        ))
     } else {
         Ok(())
     }

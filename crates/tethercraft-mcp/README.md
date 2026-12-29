@@ -18,7 +18,13 @@ Copilot, Zed):
 ```powershell
 tethercraft-mcp setup --dry-run
 tethercraft-mcp setup
+tethercraft-mcp setup --require-allow-path --allow-path D:\Remote
 ```
+
+`setup` hands the options below (all but the `--http` ones) on to the client, the folder lock
+included. A client that is already registered with other options is left as it is, and `setup`
+says so and fails; `--force` replaces or removes the entry. To remove an entry without `--force`,
+give the same options again with `--remove`.
 
 It offers 30 annotated tools (or 12 tools under `--compact`: 8 core tools plus
 `find_commands`, `describe_command`, `call_command`, and `batch`), MCP

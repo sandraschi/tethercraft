@@ -1008,15 +1008,59 @@ enum Commands {
     },
 }
 
+/// The options a client has to start the server with, so it runs as `setup` was called.
+fn client_args(cli: &Cli) -> Result<Vec<String>, String> {
+    if cli.http.is_some() || cli.http_info_file.is_some() || cli.http_token_file.is_some() {
+        return Err(
+            "setup registers the stdio server; the --http options do not apply to it".to_string(),
+        );
+    }
+    ParamCheck::parse(&cli.param_check)?;
+    let mut args = Vec::new();
+    for (on, flag) in [
+        (cli.compact, "--compact"),
+        (cli.all_tools, "--all-tools"),
+        (cli.no_structured, "--no-structured"),
+        (cli.require_allow_path, "--require-allow-path"),
+    ] {
+        if on {
+            args.push(flag.to_string());
+        }
+    }
+    if cli.param_check != "off" {
+        args.push("--param-check".to_string());
+        args.push(cli.param_check.clone());
+    }
+    // Checked here, so a wrong folder is noticed now and not when the client starts.
+    let lock = mcp_host::confinement(&cli.allow_paths, cli.require_allow_path)?;
+    for root in lock.0.unwrap_or_default() {
+        args.push("--allow-path".to_string());
+        args.push(root.display().to_string());
+    }
+    Ok(args)
+}
+
 fn main() {
     let cli = Cli::parse();
+    let entry_args = client_args(&cli);
     let res = match cli.command {
         Some(Commands::Setup {
             dry_run,
             client,
             force,
             remove,
-        }) => mcp_host::run_mcp_setup(dry_run, client.as_deref(), force, remove),
+        }) => {
+            // Given the same options, removing finds the entry. The locked folder may be gone
+            // by now, so removing does not fail over it.
+            let args = if remove {
+                Ok(entry_args.unwrap_or_default())
+            } else {
+                entry_args
+            };
+            args.and_then(|args| {
+                mcp_host::run_mcp_setup(dry_run, client.as_deref(), force, remove, args)
+            })
+        }
         None => {
             let param_check = match ParamCheck::parse(&cli.param_check) {
                 Ok(p) => p,
