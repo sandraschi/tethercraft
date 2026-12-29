@@ -213,6 +213,16 @@ fn an_entry_left_as_it_was_is_not_a_success() -> Outcome {
     }
     assert_eq!(b.cursor_entry()?, Value::Null);
 
+    // A file with comments is left alone: that is a failure only if it may hold our entry.
+    let with_comment = "{ // mine\n \"mcpServers\": {} }";
+    std::fs::write(b.cursor_file(), with_comment).map_err(|e| e.to_string())?;
+    assert!(b.setup("cursor", &["--remove"])?.0, "nothing to remove");
+    let (done, text) = b.setup("cursor", &lock)?;
+    assert!(!done && text.contains("comments"), "{text}");
+    let now = std::fs::read_to_string(b.cursor_file()).map_err(|e| e.to_string())?;
+    assert_eq!(now, with_comment);
+    std::fs::write(b.cursor_file(), "{}").map_err(|e| e.to_string())?;
+
     // The locked folder may be gone by the time the entry is removed.
     assert!(b.setup("cursor", &lock)?.0);
     std::fs::remove_dir_all(b.base.join("ok")).map_err(|e| e.to_string())?;

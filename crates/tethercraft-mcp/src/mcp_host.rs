@@ -500,10 +500,16 @@ pub fn run_mcp_setup(
                     out.config_path.display(),
                     out.detail
                 );
-                if matches!(
+                let skipped = matches!(
                     out.action,
                     SetupAction::SkippedCustom | SetupAction::SkippedUnparseable
-                ) {
+                );
+                // A file with comments is skipped unread; without our name in it there is
+                // nothing to remove.
+                let nothing_there = remove
+                    && std::fs::read_to_string(&out.config_path)
+                        .is_ok_and(|text| !text.contains("tethercraft"));
+                if skipped && !nothing_there {
                     left.push(out.client);
                 }
             }
@@ -517,8 +523,8 @@ pub fn run_mcp_setup(
         Err(format!("{errors} client setup operation(s) failed"))
     } else if !left.is_empty() {
         Err(format!(
-            "left as they were: {}. An entry with other options (such as another folder lock) \
-             is only replaced or removed with --force.",
+            "not changed: {} (reasons above). Where --force is offered, it drops the comments in \
+             that file and your own additions to the entry; use --client to limit it to one client.",
             left.join(", ")
         ))
     } else {

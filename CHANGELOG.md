@@ -4,8 +4,9 @@
 
 - fix(mcp): `tethercraft-mcp setup` hands the folder lock (`--allow-path`, `--require-allow-path`)
   and the other server options on to the client. Before, it registered the client without them, so
-  the server ran unlocked. Run `setup` again with your lock and `--force` to correct an entry.
-- fix(mcp): `setup` fails when it left an entry as it was, or when a named folder does not exist.
+  the server ran unlocked. To correct an entry, run `setup --client NAME` again with your lock and
+  `--force`, which also drops comments and your own additions to the entry.
+- fix(mcp): `setup` fails when it left an entry as it was, or when a named folder cannot be used.
 
 ## 0.19.0 - 2026-12-24
 

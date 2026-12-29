@@ -1033,7 +1033,11 @@ fn client_args(cli: &Cli) -> Result<Vec<String>, String> {
     }
     // Checked here, so a wrong folder is noticed now and not when the client starts.
     let lock = mcp_host::confinement(&cli.allow_paths, cli.require_allow_path)?;
-    for root in lock.0.unwrap_or_default() {
+    let roots = lock.0.unwrap_or_default();
+    // The client passes the folders as written out here. A mapped network drive becomes a
+    // network path, which the server would refuse at its start.
+    mcp_host::confinement(&roots, cli.require_allow_path)?;
+    for root in roots {
         args.push("--allow-path".to_string());
         args.push(root.display().to_string());
     }
@@ -1053,7 +1057,10 @@ fn main() {
             // Given the same options, removing finds the entry. The locked folder may be gone
             // by now, so removing does not fail over it.
             let args = if remove {
-                Ok(entry_args.unwrap_or_default())
+                Ok(entry_args.unwrap_or_else(|e| {
+                    eprintln!("tethercraft-mcp: options ignored for --remove: {e}");
+                    Vec::new()
+                }))
             } else {
                 entry_args
             };

@@ -23,8 +23,10 @@ tethercraft-mcp setup --require-allow-path --allow-path D:\Remote
 
 `setup` hands the options below (all but the `--http` ones) on to the client, the folder lock
 included. A client that is already registered with other options is left as it is, and `setup`
-says so and fails; `--force` replaces or removes the entry. To remove an entry without `--force`,
-give the same options again with `--remove`.
+says so and fails; so is a config file with comments. `--force` replaces or removes the entry,
+but it also drops the comments in that file and your own additions to the entry (`env`, `cwd`),
+so limit it with `--client NAME`; a backup is kept. To remove an entry without `--force`, give the
+same options again with `--remove` while the folder still exists.
 
 It offers 30 annotated tools (or 12 tools under `--compact`: 8 core tools plus
 `find_commands`, `describe_command`, `call_command`, and `batch`), MCP
