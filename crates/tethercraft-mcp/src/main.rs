@@ -654,7 +654,7 @@ pub(crate) fn handle(state: &mut McpState, method: &str, params: &Value) -> Valu
                     return json!({"error": format!("dial: {e}")});
                 }
             };
-            let signing = match tethercraft_net::generate_device_key() {
+            let signing = match tethercraft_net::device_identity() {
                 Ok(k) => k,
                 Err(e) => {
                     audit(&state.store, &peer, "connect", "error-key");
@@ -670,7 +670,7 @@ pub(crate) fn handle(state: &mut McpState, method: &str, params: &Value) -> Valu
             };
             let auth = match session::controller_handshake(
                 &mut sess,
-                "tethercraft-mcp",
+                &tethercraft_net::device_name(),
                 &signing,
                 &password,
                 expected,

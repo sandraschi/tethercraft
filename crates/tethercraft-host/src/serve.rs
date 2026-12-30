@@ -142,6 +142,9 @@ pub struct ServeConfig {
     /// Optional Base32 RFC 6238 TOTP secret. When set, every incoming handshake
     /// must present a valid 6-digit TOTP code alongside the SPAKE2 password proof.
     pub totp_secret: Option<String>,
+    /// Wrong-password limit. One per host process: clones of this config
+    /// (TCP, QUIC, relay) share it, and so do all connections.
+    pub logins: Arc<LoginRateLimiter>,
 }
 
 #[derive(Debug)]
@@ -769,7 +772,6 @@ pub fn serve_session(
         *gate_tier.borrow_mut() = Some((tier, first_contact));
         Ok(())
     };
-    let mut limiter = LoginRateLimiter::new(5, 60);
     let auth = match session::host_handshake_with_totp(
         &mut sess,
         signing,
@@ -782,7 +784,7 @@ pub fn serve_session(
             approve: Some(&gate),
             keyboard_layout: Some(crate::layout::keyboard_layout_hint()),
         },
-        &mut limiter,
+        &cfg.logins,
         cfg.totp_secret.as_deref(),
     ) {
         Ok(a) => a,
@@ -825,7 +827,14 @@ pub fn serve_session(
     // from hijacking a trusted peer's id and inheriting its tier).
     if first_contact {
         if let Ok(false) = store.record_first_contact(&auth.peer_id, &peer_hex) {
-            audit(store, &auth.peer_id, "tofu", "peer-id-collision-ignored");
+            // Two PCs may introduce themselves with the same name. Keep both
+            // apart, or the second one could never be recognised or trusted.
+            let own = format!("{}-{}", auth.peer_id, &peer_hex[..8]);
+            let result = match store.record_first_contact(&own, &peer_hex) {
+                Ok(true) => format!("name-taken-recorded-as {own}"),
+                _ => "peer-id-collision-ignored".to_string(),
+            };
+            audit(store, &auth.peer_id, "tofu", &result);
         }
     }
     let control = Arc::new(SessionControl::default());
@@ -1525,6 +1534,7 @@ pub fn serve_session(
                     | MessageKind::FileGet
                     | MessageKind::FilePut
                     | MessageKind::FileChunk
+                    | MessageKind::FileChunkBin
                     | MessageKind::FileRm
                     | MessageKind::FileMv
                     | MessageKind::FileMkdir
@@ -1907,27 +1917,6 @@ pub fn ephemeral_identity() -> Result<(SigningKey, String, String), TetherError>
     Ok((signing, id, words))
 }
 
-/// Load a saved host identity or create and store one. The key file holds 32
-/// raw bytes; anyone with read access can impersonate the host, so it lives
-/// next to the store, not in the repo or backups.
-pub fn load_or_create_identity(path: &std::path::Path) -> Result<(SigningKey, bool), TetherError> {
-    if let Ok(bytes) = std::fs::read(path) {
-        if bytes.len() == 32 {
-            let mut arr = [0u8; 32];
-            arr.copy_from_slice(&bytes);
-            return Ok((SigningKey::from_bytes(&arr), false));
-        }
-    }
-    let signing = generate_device_key()?;
-    let bytes = signing.to_bytes();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| TetherError::Invalid(format!("identity dir: {e}")))?;
-    }
-    std::fs::write(path, bytes).map_err(|e| TetherError::Invalid(format!("identity save: {e}")))?;
-    Ok((signing, true))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1971,6 +1960,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -2064,6 +2054,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -2155,6 +2146,7 @@ mod tests {
             accept,
             events,
             totp_secret: None,
+            logins: Arc::default(),
         }
     }
 
@@ -2521,6 +2513,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[3u8; 32]);
         let store = must(tethercraft_store::Store::open_in_memory());
@@ -2567,6 +2560,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let store = match tethercraft_store::Store::open_in_memory() {
@@ -2585,6 +2579,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
+        let shared = dir.clone();
         let handle = std::thread::spawn(move || serve_one(&listener, &cfg, &signing, &store));
         let result: Result<(), String> = (|| {
             let stream =
@@ -2611,6 +2606,13 @@ mod tests {
             }
             if hash_hex.len() != 64 {
                 return Err(format!("bad hash: {hash_hex}"));
+            }
+            // Several blocks, so the upload crosses the whole session loop.
+            let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+            tethercraft_net::rpc::file_put(&mut sess, 4, "up.bin", &big)
+                .map_err(|e| e.to_string())?;
+            if std::fs::read(shared.join("up.bin")).ok().as_deref() != Some(&big[..]) {
+                return Err("uploaded file differs".to_string());
             }
             let _ = sess.send_envelope(&Envelope::new(
                 MessageKind::SessionEnd,
@@ -2657,6 +2659,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let Ok(store) = tethercraft_store::Store::open_in_memory() else {
@@ -2725,6 +2728,7 @@ mod tests {
             accept: AcceptPolicy::Prompt(Arc::new(|_: &AcceptRequest| AcceptDecision::Accept)),
             events: None,
             totp_secret: None,
+            logins: Arc::default(),
         };
         let signing = SigningKey::from_bytes(&[9u8; 32]);
         let Ok(store) = tethercraft_store::Store::open_in_memory() else {
@@ -2754,21 +2758,79 @@ mod tests {
         assert!(result.is_ok(), "request after chat failed: {result:?}");
     }
 
-    #[test]
-    fn identity_persists_across_runs() {
-        let mut dir = std::env::temp_dir();
-        dir.push(format!("tether-id-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("host_identity.key");
-        let first = load_or_create_identity(&path);
-        assert!(first.is_ok());
-        if let Ok((k1, _)) = first {
-            let second = load_or_create_identity(&path);
-            if let Ok((k2, fresh2)) = second {
-                assert!(!fresh2);
-                assert!(k1.to_bytes() == k2.to_bytes());
-            }
+    /// One connection against a host config: `name` and key of the caller.
+    fn visit(
+        cfg: &ServeConfig,
+        store: tethercraft_store::Store,
+        name: &str,
+        key: u8,
+        password: &[u8],
+    ) -> (
+        Result<session::ControllerAuth, TetherError>,
+        SessionReport,
+        tethercraft_store::Store,
+    ) {
+        let listener = must(TcpListener::bind("127.0.0.1:0"));
+        let addr = must(listener.local_addr());
+        let cfg = cfg.clone();
+        let handle = std::thread::spawn(move || {
+            let (s, from) = must(listener.accept());
+            let signing = SigningKey::from_bytes(&[4u8; 32]);
+            let report = must(serve_stream(s, &from.to_string(), &cfg, &signing, &store));
+            (report, store)
+        });
+        let mut sess = must(SessionStream::new(must(TcpStream::connect(addr))));
+        let ck = SigningKey::from_bytes(&[key; 32]);
+        let auth = session::controller_handshake(&mut sess, name, &ck, password, None);
+        if auth.is_ok() {
+            let _ = sess.send_envelope(&Envelope::new(
+                MessageKind::SessionEnd,
+                [0u8; 32],
+                Vec::new(),
+            ));
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(sess);
+        let (report, store) = must(handle.join());
+        (auth, report, store)
+    }
+
+    #[test]
+    fn a_promoted_helper_is_recognised_on_return_and_namesakes_stay_apart() {
+        let yes: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let open = gate_cfg(0, AcceptPolicy::Prompt(yes), None);
+        let store = must(tethercraft_store::Store::open_in_memory());
+        let (a, _, store) = visit(&open, store, "HOME-PC", 21, b"pw");
+        assert!(a.is_ok());
+        // A second PC with the same name gets its own entry.
+        let (b, _, store) = visit(&open, store, "HOME-PC", 22, b"pw");
+        assert!(b.is_ok());
+        let key_b = hex::encode(public_key_bytes(&SigningKey::from_bytes(&[22u8; 32])));
+        let row = must(store.find_by_key(&key_b));
+        let own = row.map(|r| r.peer_id).unwrap_or_default();
+        assert_eq!(own, format!("HOME-PC-{}", &key_b[..8]));
+        must(store.set_tier(&own, "trusted_helper"));
+        // Nobody at the screen: the promoted PC gets in, its namesake does not.
+        let unattended = gate_cfg(0, AcceptPolicy::KnownOnly, None);
+        let (b, _, store) = visit(&unattended, store, "HOME-PC", 22, b"pw");
+        assert!(b.is_ok());
+        let (a, report, _) = visit(&unattended, store, "HOME-PC", 21, b"pw");
+        assert!(a.is_err());
+        assert_eq!(report.ended, "stranger-needs-local-user");
+    }
+
+    #[test]
+    fn wrong_passwords_are_counted_over_connections_and_config_clones() {
+        let yes: AcceptFn = Arc::new(|_: &AcceptRequest| AcceptDecision::Accept);
+        let cfg = gate_cfg(0, AcceptPolicy::Prompt(yes), None);
+        let mut store = must(tethercraft_store::Store::open_in_memory());
+        for _ in 0..5 {
+            let (r, report, s) = visit(&cfg, store, "x", 23, b"no");
+            assert!(r.is_err());
+            assert!(report.ended.contains("password proof failed"));
+            store = s;
+        }
+        let (r, report, _) = visit(&cfg.clone(), store, "x", 23, b"pw");
+        assert!(r.is_err());
+        assert!(report.ended.contains("login locked"), "{}", report.ended);
     }
 }

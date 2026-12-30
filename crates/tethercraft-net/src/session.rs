@@ -568,6 +568,9 @@ pub fn dial(addr: &str, timeout: Duration) -> Result<TcpStream, TetherError> {
 pub struct HelloPayload {
     pub id: String,
     pub key_hex: String,
+    /// Login exchange version; absent (0) before TetherCraft 0.20.
+    #[serde(default)]
+    pub version: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -575,6 +578,9 @@ pub struct WelcomePayload {
     pub id: String,
     pub key_hex: String,
     pub words: Vec<String>,
+    /// Login exchange version; absent (0) before TetherCraft 0.20.
+    #[serde(default)]
+    pub version: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -585,6 +591,9 @@ pub struct PakePayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProofPayload {
     pub confirm_hex: String,
+    /// Ed25519 signature over this exchange by the sender's device key.
+    #[serde(default)]
+    pub signature_hex: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_code: Option<String>,
 }
@@ -606,11 +615,81 @@ pub fn parse_json<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, TetherEr
     serde_json::from_slice(bytes).map_err(|e| TetherError::Invalid(format!("decode: {e}")))
 }
 
-fn confirm_of(key: &[u8]) -> String {
+/// Login exchange version. 2 (TetherCraft 0.20) adds the device-key proof;
+/// a peer without it is refused, because its identity would be a mere claim.
+const HANDSHAKE_VERSION: u32 = 2;
+const ROLE_CONTROLLER: &str = "controller";
+const ROLE_HOST: &str = "host";
+
+fn too_old(who: &str) -> TetherError {
+    TetherError::Denied(format!(
+        "the {who} runs a TetherCraft older than 0.20 and cannot prove its identity: update TetherCraft on both PCs"
+    ))
+}
+
+/// Hash of everything both sides said, plus the shared password key. Each
+/// field is length-prefixed so no two exchanges can hash alike.
+fn handshake_transcript(
+    ctrl: (&str, &[u8; 32]),
+    host: (&str, &[u8; 32]),
+    msg_a: &[u8],
+    msg_b: &[u8],
+    pake_key: &[u8],
+) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"tethercraft-session-confirm");
-    h.update(key);
-    hex::encode(&h.finalize()[..16])
+    h.update(b"tethercraft-handshake-v2");
+    for part in [
+        ctrl.0.as_bytes(),
+        ctrl.1.as_slice(),
+        host.0.as_bytes(),
+        host.1.as_slice(),
+        msg_a,
+        msg_b,
+        pake_key,
+    ] {
+        h.update((part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    h.finalize().into()
+}
+
+/// Password proof of one side. The role is part of it, so a proof cannot be
+/// sent back to the side it came from.
+fn confirm_of(role: &str, transcript: &[u8; 32]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"tethercraft-session-confirm-v2:");
+    h.update(role.as_bytes());
+    h.update(transcript);
+    hex::encode(h.finalize())
+}
+
+fn identity_message(role: &str, transcript: &[u8; 32]) -> Vec<u8> {
+    let mut m = b"tethercraft-device-proof-v2:".to_vec();
+    m.extend_from_slice(role.as_bytes());
+    m.extend_from_slice(transcript);
+    m
+}
+
+/// Device-key proof: only the holder of the private key can make this, and it
+/// is valid for this one exchange only.
+fn sign_identity(signing: &SigningKey, role: &str, transcript: &[u8; 32]) -> String {
+    use ed25519_dalek::Signer;
+    hex::encode(signing.sign(&identity_message(role, transcript)).to_bytes())
+}
+
+fn verify_identity(
+    key: &ed25519_dalek::VerifyingKey,
+    role: &str,
+    transcript: &[u8; 32],
+    signature_hex: &str,
+) -> Result<(), TetherError> {
+    let denied = || TetherError::Denied(format!("the {role} could not prove its identity"));
+    let sig = hex::decode(signature_hex)
+        .ok()
+        .and_then(|b| ed25519_dalek::Signature::from_slice(&b).ok())
+        .ok_or_else(denied)?;
+    key.verify_strict(&identity_message(role, transcript), &sig)
+        .map_err(|_| denied())
 }
 
 fn expect_kind(env: &Envelope, want: MessageKind, who: &str) -> Result<(), TetherError> {
@@ -673,6 +752,7 @@ pub fn controller_handshake_with_totp(
     let hello = HelloPayload {
         id: my_id.to_string(),
         key_hex: hex::encode(my_pub),
+        version: HANDSHAKE_VERSION,
     };
     stream.send_envelope(&Envelope::new(
         MessageKind::PairingHello,
@@ -685,6 +765,9 @@ pub fn controller_handshake_with_totp(
     let welcome: WelcomePayload = parse_json(&back.payload)?;
     if welcome.id.is_empty() || welcome.words.is_empty() {
         return Err(TetherError::Invalid("bad welcome".to_string()));
+    }
+    if welcome.version < HANDSHAKE_VERSION {
+        return Err(too_old(ROLE_HOST));
     }
     let host_key = parse_public_key(&hex::decode(&welcome.key_hex).unwrap_or_default())?;
     // Pinned-key enforcement: a known host must present the recorded key.
@@ -712,6 +795,10 @@ pub fn controller_handshake_with_totp(
     ))?;
     // 4. Host message, finish, confirm our key.
     let back = stream.recv_envelope()?;
+    if back.kind == MessageKind::SessionEnd {
+        // Fixed text: nothing the other side says is authenticated yet.
+        return Err(TetherError::Denied(LOGIN_LOCKED.to_string()));
+    }
     expect_kind(&back, MessageKind::PakeB, "controller")?;
     let pake_b: PakePayload = parse_json(&back.payload)?;
     let msg_b = hex::decode(&pake_b.msg_hex)
@@ -719,12 +806,19 @@ pub fn controller_handshake_with_totp(
     let key_a = state_a
         .finish(&msg_b)
         .map_err(|e| TetherError::Invalid(format!("pake finish: {e:?}")))?;
-    let confirm = confirm_of(&key_a);
+    let transcript = handshake_transcript(
+        (my_id, &my_pub),
+        (&welcome.id, &host_key.to_bytes()),
+        &msg_a,
+        &msg_b,
+        &key_a,
+    );
     stream.send_envelope(&Envelope::new(
         MessageKind::OtpProof,
         my_pub,
         json_bytes(&ProofPayload {
-            confirm_hex: confirm.clone(),
+            confirm_hex: confirm_of(ROLE_CONTROLLER, &transcript),
+            signature_hex: sign_identity(signing, ROLE_CONTROLLER, &transcript),
             totp_code: totp_code
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
@@ -734,11 +828,13 @@ pub fn controller_handshake_with_totp(
     let back = recv_or_refused(stream)?;
     expect_kind(&back, MessageKind::OtpProof, "controller")?;
     let proof: ProofPayload = parse_json(&back.payload)?;
-    if proof.confirm_hex != confirm {
+    if proof.confirm_hex != confirm_of(ROLE_HOST, &transcript) {
         return Err(TetherError::Denied(
             "session key mismatch (wrong password?)".to_string(),
         ));
     }
+    // Same password is not enough: the host must hold the key it showed.
+    verify_identity(&host_key, ROLE_HOST, &transcript, &proof.signature_hex)?;
     // Enable ChaCha20-Poly1305 E2E encryption before SessionStart so every
     // post-handshake envelope (including relayed traffic) is confidential
     // and authenticated.
@@ -768,6 +864,10 @@ pub struct HostAuth {
     pub peer_key: [u8; 32],
 }
 
+/// What a controller is told when the host is not checking passwords for it.
+pub const LOGIN_LOCKED: &str =
+    "too many wrong passwords: the host refuses logins for now, try again in 10 minutes";
+
 /// Host-side admission gate: peer id and verified device key in, Ok to admit.
 pub type ApproveFn<'a> = dyn Fn(&str, &[u8; 32]) -> Result<(), TetherError> + 'a;
 
@@ -792,7 +892,7 @@ pub fn host_handshake(
     stream: &mut SessionStream,
     signing: &SigningKey,
     hs: HostHandshake<'_>,
-    limiter: &mut LoginRateLimiter,
+    limiter: &LoginRateLimiter,
 ) -> Result<HostAuth, TetherError> {
     host_handshake_with_totp(stream, signing, hs, limiter, None)
 }
@@ -801,7 +901,7 @@ pub fn host_handshake_with_totp(
     stream: &mut SessionStream,
     signing: &SigningKey,
     hs: HostHandshake<'_>,
-    limiter: &mut LoginRateLimiter,
+    limiter: &LoginRateLimiter,
     totp_secret_b32: Option<&str>,
 ) -> Result<HostAuth, TetherError> {
     let HostHandshake {
@@ -825,6 +925,9 @@ pub fn host_handshake_with_totp(
     if hello.id.is_empty() {
         return Err(TetherError::Invalid("bad hello".to_string()));
     }
+    if hello.version < HANDSHAKE_VERSION {
+        return Err(too_old(ROLE_CONTROLLER));
+    }
     let peer_key = parse_public_key(&hex::decode(&hello.key_hex).unwrap_or_default())?;
     stream.peer_key = Some(peer_key.to_bytes());
     // 2. Welcome with our fingerprint words (shown locally too).
@@ -833,6 +936,7 @@ pub fn host_handshake_with_totp(
         id: my_id.to_string(),
         key_hex: hex::encode(my_pub),
         words,
+        version: HANDSHAKE_VERSION,
     };
     stream.send_envelope(&Envelope::new(
         MessageKind::PairingWelcome,
@@ -845,6 +949,17 @@ pub fn host_handshake_with_totp(
     let pake_a: PakePayload = parse_json(&back.payload)?;
     let msg_a = hex::decode(&pake_a.msg_hex)
         .map_err(|_| TetherError::Invalid("bad pake message".to_string()))?;
+    // Counted before the password is looked at; taken back on success.
+    if !limiter.begin(peer_label) {
+        let _ = stream.send_envelope(&Envelope::new(
+            MessageKind::SessionEnd,
+            my_pub,
+            LOGIN_LOCKED.as_bytes().to_vec(),
+        ));
+        return Err(TetherError::Denied(
+            "login locked: too many wrong passwords".to_string(),
+        ));
+    }
     use spake2::{Ed25519Group, Identity, Password, Spake2};
     let pw = Password::new(password);
     let id_a = Identity::new(b"controller");
@@ -864,10 +979,24 @@ pub fn host_handshake_with_totp(
     let key_b = state_b
         .finish(&msg_a)
         .map_err(|_| TetherError::Denied("password proof failed".to_string()))?;
-    if proof.confirm_hex != confirm_of(&key_b) {
-        limiter.record_failure(peer_label);
+    let transcript = handshake_transcript(
+        (&hello.id, &peer_key.to_bytes()),
+        (my_id, &my_pub),
+        &msg_a,
+        &msg_b,
+        &key_b,
+    );
+    if proof.confirm_hex != confirm_of(ROLE_CONTROLLER, &transcript) {
         return Err(TetherError::Denied("password proof failed".to_string()));
     }
+    // The key in the hello was only a claim until here. Tier, pin and
+    // blocklist all go by it, so its owner has to sign this exchange.
+    verify_identity(
+        &peer_key,
+        ROLE_CONTROLLER,
+        &transcript,
+        &proof.signature_hex,
+    )?;
     if let Some(secret_b32) = totp_secret_b32 {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -879,7 +1008,6 @@ pub fn host_handshake_with_totp(
             .and_then(|code| crate::totp::verify_totp(secret_b32, code, now_secs).ok())
             .unwrap_or(false);
         if !ok {
-            limiter.record_failure(peer_label);
             return Err(TetherError::Denied(
                 "2FA TOTP code required or invalid".to_string(),
             ));
@@ -891,7 +1019,8 @@ pub fn host_handshake_with_totp(
         MessageKind::OtpProof,
         my_pub,
         json_bytes(&ProofPayload {
-            confirm_hex: confirm_of(&key_b),
+            confirm_hex: confirm_of(ROLE_HOST, &transcript),
+            signature_hex: sign_identity(signing, ROLE_HOST, &transcript),
             totp_code: None,
         })?,
     ))?;
@@ -1353,7 +1482,7 @@ pub fn run_headless_controller_count(
     expected_host_key: Option<[u8; 32]>,
     via: Option<(&str, &str)>,
 ) -> Result<(u32, [u8; 32]), TetherError> {
-    let signing = tethercraft_net_device_key()?;
+    let signing = crate::device_identity()?;
     let mut sess = match via {
         Some((server, target_id)) => {
             SessionStream::new(relay_connect(server, "tethercraft-cli", target_id)?)?
@@ -1362,7 +1491,7 @@ pub fn run_headless_controller_count(
     };
     let auth = controller_handshake(
         &mut sess,
-        "headless-controller",
+        &crate::device_name(),
         &signing,
         password,
         expected_host_key,
@@ -1407,10 +1536,6 @@ pub fn run_headless_controller_count(
         Vec::new(),
     ));
     Ok((got, auth.host_key))
-}
-
-fn tethercraft_net_device_key() -> Result<SigningKey, TetherError> {
-    crate::generate_device_key()
 }
 
 /// H.264 frame payload: width u32 LE, height u32 LE, then NAL units.
@@ -1566,7 +1691,7 @@ mod tests {
         let ck = test_key(1);
         let hk = test_key(2);
         let handle = std::thread::spawn(move || {
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             host_handshake(
                 &mut h,
                 &hk,
@@ -1579,7 +1704,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )
         });
         let auth = controller_handshake(&mut c, "ctrl-1", &ck, b"correct horse", None).unwrap_or(
@@ -1608,7 +1733,7 @@ mod tests {
         let ck = test_key(1);
         let hk = test_key(2);
         let handle = std::thread::spawn(move || {
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             host_handshake(
                 &mut h,
                 &hk,
@@ -1621,7 +1746,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )
         });
         assert!(controller_handshake(&mut c, "ctrl-1", &ck, b"wrong", None).is_err());
@@ -1638,7 +1763,7 @@ mod tests {
         let ck = test_key(1);
         let hk = test_key(2);
         let handle = std::thread::spawn(move || {
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             host_handshake(
                 &mut h,
                 &hk,
@@ -1651,7 +1776,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )
         });
         // Right password, wrong pinned key: must still refuse.
@@ -1811,7 +1936,7 @@ mod tests {
         let ck = test_key(11);
         let hk = test_key(12);
         let handle = std::thread::spawn(move || {
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             let auth = host_handshake(
                 &mut h,
                 &hk,
@@ -1824,7 +1949,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )?;
             assert!(h.is_encrypted());
             let env = h.recv_envelope()?;
@@ -1870,7 +1995,7 @@ mod tests {
             let qs = listener.accept()?;
             let mut h = SessionStream::from_quic(qs)?;
             assert!(h.is_quic());
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             let _auth = host_handshake(
                 &mut h,
                 &hk,
@@ -1883,7 +2008,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )?;
             assert!(h.is_encrypted());
             // Send video (uni-stream), audio (datagram), and control (bi-stream).
@@ -1966,7 +2091,7 @@ mod tests {
         let hk_clone = hk.clone();
         let sec1 = secret.clone();
         let t1 = std::thread::spawn(move || {
-            let mut lim = LoginRateLimiter::new(5, 60);
+            let lim = LoginRateLimiter::new(5, 60);
             host_handshake_with_totp(
                 &mut b1,
                 &hk_clone,
@@ -1979,7 +2104,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut lim,
+                &lim,
                 Some(&sec1),
             )
         });
@@ -1995,7 +2120,7 @@ mod tests {
         let hk_clone2 = hk.clone();
         let sec2 = secret.clone();
         let t2 = std::thread::spawn(move || {
-            let mut lim = LoginRateLimiter::new(5, 60);
+            let lim = LoginRateLimiter::new(5, 60);
             host_handshake_with_totp(
                 &mut b2,
                 &hk_clone2,
@@ -2008,7 +2133,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut lim,
+                &lim,
                 Some(&sec2),
             )
         });
@@ -2020,5 +2145,218 @@ mod tests {
             .map_err(|_| TetherError::Invalid("t2 panicked".to_string()))??;
         assert_eq!(h2.peer_id, "ctrl");
         Ok(())
+    }
+
+    fn host_with(
+        mut stream: SessionStream,
+        key: SigningKey,
+        logins: std::sync::Arc<LoginRateLimiter>,
+        label: &'static str,
+    ) -> std::thread::JoinHandle<Result<HostAuth, TetherError>> {
+        std::thread::spawn(move || {
+            host_handshake(
+                &mut stream,
+                &key,
+                HostHandshake {
+                    my_id: "host-1",
+                    password: b"right",
+                    peer_label: label,
+                    fps: 10,
+                    grants: Vec::new(),
+                    approve: None,
+                    keyboard_layout: None,
+                },
+                &logins,
+            )
+        })
+    }
+
+    /// A controller that knows the password, shows `claimed` as its key and
+    /// signs with `signer`. Returns the host's answer to the proof.
+    fn claiming_controller(
+        c: &mut SessionStream,
+        claimed: [u8; 32],
+        signer: &SigningKey,
+        version: u32,
+    ) -> Result<Envelope, TetherError> {
+        use spake2::{Ed25519Group, Identity, Password, Spake2};
+        let send = |c: &mut SessionStream, kind, body: Vec<u8>| {
+            c.send_envelope(&Envelope::new(kind, claimed, body))
+        };
+        let hello = HelloPayload {
+            id: "ctrl".to_string(),
+            key_hex: hex::encode(claimed),
+            version,
+        };
+        send(c, MessageKind::PairingHello, json_bytes(&hello)?)?;
+        let welcome: WelcomePayload = parse_json(&c.recv_envelope()?.payload)?;
+        let (state, msg_a) = Spake2::<Ed25519Group>::start_a(
+            &Password::new(b"right"),
+            &Identity::new(b"controller"),
+            &Identity::new(b"host"),
+        );
+        let pake = PakePayload {
+            msg_hex: hex::encode(&msg_a),
+        };
+        send(c, MessageKind::PakeA, json_bytes(&pake)?)?;
+        let reply: PakePayload = parse_json(&c.recv_envelope()?.payload)?;
+        let msg_b = hex::decode(&reply.msg_hex).unwrap_or_default();
+        let key = state
+            .finish(&msg_b)
+            .map_err(|e| TetherError::Invalid(format!("{e:?}")))?;
+        let host_pub = parse_public_key(&hex::decode(&welcome.key_hex).unwrap_or_default())?;
+        let t = handshake_transcript(
+            ("ctrl", &claimed),
+            (&welcome.id, &host_pub.to_bytes()),
+            &msg_a,
+            &msg_b,
+            &key,
+        );
+        let proof = ProofPayload {
+            confirm_hex: confirm_of(ROLE_CONTROLLER, &t),
+            signature_hex: sign_identity(signer, ROLE_CONTROLLER, &t),
+            totp_code: None,
+        };
+        send(c, MessageKind::OtpProof, json_bytes(&proof)?)?;
+        c.recv_envelope()
+    }
+
+    fn denied_with<T>(r: Result<T, TetherError>, part: &str) -> bool {
+        matches!(r, Err(TetherError::Denied(m)) if m.contains(part))
+    }
+
+    #[test]
+    fn a_borrowed_public_key_is_refused_even_with_the_password() -> Result<(), TetherError> {
+        let logins = std::sync::Arc::new(LoginRateLimiter::default());
+        let victim = test_key(1);
+        // The owner of the key gets in: the helper below speaks the protocol.
+        let (mut c, h) = loopback_pair();
+        let t = host_with(h, test_key(2), logins.clone(), "a");
+        let reply = claiming_controller(
+            &mut c,
+            public_key_bytes(&victim),
+            &victim,
+            HANDSHAKE_VERSION,
+        )?;
+        assert_eq!(reply.kind, MessageKind::OtpProof);
+        assert!(t.join().is_ok_and(|r| r.is_ok()));
+        // Somebody else showing the same public key does not.
+        let (mut c, h) = loopback_pair();
+        let t = host_with(h, test_key(2), logins, "a");
+        let thief = test_key(9);
+        assert!(
+            claiming_controller(&mut c, public_key_bytes(&victim), &thief, HANDSHAKE_VERSION)
+                .is_err()
+        );
+        assert!(t
+            .join()
+            .is_ok_and(|r| denied_with(r, "could not prove its identity")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_controller_without_identity_proof_is_told_to_update() {
+        let (mut c, h) = loopback_pair();
+        let t = host_with(h, test_key(2), Default::default(), "a");
+        let k = test_key(1);
+        assert!(claiming_controller(&mut c, public_key_bytes(&k), &k, 0).is_err());
+        assert!(t.join().is_ok_and(|r| denied_with(r, "older than 0.20")));
+    }
+
+    /// A false host that knows the password and shows the real host's key.
+    fn false_host(mut h: SessionStream, shown: [u8; 32], reflect: bool) {
+        use spake2::{Ed25519Group, Identity, Password, Spake2};
+        std::thread::spawn(move || -> Result<(), TetherError> {
+            let hello: HelloPayload = parse_json(&h.recv_envelope()?.payload)?;
+            let welcome = WelcomePayload {
+                id: "host-1".to_string(),
+                key_hex: hex::encode(shown),
+                words: fingerprint_words(&shown),
+                version: HANDSHAKE_VERSION,
+            };
+            h.send_envelope(&Envelope::new(
+                MessageKind::PairingWelcome,
+                shown,
+                json_bytes(&welcome)?,
+            ))?;
+            let a: PakePayload = parse_json(&h.recv_envelope()?.payload)?;
+            let msg_a = hex::decode(&a.msg_hex).unwrap_or_default();
+            let (state, msg_b) = Spake2::<Ed25519Group>::start_b(
+                &Password::new(b"right"),
+                &Identity::new(b"controller"),
+                &Identity::new(b"host"),
+            );
+            let pake = PakePayload {
+                msg_hex: hex::encode(&msg_b),
+            };
+            h.send_envelope(&Envelope::new(
+                MessageKind::PakeB,
+                shown,
+                json_bytes(&pake)?,
+            ))?;
+            let theirs = h.recv_envelope()?;
+            let key = state
+                .finish(&msg_a)
+                .map_err(|e| TetherError::Invalid(format!("{e:?}")))?;
+            let ctrl = parse_public_key(&hex::decode(&hello.key_hex).unwrap_or_default())?;
+            let t = handshake_transcript(
+                (&hello.id, &ctrl.to_bytes()),
+                ("host-1", &shown),
+                &msg_a,
+                &msg_b,
+                &key,
+            );
+            let body = if reflect {
+                theirs.payload.clone()
+            } else {
+                json_bytes(&ProofPayload {
+                    confirm_hex: confirm_of(ROLE_HOST, &t),
+                    signature_hex: sign_identity(&test_key(9), ROLE_HOST, &t),
+                    totp_code: None,
+                })?
+            };
+            h.send_envelope(&Envelope::new(MessageKind::OtpProof, shown, body))
+        });
+    }
+
+    #[test]
+    fn a_false_host_showing_the_pinned_key_is_refused() {
+        let real = public_key_bytes(&test_key(2));
+        for (reflect, why) in [(false, "could not prove its identity"), (true, "mismatch")] {
+            let (mut c, h) = loopback_pair();
+            false_host(h, real, reflect);
+            let r = controller_handshake(&mut c, "ctrl", &test_key(1), b"right", Some(real));
+            assert!(denied_with(r, why), "reflect {reflect}");
+        }
+    }
+
+    #[test]
+    fn wrong_passwords_lock_the_address_over_new_connections() {
+        let logins = std::sync::Arc::new(LoginRateLimiter::default());
+        let ports = [
+            "9.9.9.9:1",
+            "9.9.9.9:2",
+            "quic:9.9.9.9:3",
+            "9.9.9.9:4",
+            "9.9.9.9:5",
+        ];
+        for label in ports {
+            let (mut c, h) = loopback_pair();
+            let t = host_with(h, test_key(2), logins.clone(), label);
+            let r = controller_handshake(&mut c, "ctrl", &test_key(1), b"wrong", None);
+            assert!(denied_with(r, "wrong password"));
+            assert!(t.join().is_ok_and(|r| r.is_err()));
+        }
+        // Now even the right password is not looked at, and the caller is told.
+        let (mut c, h) = loopback_pair();
+        let t = host_with(h, test_key(2), logins.clone(), "9.9.9.9:6");
+        let r = controller_handshake(&mut c, "ctrl", &test_key(1), b"right", None);
+        assert!(denied_with(r, "too many wrong passwords"));
+        assert!(t.join().is_ok_and(|r| denied_with(r, "login locked")));
+        // Another address still gets in.
+        let (mut c, h) = loopback_pair();
+        let t = host_with(h, test_key(2), logins, "8.8.8.8:1");
+        assert!(controller_handshake(&mut c, "ctrl", &test_key(1), b"right", None).is_ok());
+        assert!(t.join().is_ok_and(|r| r.is_ok()));
     }
 }

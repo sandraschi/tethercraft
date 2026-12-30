@@ -107,11 +107,78 @@ pub fn fingerprint_words(pubkey: &[u8; 32]) -> Vec<String> {
     fp_words(pubkey)
 }
 
-fn confirm_of(key: &[u8]) -> String {
+// Mirrors tethercraft-net::session (not WASM-safe); the interop tests below keep
+// the two in step.
+
+/// Login exchange version. 2 (TetherCraft 0.20) adds the device-key proof;
+/// a peer without it is refused, because its identity would be a mere claim.
+const HANDSHAKE_VERSION: u32 = 2;
+const ROLE_CONTROLLER: &str = "controller";
+const ROLE_HOST: &str = "host";
+
+/// Hash of everything both sides said, plus the shared password key. Each
+/// field is length-prefixed so no two exchanges can hash alike.
+fn handshake_transcript(
+    ctrl: (&str, &[u8; 32]),
+    host: (&str, &[u8; 32]),
+    msg_a: &[u8],
+    msg_b: &[u8],
+    pake_key: &[u8],
+) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"tethercraft-session-confirm");
-    h.update(key);
-    hex::encode(&h.finalize()[..16])
+    h.update(b"tethercraft-handshake-v2");
+    for part in [
+        ctrl.0.as_bytes(),
+        ctrl.1.as_slice(),
+        host.0.as_bytes(),
+        host.1.as_slice(),
+        msg_a,
+        msg_b,
+        pake_key,
+    ] {
+        h.update((part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    h.finalize().into()
+}
+
+/// Password proof of one side. The role is part of it, so a proof cannot be
+/// sent back to the side it came from.
+fn confirm_of(role: &str, transcript: &[u8; 32]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"tethercraft-session-confirm-v2:");
+    h.update(role.as_bytes());
+    h.update(transcript);
+    hex::encode(h.finalize())
+}
+
+fn identity_message(role: &str, transcript: &[u8; 32]) -> Vec<u8> {
+    let mut m = b"tethercraft-device-proof-v2:".to_vec();
+    m.extend_from_slice(role.as_bytes());
+    m.extend_from_slice(transcript);
+    m
+}
+
+/// Device-key proof: only the holder of the private key can make this, and it
+/// is valid for this one exchange only.
+fn sign_identity(signing: &SigningKey, role: &str, transcript: &[u8; 32]) -> String {
+    use ed25519_dalek::Signer;
+    hex::encode(signing.sign(&identity_message(role, transcript)).to_bytes())
+}
+
+fn verify_identity(
+    key: &ed25519_dalek::VerifyingKey,
+    role: &str,
+    transcript: &[u8; 32],
+    signature_hex: &str,
+) -> Result<(), TetherError> {
+    let denied = || TetherError::Denied(format!("the {role} could not prove its identity"));
+    let sig = hex::decode(signature_hex)
+        .ok()
+        .and_then(|b| ed25519_dalek::Signature::from_slice(&b).ok())
+        .ok_or_else(denied)?;
+    key.verify_strict(&identity_message(role, transcript), &sig)
+        .map_err(|_| denied())
 }
 
 fn derive_keys(pake_key: &[u8], ctrl_pub: &[u8; 32], host_pub: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
@@ -145,6 +212,8 @@ fn parse_json<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Tethe
 struct Hello {
     id: String,
     key_hex: String,
+    #[serde(default)]
+    version: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -152,6 +221,8 @@ struct Welcome {
     id: String,
     key_hex: String,
     words: Vec<String>,
+    #[serde(default)]
+    version: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -162,6 +233,8 @@ struct PakeMsg {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Proof {
     confirm_hex: String,
+    #[serde(default)]
+    signature_hex: String,
     #[serde(default)]
     totp_code: Option<String>,
 }
@@ -205,6 +278,7 @@ pub struct WebHandshake {
     pake: Option<spake2::Spake2<spake2::Ed25519Group>>,
     pake_msg: Vec<u8>,
     pake_key: Vec<u8>,
+    transcript: [u8; 32],
     host_key: Option<[u8; 32]>,
     host_id: String,
     host_words: Vec<String>,
@@ -238,6 +312,7 @@ impl WebHandshake {
             pake: None,
             pake_msg: Vec::new(),
             pake_key: Vec::new(),
+            transcript: [0u8; 32],
             host_key: None,
             host_id: String::new(),
             host_words: Vec::new(),
@@ -258,6 +333,7 @@ impl WebHandshake {
         let hello = Hello {
             id: self.my_id.clone(),
             key_hex: hex::encode(self.my_pub),
+            version: HANDSHAKE_VERSION,
         };
         let env = Envelope::new(MessageKind::PairingHello, self.my_pub, json_bytes(&hello)?);
         self.stage = Stage::AwaitWelcome;
@@ -279,6 +355,11 @@ impl WebHandshake {
         let welcome: Welcome = parse_json(&env.payload)?;
         if welcome.id.is_empty() || welcome.words.is_empty() {
             return Err(TetherError::Invalid("bad welcome".to_string()));
+        }
+        if welcome.version < HANDSHAKE_VERSION {
+            return Err(TetherError::Denied(
+                "the host runs a TetherCraft older than 0.20: update it".to_string(),
+            ));
         }
         let raw = hex::decode(&welcome.key_hex)
             .map_err(|_| TetherError::Invalid("bad host key hex".to_string()))?;
@@ -340,12 +421,22 @@ impl WebHandshake {
             .finish(&peer_msg)
             .map_err(|e| TetherError::Invalid(format!("pake finish: {e:?}")))?;
         self.pake_key = key;
-        let confirm = confirm_of(&self.pake_key);
+        let host_key = self
+            .host_key
+            .ok_or_else(|| TetherError::Invalid("host key missing".to_string()))?;
+        self.transcript = handshake_transcript(
+            (&self.my_id, &self.my_pub),
+            (&self.host_id, &host_key),
+            &self.pake_msg,
+            &peer_msg,
+            &self.pake_key,
+        );
         let env = Envelope::new(
             MessageKind::OtpProof,
             self.my_pub,
             json_bytes(&Proof {
-                confirm_hex: confirm,
+                confirm_hex: confirm_of(ROLE_CONTROLLER, &self.transcript),
+                signature_hex: sign_identity(&self.signing, ROLE_CONTROLLER, &self.transcript),
                 totp_code: None,
             })?,
         );
@@ -366,8 +457,7 @@ impl WebHandshake {
             )));
         }
         let proof: Proof = parse_json(&env.payload)?;
-        let mine = confirm_of(&self.pake_key);
-        if proof.confirm_hex != mine {
+        if proof.confirm_hex != confirm_of(ROLE_HOST, &self.transcript) {
             self.stage = Stage::Failed;
             return Err(TetherError::Denied(
                 "session key mismatch (wrong password?)".to_string(),
@@ -376,6 +466,12 @@ impl WebHandshake {
         let host_key = self
             .host_key
             .ok_or_else(|| TetherError::Invalid("host key missing".to_string()))?;
+        let owner = ed25519_dalek::VerifyingKey::from_bytes(&host_key)
+            .map_err(|_| TetherError::Invalid("bad host key".to_string()))?;
+        if let Err(e) = verify_identity(&owner, ROLE_HOST, &self.transcript, &proof.signature_hex) {
+            self.stage = Stage::Failed;
+            return Err(e);
+        }
         let (c2h, h2c) = derive_keys(&self.pake_key, &self.my_pub, &host_key);
         self.stage = Stage::AwaitStart;
         Ok(WebKeys {
@@ -828,6 +924,7 @@ mod tests {
             json_bytes(&Welcome {
                 id: "host-1".to_string(),
                 key_hex: hex::encode([2u8; 32]),
+                version: HANDSHAKE_VERSION,
                 words: vec!["a".to_string(); 8],
             })
             .unwrap_or_default(),
@@ -911,7 +1008,7 @@ mod tests {
                 .unwrap_or_else(|_| std::process::exit(152));
             let mut stream = tethercraft_net::session::SessionStream::new(sock)
                 .unwrap_or_else(|_| std::process::exit(153));
-            let mut limiter = tethercraft_net::LoginRateLimiter::new(5, 60);
+            let limiter = tethercraft_net::LoginRateLimiter::new(5, 60);
             tethercraft_net::session::host_handshake(
                 &mut stream,
                 &host_key,
@@ -924,7 +1021,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )
         });
 

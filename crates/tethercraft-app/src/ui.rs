@@ -428,6 +428,9 @@ pub enum BookAction {
         id: String,
         tier: String,
     },
+    /// Stranger to trusted helper. Err carries what to tell the user while the
+    /// 24 hour wait is running.
+    Promote(String),
 }
 
 pub type BookCallback = Box<dyn Fn(BookAction) -> Result<(), String>>;
@@ -704,7 +707,7 @@ pub fn connect_live_pinned(
     use tethercraft_net::session::{self, SessionStream};
     use tethercraft_proto::{Envelope, MessageKind};
 
-    let signing = tethercraft_net::generate_device_key()?;
+    let signing = tethercraft_net::device_identity()?;
     let mut sess = match via {
         Some(server) => {
             let expected = expected_host_key.ok_or_else(|| {
@@ -723,7 +726,7 @@ pub fn connect_live_pinned(
     };
     let auth = session::controller_handshake(
         &mut sess,
-        "controller",
+        &tethercraft_net::device_name(),
         &signing,
         password,
         expected_host_key,
@@ -2407,11 +2410,21 @@ impl ControllerUi {
             _ => return,
         };
         if let Some(cb) = &self.on_book {
-            if let Err(e) = cb(BookAction::SetTier {
-                id: peer_id.to_string(),
-                tier: next.to_string(),
-            }) {
-                self.push_audit(&format!("tier update failed: {e}"));
+            let first_step = cur == "stranger";
+            let action = if first_step {
+                BookAction::Promote(peer_id.to_string())
+            } else {
+                BookAction::SetTier {
+                    id: peer_id.to_string(),
+                    tier: next.to_string(),
+                }
+            };
+            if let Err(e) = cb(action) {
+                if first_step {
+                    self.push_audit(&e);
+                } else {
+                    self.push_audit(&format!("tier update failed: {e}"));
+                }
                 return;
             }
         }

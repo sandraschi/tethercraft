@@ -387,7 +387,7 @@ pub fn run_host_service(
     stop: Arc<AtomicBool>,
 ) -> Result<(), TetherError> {
     let params = resolve_from_file(config_path)?;
-    let (signing, fresh) = tethercraft_host::serve::load_or_create_identity(&params.identity_file)?;
+    let (signing, fresh) = tethercraft_net::load_or_create_identity(&params.identity_file)?;
     let pubkey = tethercraft_net::public_key_bytes(&signing);
     let id = hex::encode(pubkey);
     let words = tethercraft_net::fingerprint_words(&pubkey).join(" ");
@@ -433,6 +433,7 @@ pub fn run_host_service(
         young_install: false,
         events: None,
         totp_secret: None,
+        logins: Default::default(),
     };
     if json {
         println!(

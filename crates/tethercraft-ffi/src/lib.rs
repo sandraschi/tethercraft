@@ -399,7 +399,7 @@ mod tests {
         let srv = std::thread::spawn(move || -> Result<(), TetherError> {
             let qs = listener.accept()?;
             let mut h = SessionStream::from_quic(qs)?;
-            let mut limiter = LoginRateLimiter::new(5, 60);
+            let limiter = LoginRateLimiter::new(5, 60);
             let _auth = session::host_handshake(
                 &mut h,
                 &host_key,
@@ -412,7 +412,7 @@ mod tests {
                     approve: None,
                     keyboard_layout: None,
                 },
-                &mut limiter,
+                &limiter,
             )?;
             let nal = session::encode_frame_h264(1920, 1080, &[0x00, 0x00, 0x00, 0x01, 0x65])?;
             h.send_envelope(&Envelope::new(MessageKind::FrameH264, [0u8; 32], nal))?;

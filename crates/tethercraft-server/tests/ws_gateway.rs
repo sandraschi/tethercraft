@@ -65,7 +65,7 @@ fn ws_client_reaches_host_session() {
                 return false;
             }
         };
-        let mut limiter = tethercraft_net::LoginRateLimiter::new(5, 60);
+        let limiter = tethercraft_net::LoginRateLimiter::new(5, 60);
         let res = tethercraft_net::session::host_handshake(
             &mut stream,
             &host_key,
@@ -78,7 +78,7 @@ fn ws_client_reaches_host_session() {
                 approve: None,
                 keyboard_layout: None,
             },
-            &mut limiter,
+            &limiter,
         );
         if let Err(e) = &res {
             eprintln!("test host: handshake failed: {e}");

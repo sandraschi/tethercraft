@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tethercraft_core::TetherError;
-use tethercraft_net::{fingerprint_hex, fingerprint_words, generate_device_key, public_key_bytes};
+use tethercraft_net::{fingerprint_hex, fingerprint_words, public_key_bytes};
 
 /// English-as-key translation: `tl!(loc, "Text")` is the locale's text, or
 /// the English when no row exists. Defined before the `mod` lines because
@@ -614,9 +614,25 @@ fn run_gui(
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
             ui::BookAction::SetTier { id, tier } => store
-                .set_tier(&id, &tier)
-                .map(|_| ())
+                .clear_promotion(&id)
+                .and_then(|()| store.set_tier(&id, &tier))
                 .map_err(|e| e.to_string()),
+            // Same two steps with a day in between as `book promote`.
+            ui::BookAction::Promote(id) => {
+                match promote_step(&store, &id, chrono::Utc::now()).map_err(|e| e.to_string())? {
+                    PromoteOutcome::Promoted => Ok(()),
+                    PromoteOutcome::Started(at) => Err(format!(
+                        "{id}: promotion started. Click Promote again after {} to confirm.",
+                        (at + chrono::Duration::seconds(tethercraft_core::PROMOTION_COOLDOWN_SECS))
+                            .with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M")
+                    )),
+                    PromoteOutcome::Waiting { secs_left } => Err(format!(
+                        "{id}: the 24 hour wait is not over, about {} h left.",
+                        secs_left / 3600 + 1
+                    )),
+                }
+            }
         }
     }));
     app.tofu_notice = tofu;
@@ -896,7 +912,7 @@ fn live_session(
 ) -> Result<LiveSession, TetherError> {
     let (addr, expected) = peer_addr_key(peer)?;
     let had_pin = expected.is_some();
-    let signing = tethercraft_net::generate_device_key()?;
+    let signing = tethercraft_net::device_identity()?;
     let mut sess = match via {
         Some(server) => {
             let exp = expected.ok_or_else(|| {
@@ -931,7 +947,7 @@ fn live_session(
     };
     let auth = tethercraft_net::session::controller_handshake(
         &mut sess,
-        "tethercraft-cli",
+        &tethercraft_net::device_name(),
         &signing,
         password,
         expected,
@@ -1257,12 +1273,11 @@ fn run() -> Result<(), TetherError> {
             }
         },
         Cmd::Id => {
-            let key = generate_device_key()?;
+            let key = tethercraft_net::device_identity()?;
             let pk = public_key_bytes(&key);
             let hexk = hex::encode(pk);
             let words = fingerprint_words(&pk).join(" ");
             let fp = fingerprint_hex(&pk);
-            // Note: fresh key shown per call until identity persistence lands.
             print_out(
                 cli.json,
                 format!("id {hexk}\nfingerprint {fp}\nwords: {words}"),
@@ -2359,7 +2374,7 @@ fn run() -> Result<(), TetherError> {
             };
             let (signing, fresh) = match &injected {
                 Some((_, key, _)) => (ed25519_dalek::SigningKey::from_bytes(key), false),
-                None => tethercraft_host::serve::load_or_create_identity(&id_path)?,
+                None => tethercraft_net::load_or_create_identity(&id_path)?,
             };
             let pubkey = tethercraft_net::public_key_bytes(&signing);
             let id = hex::encode(pubkey);
@@ -2418,6 +2433,7 @@ fn run() -> Result<(), TetherError> {
                 young_install,
                 events: (!no_ui).then_some(event_tx),
                 totp_secret,
+                logins: Default::default(),
             };
             print_out(
                 cli.json,
