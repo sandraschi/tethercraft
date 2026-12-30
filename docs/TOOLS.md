@@ -2,7 +2,8 @@
 
 Running `tethercraft` with no subcommand opens the controller window
 (same as `tethercraft gui`): that is what double-click, `start.bat`, and
-shortcuts execute. Clicking Connect (or double-clicking a peer card) opens the
+shortcuts execute. `tethercraft gui --welcome` opens it with the welcome screen, also after
+that was switched off. Clicking Connect (or double-clicking a peer card) opens the
 in-window dial modal with masked password prompt, optional `--via` relay, and
 in-window TOFU banner on first contact.
 

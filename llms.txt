@@ -11,7 +11,7 @@ see llms-full.txt.
 
 ## Start here
 
-- [README.md](README.md): what it is, downloads, comparison with RustDesk
+- [README.md](README.md): what it is, what works, download, first steps
 - [HELP.md](HELP.md): Get Started, Usage (window, CLI, MCP), Tips, Pitfalls & Safety
 - [INSTALL.md](INSTALL.md): installer, portable exe, building from source
 - [docs/PRD.md](docs/PRD.md): what it is for (Part 1) and the engineering spec (Part 2);

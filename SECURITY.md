@@ -34,7 +34,13 @@ Only the latest release and `main` receive fixes.
 ## Known limits
 
 - The onboarding answer is stored in a plain file in the user's profile. A program already running
-  as that user can write it. The gate stops a caller who dictates a command line; it does not stop
-  malware that is already on the PC.
+  as that user can write it. The gate puts a clear question and a 20-second wait in the way of a caller; it cannot stop a
+  caller who talks somebody through writing that file, or malware that is already on the PC.
+- Repeated wrong passwords are not slowed down reliably. Use a long password and do not open the port to the
+  internet.
+- Visitors are not recognised when they return, and the check of who they are is not finished. Do not promote
+  anybody to trusted helper yet.
+- The two-factor code cannot be entered in any TetherCraft client yet; a host that asks for it admits nobody.
+- There has been no outside security review.
 - Release binaries are not code-signed yet.
 - There is no fuzzing in CI yet; the parsers have unit tests for malformed input only.

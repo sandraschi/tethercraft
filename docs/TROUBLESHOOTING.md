@@ -1,5 +1,11 @@
 # Troubleshooting
 
+## The remote picture is plain grey
+
+The scam protection on the host covers it. Either a banking or password window is in front there, or the risk
+score of a stranger session got too high. The second always happens when both ends run on one fresh PC, because
+TetherCraft itself is in front. On the host panel, click **I know this person, continue** if you do know them.
+
 ## Wrong password
 
 The host rate-limits logins: wait and retry. Check the password file for a

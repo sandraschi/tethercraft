@@ -33,6 +33,13 @@ Keyboard Shortcuts is grouped and filterable. About lists the version,
 platform, licence and where the settings, address book and host service
 config live.
 
+## Welcome screen
+
+Shown at the start, after the safety question has been answered: three cards (Find PCs on this network, Add a PC
+by address, Share this PC), and three pills that say whether this PC may be shared, how many PCs the address book
+holds, and whether Tailscale is installed. Escape or Go to the Board closes it. Untick "Show this welcome screen on
+startup" to skip it; Help > Welcome Screen... or `tethercraft gui --welcome` brings it back.
+
 ## Board: the peer kanban
 
 One card per address-book peer, grouped into Ready to connect, First

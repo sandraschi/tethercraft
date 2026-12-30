@@ -166,3 +166,25 @@ memory. The point is to separate real gaps from wishful thinking.
 Choose TetherCraft for policy, receipts, agent automation and tailnet-first
 operations. Do not claim RustDesk "cannot" do things it can bolt on; claim what
 it has not chosen to do.
+
+### The short answer, as it stood in the README until 0.19.0
+
+RustDesk is mature, Rust, FOSS and popular. Checked against its current docs and
+repos (2026-12-12): it has command-line flags but no JSON automation contract
+(and an open issue about `--option` silently rewriting config), **no upstream
+MCP** (a proposal plus third-party servers, including
+`sandraschi/rustdesk-mcp`), no AI, Tailscale only via the manual Security >
+Direct IP setting, and an AGPL-3.0 licence. Its relay model is a free public
+relay plus a proprietary Server Pro for management.
+
+TetherCraft is different where it matters: every action is a CLI verb and an
+MCP tool with `--json` and confirm gates, it stays MIT/Apache, it has
+per-capability policy and audit attribution (signed receipts planned), it can
+run a local model for assistance without ever giving that model control, and
+tailnet is a first-class path (`tethercraft tailnet`, one-click connect, install
+probe) instead of a checkbox.
+
+It is not more mature. RustDesk wins on codecs, mobile, NAT and polish today.
+Choose TetherCraft for policy, automation and tailnet-first operations, not
+because RustDesk "cannot" do something it has not chosen to do. The full comparison
+with sources is above.

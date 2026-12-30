@@ -106,3 +106,17 @@ Multi-monitor switch, scaling modes and quality presets, remote cursor shapes, c
 - **Web client**: a whole second frontend stack (WASM plus WebSocket transport).
 - **Linux/macOS host, Android/iOS**: new capture and input backends per OS, Tier 3-5 scope.
 - **Web console, OIDC/LDAP, device groups, custom client generator**: product-and-service scope, against the self-hosted single-binary philosophy until someone charters it.
+
+## What is in the app, in one paragraph
+
+Moved here from the README on 2026-12-30. "Live" means built and tested in the project; what was tried between two
+programs is in the README status table.
+
+Pure-Rust remote desktop: one `tethercraft.exe` for GUI, CLI, host, and relay server, plus a confirm-gated MCP bridge for agents. Native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions, no driver, no cloud account.
+
+- **See the other PC** in a peer kanban (Ready / First contact / Needs an address) with Board `Scan LAN` + `Wake (WoL)`, full Address Book CRUD, simultaneous **Multi-Session Tabs**, live Session toolbar (transport/RTT badge, monitor switcher, `Quality: Best | Balanced | Low`, audio mute, `Auto Clip` + PNG image clipboard, two-pane 256 MiB streaming File Manager, interactive Windows ConPTY `Terminal` dock, zoom), and skins/backdrops.
+- **Stream fast** over dual-stack TCP or **QUIC/UDP** (`quic://`) with zero-copy WGC -> D3D11 VideoProcessor -> hardware H.264 MFT (NVENC/AMF/QSV, automatic OpenH264 fallback) and live WASAPI system audio compressed 4:1 via IMA-ADPCM into single QUIC datagrams.
+- **Control it** with keyboard, On-Screen Keyboard, switchable `Mouse | Touch | Trackpad | Gaming` (relative mouse) pointer modes, bidirectional text + PNG image clipboard, streaming files, ConPTY terminal, tunnels, power, health probe, and bidirectional chat - every action permission-gated, IP/CIDR-allowlistable (`--allow-ip`), and audited.
+- **Reach it anywhere** over LAN, Tailscale, or the self-hosted E2E relay (`--via`).
+
+Live since `v0.18.0`: 13-crate workspace with dual-stack TCP + QUIC/UDP E2E-encrypted sessions, zero-copy WGC -> D3D11 -> NVENC/AMF/QSV hardware H.264 (with vendored OpenH264 fallback, 32.5 fps 1080p loopback measured), live WASAPI system audio (4:1 IMA-ADPCM in QUIC datagrams), multi-monitor switching, live `Quality: Best | Balanced | Low` presets, simultaneous Multi-Session Tabs, interactive Windows ConPTY remote terminal, switchable `Mouse | Touch | Trackpad | Gaming` (relative mouse) pointer modes + On-Screen Keyboard, bidirectional text (`Auto Clip`) and PNG image clipboard (`Send Img`), two-pane 256 MiB streaming File Manager, Board `Scan LAN` (UDP 21121) + Wake-on-LAN, bidirectional Host <-> Controller chat, pre-handshake `--allow-ip` IP/CIDR allowlist, RFC 6238 TOTP CLI (`tethercraft totp`), `tethercraft-ffi` C-ABI staticlib for iPadOS/iOS, Windows host service, relay with one-time-token pairing, and stateful MCP. UI translated (en, de, fr, es, ja, ko, zh) with a Language menu, top button bar or sidebar navigation, Dashboard hero and KPIs, Logs and Tools pages, a Tailnet page, and a floating session HUD. Honest gaps: two-machine LAN glass-to-glass bench, logon-screen/UAC flows (need a Winlogon helper - see [docs/FEATURES.md](docs/FEATURES.md)), and Tier 5 gamepad passthrough. Measured numbers: [docs/BENCH.md](docs/BENCH.md).
