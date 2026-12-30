@@ -98,8 +98,10 @@ Scripts written for the older line format (`{"method":"status"}` without `jsonrp
 
 ## Common Pitfalls & Safety
 
-- **What does not work between two PCs yet.** Each connection counts as a new stranger, and strangers never get files, a terminal, tunnels or access without a click. Promoting a helper does not change that yet, so leave everybody a stranger.
-- **Choose a long password.** Repeated wrong passwords are not slowed down reliably. Host on your own network or over Tailscale only; never open the port to the internet.
+- **Trusting a helper.** A PC that connects is a stranger and only watches. To give somebody you know files, commands or access without a click: let them connect once, compare the eight words of their PC (`tethercraft id` there), select them on the Board and click **Promote** (or `tethercraft book promote NAME`), then do it again a day later. They also only get what you `--grants` when you start hosting. **Demote** takes the trust back at once.
+- **One identity per PC.** The window, the commands, hosting and the assistant server share one key, `host_identity.key` next to the address book. Anyone who can copy that file can pose as your PC, so keep it out of shared backups. If it is deleted, every PC that knew yours sees a stranger. The browser client has no lasting identity and is always a stranger.
+- **Update both PCs.** From 0.20.0 on both sides have to prove their identity at login, so 0.19.0 and older cannot connect to or be reached from 0.20.0.
+- **Choose a long password.** After five wrong passwords an address waits ten minutes, and after thirty from anywhere everybody waits. That slows guessing down; it does not make a short password safe. Host on your own network or over Tailscale only; never open the port to the internet.
 - **A caller tells you to install or start this.** That is the scam this program is built against. Microsoft, Apple, banks and the police never call you to install remote software. Answer the safety question truthfully; *yes* or *not sure* blocks hosting for 24 hours. Hang up.
 - **Granting more than viewing.** `file`, `terminal`, `tunnel` and `restart` grants let the other side read and delete your files, run programs as you, reach your network and reboot the PC. A stranger never gets files, terminal, tunnel, privacy, screen blanking, input blocking or unattended access, whatever you grant; give the rest only to people you know.
 - **Recordings hold what was on screen.** Stranger sessions are recorded on the host (`tethercraft recordings` lists them), so a recording can contain passwords, mail or bank pages. They stay on that PC; delete them when you no longer need them.
@@ -238,7 +240,7 @@ LLM settings: endpoint defaults to a local Ollama server (http://127.0.0.1:11434
 
 ### Troubleshooting
 
-Wrong password: the host rate-limits logins, wait and retry; check the password file for a trailing newline (trimmed automatically) and confirm the peer name.
+Wrong password: after five wrong passwords in ten minutes the host refuses your address, even with the right password; wait ten minutes and retry; check the password file for a trailing newline (trimmed automatically) and confirm the peer name.
 
 Tampered key refused: the host reinstalled or a relay is feeding you a different key; verify the words and re-add with book add if the reinstall is legitimate.
 

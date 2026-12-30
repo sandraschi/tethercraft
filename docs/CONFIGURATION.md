@@ -12,12 +12,12 @@ a trailing newline is trimmed. Empty password is refused. The service reads
 | Item | Location |
 |---|---|
 | Address book + audit (`store.sqlite3`) | `%LOCALAPPDATA%\tethercraft\` |
-| Host identity key (`host_identity.key`) | Next to the store by default, `--identity-file` overrides |
+| This PC's identity key (`host_identity.key`), for hosting and connecting | Next to the store; `--identity-file` overrides it for `host` |
 | R1 onboarding marker (`onboarding.txt`) | Next to the store |
 | Service config (`host.json`) | `%PROGRAMDATA%\TetherCraft\` |
 | GUI peer board | Reads the store on launch; cards show id, alias, addr, tier, key state |
 
-First host run generates an identity and prints fingerprint words; first
+The first connection or host run generates an identity and prints fingerprint words; first
 controller connect records the host key loudly (TOFU). Reinstalls change the
 key: verify out of band, then re-add with `book add`.
 

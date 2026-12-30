@@ -9,7 +9,7 @@ The current release is on the [release page](https://github.com/sandraschi/tethe
 Download `tethercraft-<version>-setup.exe` from the release page and run it. It installs for your user only
 (`%LOCALAPPDATA%\Programs\TetherCraft`), adds a Start menu entry and an uninstaller, and needs no admin rights.
 It is not signed, so Windows shows a warning: **More info**, then **Run anyway**. It does not add the folder to
-PATH; in a terminal, change to that folder first. Version 0.19.0 needs the Visual C++ runtime, later ones do not.
+PATH; in a terminal, change to that folder first.
 
 ## The one-liner (any Windows PC)
 
@@ -45,8 +45,8 @@ the window; `.\start.ps1 -Smoke` proves the build with a CLI status check.
 
 ## Host this PC (the one being controlled)
 
-Today every visitor needs somebody at this PC who clicks **Allow**, and files, terminal and access without a
-click do not work between two PCs yet, whatever is granted ([SECURITY.md](SECURITY.md)).
+A new visitor needs somebody at this PC who clicks **Allow** and can only watch. Files, commands and access
+without a click are for trusted helpers; how to make somebody one is in [HELP.md](HELP.md#common-pitfalls--safety).
 
 Same exe, host mode. Console host first (keep the window open):
 

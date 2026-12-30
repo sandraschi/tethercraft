@@ -147,7 +147,7 @@ the already-encrypted session stream and cannot read it.
 | Item | Location |
 |---|---|
 | Address book and audit (`store.sqlite3`) | `%LOCALAPPDATA%\tethercraft\` |
-| Host identity key (`host_identity.key`) | next to the store; `--identity-file` overrides |
+| This PC's identity key (`host_identity.key`), used for hosting and connecting | next to the store; `--identity-file` overrides it for `host` |
 | R1 answer (`onboarding.txt`) | next to the store |
 | Window settings (`ui.json`) | next to the store |
 | Service config (`host.json`) | `%PROGRAMDATA%\TetherCraft\` |

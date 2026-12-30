@@ -8,7 +8,9 @@ TetherCraft itself is in front. On the host panel, click **I know this person, c
 
 ## Wrong password
 
-The host rate-limits logins: wait and retry. Check the password file for a
+After five wrong passwords in ten minutes the host refuses your address, even with the right
+password: wait ten minutes and retry. "older than 0.20", or "failed to fill whole buffer" from an
+old TetherCraft, means one PC needs an update. Check the password file for a
 trailing newline (trimmed automatically) and confirm the peer name. The
 password never appears on the command line or in logs.
 

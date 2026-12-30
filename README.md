@@ -27,7 +27,7 @@ No account, no company server in between, and rules that make it a bad tool for 
 
 ## Status
 
-Version 0.19.0, early software. The table says what was really tried, last on 2026-12-30 with two TetherCraft
+Version 0.20.0, early software. The table says what was really tried, last on 2026-12-31 with several TetherCraft
 programs on one fresh Windows 11. A test between two separate PCs is still to come.
 
 | Feature | State |
@@ -37,7 +37,8 @@ programs on one fresh Windows 11. A test between two separate PCs is still to co
 | Finding PCs on the local network, address book, pinned keys with eight words to compare | Implemented |
 | Safety question, visitor approval, recording of strangers, covered picture | Implemented |
 | Sound from the other PC, clipboard pictures, switching monitors | Implemented, so far covered by the project's own tests only |
-| File transfer, terminal, tunnels, access without a click on the host | Partial: built and tested alone, **not usable between two PCs yet** (see below) |
+| Recognising a trusted helper on return; file transfer, commands and access without a click for them | Implemented |
+| Tunnels, folder sync, terminal window | Implemented, so far covered by the project's own tests only |
 | Two-factor code at login | Partial: the host can ask for it, but no TetherCraft window or command can answer yet |
 | Own relay server for PCs behind a router | Partial: works, but you run it yourself; there is no public one |
 | Starting to share from the window | Planned: today it takes one command in a terminal |
@@ -45,11 +46,11 @@ programs on one fresh Windows 11. A test between two separate PCs is still to co
 
 **Please know before you rely on it:**
 
-- **Returning helpers are not recognised.** Every connection counts as a stranger, and strangers never get
-  files, a terminal or unattended access. Promoting somebody to trusted helper therefore brings nothing yet;
-  leave it.
-- **Repeated wrong passwords are not slowed down reliably.** Use a long password, stay on your own network or
-  Tailscale, and do not open the port to the internet.
+- **Both PCs need 0.20.0 or newer.** Older versions cannot prove which PC they are and are refused.
+- **A trusted helper can do a lot.** Files, commands and access without a click work for them if you grant it, so
+  promote only somebody you know. Promotion takes a day, on purpose; Demote takes it back at once.
+- **Use a long password** and do not open the port to the internet. After five wrong passwords an address has to
+  wait ten minutes, but that does not make a short password a good one.
 - No outside security review has been done. Known limits: [SECURITY.md](SECURITY.md).
 - The program is not signed, so Windows shows a warning.
 
@@ -59,8 +60,7 @@ More detail: [feature matrix](docs/FEATURES.md), [measurements](docs/BENCH.md), 
 
 **Windows 11:** download the `setup.exe` from the
 [release page](https://github.com/sandraschi/tethercraft/releases/latest) and run it. It needs no admin rights.
-At the warning choose **More info**, then **Run anyway**. Version 0.19.0 also needs Microsoft's Visual C++
-runtime, which most PCs have; the next release does not.
+At the warning choose **More info**, then **Run anyway**.
 
 The release page also has a portable zip, the single programs and checksums. The one-line install, building
 from source and the Windows service are in [INSTALL.md](INSTALL.md).
@@ -121,7 +121,7 @@ with a comparison with other programs; the seven safety rules are in the
 | For | Read |
 |---|---|
 | Using it | [HELP.md](HELP.md), [window guide](docs/GUI.md), [all commands](docs/TOOLS.md), [settings](docs/CONFIGURATION.md), [troubleshooting](docs/TROUBLESHOOTING.md) |
-| Reading offline | Owner's manual 0.19.0 as [EPUB](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.epub) or [PDF](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.pdf) |
+| Reading offline | Owner's manual 0.20.0 as [EPUB](https://github.com/sandraschi/tethercraft/releases/download/v0.20.0/tethercraft-manual-v0.20.0.epub) or [PDF](https://github.com/sandraschi/tethercraft/releases/download/v0.20.0/tethercraft-manual-v0.20.0.pdf) |
 | Deciding | [use cases](docs/USE_CASES.md), [threat model](docs/THREAT_MODEL.md), [security](SECURITY.md), [comparison](docs/COMPETITIVE_ANALYSIS.md) |
 | Developing | [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md), [game streaming plan](docs/GAME_STREAMING.md), [all documents](docs/README.md) |
 
