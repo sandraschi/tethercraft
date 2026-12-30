@@ -1,95 +1,136 @@
 # TetherCraft
 
+**See and help your own PCs, and those of people you trust**, directly and encrypted, in pure Rust.
+No account, no company server in between, and rules that make it a bad tool for phone scammers.
+
+**[Download for Windows](https://github.com/sandraschi/tethercraft/releases/latest)** | [First steps](#first-steps) | [What works and what does not yet](#status)
+
 ![Tether the robot mascot: a teal cartoon robot holding a glowing tether cable plugged into a monitor](docs/assets/mascot.webp)
 
-> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.pdf) ([source files](docs/booklet/)).
+> **Did somebody on the phone tell you to install this? Hang up.** Microsoft, banks and the police never do
+> that. TetherCraft asks this question at the first start, and *yes* or *not sure* keeps your PC closed.
 
-> Tell Claude, Cursor, Antigravity, or OpenCode: **install tethercraft from github sandraschi.**
+![The welcome screen: find PCs on this network, add a PC by address, share this PC](docs/screenshots/welcome.png)
 
-Pure-Rust remote desktop: one `tethercraft.exe` for GUI, CLI, host, and relay server, plus a confirm-gated MCP bridge for agents. Native protocol, SPAKE2 login, pinned host keys, E2E-encrypted sessions, host-enforced permissions, no driver, no cloud account.
+## What you can do
 
-- **See the other PC** in a RustDesk-style peer kanban (Ready / First contact / Needs an address) with Board `Scan LAN` + `Wake (WoL)`, full Address Book CRUD, simultaneous **Multi-Session Tabs**, live Session toolbar (transport/RTT badge, monitor switcher, `Quality: Best | Balanced | Low`, audio mute, `Auto Clip` + PNG image clipboard, two-pane 256 MiB streaming File Manager, interactive Windows ConPTY `Terminal` dock, zoom), and skins/backdrops.
-- **Stream fast** over dual-stack TCP or **QUIC/UDP** (`quic://`) with zero-copy WGC -> D3D11 VideoProcessor -> hardware H.264 MFT (NVENC/AMF/QSV, automatic OpenH264 fallback) and live WASAPI system audio compressed 4:1 via IMA-ADPCM into single QUIC datagrams.
-- **Control it** with keyboard, On-Screen Keyboard, switchable `Mouse | Touch | Trackpad | Gaming` (relative mouse) pointer modes, bidirectional text + PNG image clipboard, streaming files, ConPTY terminal, tunnels, power, health probe, and bidirectional chat - every action permission-gated, IP/CIDR-allowlistable (`--allow-ip`), and audited.
-- **Reach it anywhere** over LAN, Tailscale, or the self-hosted E2E relay (`--via`).
+- **See the other screen and use it** - live picture, mouse, keyboard, several monitors, several PCs in tabs.
+- **Copy and paste between PCs** - clipboard text and pictures.
+- **Find your PCs** - search the local network, list the PCs in your Tailscale network, wake a sleeping one.
+- **Stay in charge while sharing** - every visitor needs your password and your click on **Allow**, gets only
+  what you granted, and is thrown out with one button.
+- **Be protected from scams** - strangers can only watch unless you grant more, never get files or a terminal,
+  are recorded on your own PC and leave after 30 minutes. The picture is covered while a known banking or
+  password window is in front.
+- **Run it from the command line or an AI assistant** - every function is also a command with JSON output, and
+  an MCP server with 30 tools asks for confirmation before it changes anything.
 
-## Install (one command, no checkout, no toolchain)
+## Status
 
-Needs nothing but Windows PowerShell (no `gh`, no login, no toolchain):
+Version 0.19.0, early software. The table says what was really tried, last on 2026-12-30 with two TetherCraft
+programs on one fresh Windows 11. A test between two separate PCs is still to come.
 
-```powershell
-$script = "$env:TEMP\tethercraft-install.ps1"
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/sandraschi/tethercraft/main/scripts/install-from-release.ps1 -OutFile $script
-powershell -NoProfile -ExecutionPolicy Bypass -File $script
-```
-
-Verifies SHA256, installs per-user (PATH + Start Menu), and prints the host quickstart. Details, source build, and uninstall: [INSTALL.md](INSTALL.md).
-
-## 60-second tour (two ends on one machine)
-
-First start `tethercraft` once with no arguments and answer the safety question in the window. A PC
-that has not answered it does not host, from the window, the command line or the service.
-
-```powershell
-# terminal 1: host with synthetic frames (no GPU needed)
-tethercraft host --port 21120 --password-file pw.txt --grants keyboard --fake-frames
-
-# terminal 2: trust the host, then capture a frame
-tethercraft book add goliath <host-id-hex> --addr 127.0.0.1:21120 --alias Goliath
-tethercraft serve goliath --password-file pw.txt --frames 10 --out frame.ppm
-```
-
-Compare the fingerprint words both ends print: that comparison *is* the trust. Drop `--fake-frames` for live capture, or run `tethercraft` with no args to open the window.
-
-## Status in one paragraph
-
-Live today (`v0.18.0`): 13-crate workspace with dual-stack TCP + QUIC/UDP E2E-encrypted sessions, zero-copy WGC -> D3D11 -> NVENC/AMF/QSV hardware H.264 (with vendored OpenH264 fallback, 32.5 fps 1080p loopback measured), live WASAPI system audio (4:1 IMA-ADPCM in QUIC datagrams), multi-monitor switching, live `Quality: Best | Balanced | Low` presets, simultaneous Multi-Session Tabs, interactive Windows ConPTY remote terminal, switchable `Mouse | Touch | Trackpad | Gaming` (relative mouse) pointer modes + On-Screen Keyboard, bidirectional text (`Auto Clip`) and PNG image clipboard (`Send Img`), two-pane 256 MiB streaming File Manager, Board `Scan LAN` (UDP 21121) + Wake-on-LAN, bidirectional Host <-> Controller chat, pre-handshake `--allow-ip` IP/CIDR allowlist, RFC 6238 TOTP CLI (`tethercraft totp`), `tethercraft-ffi` C-ABI staticlib for iPadOS/iOS, Windows host service, relay with one-time-token pairing, and stateful MCP. UI translated (en, de, fr, es, ja, ko, zh) with a Language menu, top button bar or sidebar navigation, Dashboard hero and KPIs, Logs and Tools pages, a Tailnet page, and a floating session HUD. Honest gaps: two-machine LAN glass-to-glass bench, logon-screen/UAC flows (need a Winlogon helper - see [docs/FEATURES.md](docs/FEATURES.md)), and Tier 5 gamepad passthrough. Measured numbers: [docs/BENCH.md](docs/BENCH.md).
-
-## Why not just RustDesk?
-
-RustDesk is mature, Rust, FOSS and popular. Checked against its current docs and
-repos (2026-12-12): it has command-line flags but no JSON automation contract
-(and an open issue about `--option` silently rewriting config), **no upstream
-MCP** (a proposal plus third-party servers, including
-`sandraschi/rustdesk-mcp`), no AI, Tailscale only via the manual Security >
-Direct IP setting, and an AGPL-3.0 licence. Its relay model is a free public
-relay plus a proprietary Server Pro for management.
-
-TetherCraft is different where it matters: every action is a CLI verb and an
-MCP tool with `--json` and confirm gates, it stays MIT/Apache, it has
-per-capability policy and audit attribution (signed receipts planned), it can
-run a local model for assistance without ever giving that model control, and
-tailnet is a first-class path (`tethercraft tailnet`, one-click connect, install
-probe) instead of a checkbox.
-
-It is not more mature. RustDesk wins on codecs, mobile, NAT and polish today.
-Choose TetherCraft for policy, automation and tailnet-first operations, not
-because RustDesk "cannot" do something it has not chosen to do. Full comparison
-with sources: [docs/COMPETITIVE_ANALYSIS.md](docs/COMPETITIVE_ANALYSIS.md) section 8.
-
-## Where to read next
-
-| Doc | What |
+| Feature | State |
 |---|---|
-| [INSTALL.md](INSTALL.md) | Install, host setup, service, MCP, uninstall |
-| [docs/GUI.md](docs/GUI.md) | Window, menu bar, peer kanban, chat, skins/backdrops, settings, LLM |
-| [docs/TOOLS.md](docs/TOOLS.md) | Every CLI verb with flags and permissions |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Passwords, identity, store, ports, service config |
-| [docs/FEATURES.md](docs/FEATURES.md) | Feature matrix vs PRD, what closed, closing plan, real blockers |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crate map, E2E flow, capture pipeline |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build, gates, commit discipline |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Failure modes and fixes |
-| [HELP.md](HELP.md) | Full operator guide (also inside the app: Help tab) |
-| [skills/tethercraft-remote/SKILL.md](skills/tethercraft-remote/SKILL.md) | Agent skill for driving TetherCraft over MCP |
-| [docs/COMPETITIVE_ANALYSIS.md](docs/COMPETITIVE_ANALYSIS.md) | Why TetherCraft exists, RustDesk story, scam mitigation |
-| [docs/USE_CASES.md](docs/USE_CASES.md) | Supported vs restricted use cases |
-| [docs/GAME_STREAMING.md](docs/GAME_STREAMING.md) | Tier 4/5 game streaming plan (in development) |
-| [docs/BENCH.md](docs/BENCH.md) | Measured numbers, loopback and cross-OS |
+| Live screen, mouse and keyboard over the network (TCP and QUIC) | Implemented |
+| Clipboard text, chat, screenshots, monitor list | Implemented |
+| Finding PCs on the local network, address book, pinned keys with eight words to compare | Implemented |
+| Safety question, visitor approval, recording of strangers, covered picture | Implemented |
+| Sound from the other PC, clipboard pictures, switching monitors | Implemented, so far covered by the project's own tests only |
+| File transfer, terminal, tunnels, access without a click on the host | Partial: built and tested alone, **not usable between two PCs yet** (see below) |
+| Two-factor code at login | Partial: the host can ask for it, but no TetherCraft window or command can answer yet |
+| Own relay server for PCs behind a router | Partial: works, but you run it yourself; there is no public one |
+| Starting to share from the window | Planned: today it takes one command in a terminal |
+| Sharing a Linux or macOS PC, phones, Windows logon screen and admin prompts | Planned |
 
-Scam resistance is the point, not a footnote: R1 install gate, R2 stranger defaults, no silent install, no hidden tray - see [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+**Please know before you rely on it:**
+
+- **Returning helpers are not recognised.** Every connection counts as a stranger, and strangers never get
+  files, a terminal or unattended access. Promoting somebody to trusted helper therefore brings nothing yet;
+  leave it.
+- **Repeated wrong passwords are not slowed down reliably.** Use a long password, stay on your own network or
+  Tailscale, and do not open the port to the internet.
+- No outside security review has been done. Known limits: [SECURITY.md](SECURITY.md).
+- The program is not signed, so Windows shows a warning.
+
+More detail: [feature matrix](docs/FEATURES.md), [measurements](docs/BENCH.md), [changes](CHANGELOG.md).
+
+## Install
+
+**Windows 11:** download the `setup.exe` from the
+[release page](https://github.com/sandraschi/tethercraft/releases/latest) and run it. It needs no admin rights.
+At the warning choose **More info**, then **Run anyway**. Version 0.19.0 also needs Microsoft's Visual C++
+runtime, which most PCs have; the next release does not.
+
+The release page also has a portable zip, the single programs and checksums. The one-line install, building
+from source and the Windows service are in [INSTALL.md](INSTALL.md).
+
+**Linux and macOS:** no download.
+
+## First steps
+
+You need TetherCraft on both PCs. Start it once on each and answer the safety question.
+
+**On the PC you want to see**, write a long password into a file and start sharing in a terminal:
+
+```powershell
+cd "$env:LOCALAPPDATA\Programs\TetherCraft"
+.\tethercraft.exe host --password-file "$HOME\tether-password.txt" --grants keyboard,clipboard
+```
+
+Allow the Windows firewall question. The terminal shows eight words; keep them ready.
+
+**On your own PC:**
+
+1. Choose **Search the network** on the welcome screen and add the PC. If it is not on the same network, choose
+   **Add a PC** and type its address, for example the one from Tailscale.
+2. Double-click its card, type the password and press **Connect**.
+3. Somebody at the other PC clicks **Allow**.
+4. At the first connection, compare the eight words by phone. If they match, it is the right PC.
+
+**The picture is plain grey?** That is the scam protection on the other PC. It covers the picture when something
+looks risky, and also when TetherCraft itself is in front there, which always happens if you try both ends on
+one PC. Click **I know this person, continue** in the small host window.
+
+The full guide is [HELP.md](HELP.md), which is also the help inside the app.
+
+## Screenshots
+
+| The board: your PCs as cards | Light skin | German |
+|---|---|---|
+| ![Board with three demo PCs](docs/screenshots/board.png) | ![Welcome screen in the light skin](docs/screenshots/welcome-light.png) | ![Welcome screen in German](docs/screenshots/welcome-german.png) |
+
+The PCs shown are made up. There are six skins, and seven interface languages: English, German, French, Spanish,
+Japanese, Korean and Chinese. The translations are machine-made and some pages are still in English.
+
+## Use it with an AI assistant
+
+`tethercraft-mcp` lets an assistant list your PCs, look at a screen or check on a host. Everything that changes
+something waits for your confirmation. On the **Tools** page of the app, or with `tethercraft-mcp setup`, you
+register it in your client. The [bundled skill](skills/tethercraft-remote/SKILL.md) explains the tools.
+
+## Why it exists
+
+Remote help is useful, and it is also how phone scammers empty bank accounts. TetherCraft was started to keep
+the first and make the second hard. The [comic strip](docs/COMPETITIVE_ANALYSIS.md) tells the story, together
+with a comparison with other programs; the seven safety rules are in the
+[threat model](docs/THREAT_MODEL.md).
+
+## Documentation
+
+| For | Read |
+|---|---|
+| Using it | [HELP.md](HELP.md), [window guide](docs/GUI.md), [all commands](docs/TOOLS.md), [settings](docs/CONFIGURATION.md), [troubleshooting](docs/TROUBLESHOOTING.md) |
+| Reading offline | Owner's manual 0.19.0 as [EPUB](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.epub) or [PDF](https://github.com/sandraschi/tethercraft/releases/download/v0.19.0/tethercraft-manual-v0.19.0.pdf) |
+| Deciding | [use cases](docs/USE_CASES.md), [threat model](docs/THREAT_MODEL.md), [security](SECURITY.md), [comparison](docs/COMPETITIVE_ANALYSIS.md) |
+| Developing | [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md), [game streaming plan](docs/GAME_STREAMING.md), [all documents](docs/README.md) |
 
 ```powershell
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
+
+## Licence
+
+MIT or Apache-2.0, your choice. Pictures and other material: [ATTRIBUTION.md](ATTRIBUTION.md).

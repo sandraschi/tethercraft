@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(app): a program icon, in the window, the taskbar, the Start menu and Explorer.
+- feat(app): a welcome screen with three ways to begin and three checks of what is ready. It comes after the
+  safety question; untick it to skip it, Help > Welcome Screen... or `tethercraft gui --welcome` shows it again.
+- feat(app): an empty board offers "Search the network" and "Add a PC" instead of naming a command, and a
+  search that finds nothing says so.
+- fix(app): 8 MB of stack for the main thread, as on Linux; debug builds overflowed the 1 MB Windows gives.
+- docs: README rewritten with what was really tried and what does not work yet; help corrected (two-factor login
+  locks every visitor out for now, and a grey picture is the scam protection).
+- fix(app): no "translation catalog" warning in the terminal at every start.
 - fix(release): the programs start on a Windows without the Visual C++ runtime. Up to 0.19.0 they need
   `VCRUNTIME140.dll` and do not start on a fresh Windows.
 - fix(app): no black console window beside the app, and none flash up when it runs a helper program. In a
