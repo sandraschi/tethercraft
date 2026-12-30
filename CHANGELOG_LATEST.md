@@ -1,54 +1,44 @@
-# TetherCraft v0.19.0
+# TetherCraft v0.20.0
 
-Changes since v0.18.0:
+**Update both PCs.** The login exchange changed: 0.20.0 and 0.19.0 or older cannot connect to each other.
 
-- fix(relay): do not swallow the peer's first bytes with the claim reply
-- fix(scripts): make Get-FileHash resolve under Windows PowerShell 5.1
-- docs: refresh version claims to 0.18.0 and list current UI
-- tests: widen ConPTY and FFI frame timeouts for parallel runs
+- fix(security): both sides now prove that they hold the identity key they show. Before, a visitor who knew the
+  password could claim to be another PC. Look through your address book for trusted helpers you did not mean to trust.
+- fix(security): wrong passwords are counted per address over all connections, five in ten minutes, and thirty for
+  the whole host. Before, every new connection started from zero.
+- fix(net): every PC has one lasting identity for window, commands, hosting and assistant server, so a trusted
+  helper is recognised on return and can use files, commands and access without a click. `tethercraft id` shows it.
+- fix(host): visitors introduce themselves with their computer name; two with the same name get separate entries.
+- fix(app): Promote on the Board keeps the 24 hour wait, as `book promote` does. It took effect at once.
+- fix(host): sending files to the other PC works. The host ignored the blocks, so every upload, folder sync and
+  broadcast to it ended with an error after 30 seconds.
+- fix(net): a damaged identity file is reported instead of being replaced silently.
+- feat(app): a program icon, in the window, the taskbar, the Start menu and Explorer.
+- feat(app): a welcome screen with three ways to begin and three checks of what is ready. It comes after the
+  safety question; untick it to skip it, Help > Welcome Screen... or `tethercraft gui --welcome` shows it again.
+- feat(app): an empty board offers "Search the network" and "Add a PC" instead of naming a command, and a
+  search that finds nothing says so.
+- fix(app): 8 MB of stack for the main thread, as on Linux; debug builds overflowed the 1 MB Windows gives.
+- docs: README rewritten with what was really tried and what does not work yet; help corrected (two-factor login
+  locks every visitor out for now, and a grey picture is the scam protection).
+- fix(app): no "translation catalog" warning in the terminal at every start.
+- fix(release): the programs start on a Windows without the Visual C++ runtime. Up to 0.19.0 they need
+  `VCRUNTIME140.dll` and do not start on a fresh Windows.
+- fix(app): no black console window beside the app, and none flash up when it runs a helper program. In a
+  terminal the command line prints as before. Before Windows 11 24H2 a console may show for a moment at the start.
+- fix(installer): brings `tethercraft-mcp.exe`, which the Tools page and `tethercraft-mcp setup` need, and
+  asks to close a running TetherCraft first.
+- fix(mcp): `tethercraft-mcp setup` hands the folder lock (`--allow-path`, `--require-allow-path`)
+  and the other server options on to the client. Before, it registered the client without them, so
+  the server ran unlocked. To correct an entry, run `setup --client NAME` again with your lock and
+  `--force`, which also drops comments and your own additions to the entry.
+- fix(mcp): `setup` fails when it left an entry as it was, or when a named folder cannot be used.
 
 ## Install
 
-Download the per-user `tethercraft-0.19.0-setup.exe` (no admin rights, adds a
-Start Menu entry and an uninstaller) or the plain `.exe` files below.
-`SHA256SUMS.txt` lists the checksums. The owner's manual is attached as PDF
-(print, A5) and EPUB (phone, tablet, e-reader). The exes are unsigned:
-Windows SmartScreen may ask, choose "More info" then "Run anyway".
+Download the per-user `tethercraft-0.20.0-setup.exe` (no admin rights, adds a Start menu entry and an
+uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The owner's manual is attached
+as PDF (print, A5) and EPUB (phone, tablet, e-reader). The programs are not signed: Windows may ask, choose
+"More info", then "Run anyway". Early software, not yet tested between two separate PCs.
 
----
-
-_Previous release notes, kept for reference (full history in CHANGELOG.md):_
-
-# TetherCraft v0.18.0
-
-A window release. No wire change: a 0.18.0 controller and a 0.17.0 or 0.16.1 host work together,
-and the other way round.
-
-## Languages
-
-- New **Language** menu: Auto (follows Windows), English, Deutsch, Francais, Espanol, and
-  Japanese, Korean and Chinese when a CJK font is installed. The choice is saved.
-- Translated: menus, navigation, Board, Dashboard, Help menu and Help Center tabs, dialog titles,
-  session and file-manager buttons, the host panel's main controls. The rest is still English,
-  including the onboarding safety question (next).
-- All translations are machine-made and **unreviewed**; corrections welcome (docs/i18n.md).
-
-## Navigation and Help
-
-- Section navigation is a top button bar (default) or a left sidebar: `Ctrl+B`, View >
-  Navigation or Window. The old Peers sidebar is gone; its tools are a toolbar above the Board.
-- One Help: the Help menu in the fleet standard order, and the Help Center with all topics.
-
-## Narrow windows
-
-- Board columns stack into one scrolling column below 3 x 210 px instead of drawing cards over
-  each other; Dashboard cards wrap. Checked by screenshots at 640 and 900 px, in English and
-  German, and every page in every language is rendered at 640 x 480 in the tests.
-- Painted status dots (the font had no round dot glyph).
-
-## Docs and agents
-
-- docs/PRD.md (with plain-language Part 1), docs/TIERED_PLAN.md, docs/i18n.md.
-- `llms.txt`, `llms-full.txt`, `glama.json`; release smoke checks the MCP `initialize`.
-
-Full notes: CHANGELOG.md.
+Full history: CHANGELOG.md.

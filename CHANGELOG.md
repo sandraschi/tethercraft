@@ -1,7 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 - 2026-12-31
 
+**Update both PCs.** The login exchange changed: 0.20.0 and 0.19.0 or older cannot connect to each other.
+
+- fix(security): both sides now prove that they hold the identity key they show. Before, a visitor who knew the
+  password could claim to be another PC. Look through your address book for trusted helpers you did not mean to trust.
+- fix(security): wrong passwords are counted per address over all connections, five in ten minutes, and thirty for
+  the whole host. Before, every new connection started from zero.
+- fix(net): every PC has one lasting identity for window, commands, hosting and assistant server, so a trusted
+  helper is recognised on return and can use files, commands and access without a click. `tethercraft id` shows it.
+- fix(host): visitors introduce themselves with their computer name; two with the same name get separate entries.
+- fix(app): Promote on the Board keeps the 24 hour wait, as `book promote` does. It took effect at once.
+- fix(host): sending files to the other PC works. The host ignored the blocks, so every upload, folder sync and
+  broadcast to it ended with an error after 30 seconds.
+- fix(net): a damaged identity file is reported instead of being replaced silently.
 - feat(app): a program icon, in the window, the taskbar, the Start menu and Explorer.
 - feat(app): a welcome screen with three ways to begin and three checks of what is ready. It comes after the
   safety question; untick it to skip it, Help > Welcome Screen... or `tethercraft gui --welcome` shows it again.
