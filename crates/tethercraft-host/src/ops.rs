@@ -277,6 +277,10 @@ pub fn handle_file(
                         }
                         return out;
                     }
+                    if let Some(parent) = full.parent() {
+                        // A failure shows up as the open error right below.
+                        let _ = std::fs::create_dir_all(parent);
+                    }
                     let opened = std::fs::OpenOptions::new()
                         .create(true)
                         .truncate(false)

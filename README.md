@@ -37,8 +37,8 @@ programs on one fresh Windows 11. A test between two separate PCs is still to co
 | Finding PCs on the local network, address book, pinned keys with eight words to compare | Implemented |
 | Safety question, visitor approval, recording of strangers, covered picture | Implemented |
 | Sound from the other PC, clipboard pictures, switching monitors | Implemented, so far covered by the project's own tests only |
-| Recognising a trusted helper on return; file transfer, commands and access without a click for them | Implemented |
-| Tunnels, folder sync, terminal window | Implemented, so far covered by the project's own tests only |
+| Recognising a trusted helper on return; file transfer, folder sync, commands and access without a click for them | Implemented |
+| Tunnels, terminal window | Implemented, so far covered by the project's own tests only |
 | Two-factor code at login | Partial: the host can ask for it, but no TetherCraft window or command can answer yet |
 | Own relay server for PCs behind a router | Partial: works, but you run it yourself; there is no public one |
 | Starting to share from the window | Planned: today it takes one command in a terminal |

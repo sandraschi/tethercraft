@@ -41,7 +41,7 @@ warning, verify the fingerprint words out of band), pinned key after that,
 | `serve <peer> [--out f] [--frames n] [--input-probe]` | view | Headless capture run |
 | `screenshot <peer> --out f` | view | One PNG frame to a file |
 | `files ls|get|put|mv|rm|mkdir` | file | Paths are share-root-relative; `get --resume` appends only the missing suffix of a partial local file |
-| `sync <peer> <local> <remote> [--direction] [--conflict] [--dry-run] [--delete --confirm]` | file | Content diff by SHA-256; deletes need both flags |
+| `sync <peer> <local> <remote> [--direction] [--conflict] [--dry-run] [--delete --confirm]` | file | Content diff by SHA-256; deletes need both flags and `--direction push` or `pull`; `--conflict keep-both` stores the second version as `NAME.conflict-HASH` |
 | `exec <peer> -- <command>` | terminal | 30 s kill, 64 KiB output cap |
 | `chat <peer> <text>` | none (session) | Stored in the host session log |
 | `clipboard get <peer>` / `clipboard set <peer> <text>` | clipboard | Bidirectional UTF-8 clipboard sync (1 MiB cap, permission-gated) |

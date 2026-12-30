@@ -89,7 +89,7 @@ Scripts written for the older line format (`{"method":"status"}` without `jsonrp
 
 - **Check the eight words out loud.** On first contact, read the host's eight words to the person at the other end over the phone or in person. If they match, the key is pinned and every later connect refuses a different one.
 - **Prefer Tailscale over a relay.** The Tailnet tab (or `tethercraft tailnet`) lists your Tailscale PCs and whether TetherCraft answers on each; one click connects. Restrict a host to the tailnet with `--allow-ip 100.64.0.0/10`.
-- **Dry runs first.** `tethercraft route <peer>` shows the path without opening a session; `tethercraft sync ... --dry-run` shows what would be copied; deletes in `sync` need both `--delete` and `--confirm`.
+- **Dry runs first.** `tethercraft route <peer>` shows the path without opening a session; `tethercraft sync ... --dry-run` shows what would be copied; deletes in `sync` need `--delete`, `--confirm` and one direction (`--direction push` or `pull`).
 - **Resume, do not restart.** `tethercraft files get --resume` (and Resume in the Files panel) continues a partial download from where it stopped.
 - **Keep background sessions cheap.** On the Dashboard, **Throttle background to Low** sends 15 fps and 1500 kbps to every open session; pick Low in the Quality menu on a slow link.
 - **Find anything in the window's history.** The Logs tab filters this window's audit lines (every word must match) and saves them to a file. The Tools tab has a Copy button for every command.

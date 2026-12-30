@@ -184,13 +184,9 @@ pub fn plan(
                             });
                         }
                     }
+                    // Copying either file over the other would lose one, so
+                    // the caller stores a second copy, see `conflict_name`.
                     Conflict::KeepBoth => {
-                        if push_ok {
-                            p.to_push.push(f.clone());
-                        }
-                        if pull_ok {
-                            p.to_pull.push((*r).clone());
-                        }
                         p.conflicts.push(ConflictEntry {
                             rel: f.rel.clone(),
                             local_mtime: f.mtime,
@@ -213,23 +209,36 @@ pub fn plan(
             if pull_ok {
                 p.to_pull.push(f.clone());
             }
-            if delete && push_ok {
+            if delete && direction == Direction::Push {
                 p.delete_remote.push(f.rel.clone());
             }
         }
     }
-    if delete && pull_ok {
+    // In both directions a missing file may be new on one side or deleted on the
+    // other, so nothing is deleted there.
+    if delete && direction == Direction::Pull {
         for f in local {
-            if !remote_by_rel.contains_key(&f.rel) && !p.to_push.iter().any(|x| x.rel == f.rel) {
-                // Local-only files already transfer under push; only list for
-                // deletion when the direction carries remote state.
-                if direction == Direction::Pull || direction == Direction::Both {
-                    p.delete_local.push(f.rel.clone());
-                }
+            if !remote_by_rel.contains_key(&f.rel) {
+                p.delete_local.push(f.rel.clone());
             }
         }
     }
     p
+}
+
+/// Name for the second copy of a file that differs on both sides:
+/// `notes.txt` becomes `notes.conflict-1a2b3c4d.txt`. The name follows the
+/// content, so repeating a sync makes no further copies and overwrites none.
+pub fn conflict_name(rel: &str, hash: &str) -> String {
+    let tag: String = hash.chars().take(8).collect();
+    let (dir, name) = match rel.rsplit_once('/') {
+        Some((d, n)) => (format!("{d}/"), n),
+        None => (String::new(), rel),
+    };
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{dir}{stem}.conflict-{tag}.{ext}"),
+        _ => format!("{dir}{name}.conflict-{tag}"),
+    }
 }
 
 /// Apply a plan between two local roots (tests and loopback). Identical hashes
@@ -340,6 +349,44 @@ mod tests {
         assert!(without.delete_remote.is_empty());
         let with = plan(&local, &remote, Direction::Push, Conflict::Newer, true);
         assert!(with.delete_remote.len() == 1);
+    }
+
+    fn meta(rel: &str, hash: &str) -> FileMeta {
+        FileMeta {
+            rel: rel.to_string(),
+            size: 1,
+            hash: hash.to_string(),
+            mtime: 100,
+        }
+    }
+
+    #[test]
+    fn deletes_follow_one_direction_only() {
+        let (here, there) = (vec![meta("mine", "a")], vec![meta("theirs", "b")]);
+        let both = plan(&here, &there, Direction::Both, Conflict::Newer, true);
+        assert!(both.delete_local.is_empty() && both.delete_remote.is_empty());
+        let pull = plan(&here, &there, Direction::Pull, Conflict::Newer, true);
+        assert_eq!(pull.delete_local, ["mine"]);
+        assert!(pull.delete_remote.is_empty());
+        let push = plan(&here, &there, Direction::Push, Conflict::Newer, true);
+        assert_eq!(push.delete_remote, ["theirs"]);
+        assert!(push.delete_local.is_empty());
+    }
+
+    #[test]
+    fn keep_both_overwrites_neither() {
+        let (here, there) = (vec![meta("f", "a")], vec![meta("f", "b")]);
+        let p = plan(&here, &there, Direction::Both, Conflict::KeepBoth, false);
+        assert!(p.to_push.is_empty() && p.to_pull.is_empty());
+        assert_eq!(p.conflicts.len(), 1);
+        assert_eq!(
+            conflict_name("d/a.b.txt", "1234567890"),
+            "d/a.b.conflict-12345678.txt"
+        );
+        assert_eq!(
+            conflict_name("x.y/.env", "1234567890"),
+            "x.y/.env.conflict-12345678"
+        );
     }
 
     #[test]

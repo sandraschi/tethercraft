@@ -473,33 +473,50 @@ fn next_req(r: &mut u64) -> u64 {
     *r
 }
 
+/// Path of `rel` below a remote folder, as the host expects it.
+fn remote_path(remote_root: &str, rel: &str) -> String {
+    match remote_root.trim_matches('/') {
+        "" | "." => rel.to_string(),
+        root => format!("{root}/{rel}"),
+    }
+}
+
+/// Write a file from the other PC below `root`. The name comes from the host,
+/// so it goes through the same folder check as a visitor's file.
+fn write_below(root: &std::path::Path, rel: &str, data: &[u8]) -> Result<(), TetherError> {
+    std::fs::create_dir_all(root).map_err(|e| TetherError::Invalid(format!("local dir: {e}")))?;
+    tethercraft_host::files::FileManager::new(root)?.write_bytes(rel, data, false)?;
+    Ok(())
+}
+
 /// Recursively list + hash a remote tree through one session. Directories
 /// recurse; every file gets a SHA-256 so the sync planner diffs content,
-/// not just names.
+/// not just names. Paths are relative to `remote_root`, like a local scan.
 fn remote_tree(
     sess: &mut tethercraft_net::session::SessionStream,
     req: &mut u64,
     remote_root: &str,
 ) -> Result<Vec<tethercraft_host::sync::FileMeta>, TetherError> {
     let mut out = Vec::new();
-    let mut dirs = vec![remote_root.trim_end_matches('/').to_string()];
-    if dirs[0].is_empty() {
-        dirs[0] = ".".to_string();
-    }
+    let mut dirs = vec![String::new()];
     while let Some(dir) = dirs.pop() {
-        let entries = tethercraft_net::rpc::file_list(sess, next_req(req), &dir)?;
+        let listed = match remote_path(remote_root, &dir) {
+            p if dir.is_empty() && p.trim_matches('/').is_empty() => ".".to_string(),
+            p => p.trim_end_matches('/').to_string(),
+        };
+        let entries = tethercraft_net::rpc::file_list(sess, next_req(req), &listed)?;
         for e in entries {
-            let rel = if dir == "." {
+            let rel = if dir.is_empty() {
                 e.name.clone()
             } else {
-                format!("{}/{}", dir.trim_start_matches("./"), e.name)
+                format!("{dir}/{}", e.name)
             };
-            let rel = rel.trim_start_matches('/').to_string();
             if e.is_dir {
                 dirs.push(rel);
             } else {
+                let full = remote_path(remote_root, &rel);
                 let (hash, size, mtime) =
-                    tethercraft_net::rpc::file_hash(sess, next_req(req), &rel)?;
+                    tethercraft_net::rpc::file_hash(sess, next_req(req), &full)?;
                 out.push(tethercraft_host::sync::FileMeta {
                     rel,
                     size,
@@ -529,7 +546,16 @@ fn sync_conflict(conflict: SyncConflict) -> tethercraft_host::sync::Conflict {
     }
 }
 
-fn sync_preflight(delete: bool, confirm: bool) -> Result<(), TetherError> {
+fn sync_preflight(
+    delete: bool,
+    confirm: bool,
+    direction: SyncDirection,
+) -> Result<(), TetherError> {
+    if delete && matches!(direction, SyncDirection::Both) {
+        return Err(TetherError::Denied(
+            "sync deletes need one direction: add --direction push or --direction pull".to_string(),
+        ));
+    }
     if delete && !confirm {
         return Err(TetherError::Denied(
             "sync deletes need --delete plus --confirm".to_string(),
@@ -1801,19 +1827,32 @@ fn run() -> Result<(), TetherError> {
             delete,
             confirm,
         } => {
-            sync_preflight(delete, confirm)?;
+            sync_preflight(delete, confirm, direction)?;
             let password = load_password(cli.password_file.as_deref())?;
             let mut live = live_session(&peer, &password, cli.via.as_deref())?;
             let root = std::path::Path::new(&local);
             let scanned = tethercraft_host::sync::scan_local(root)?;
             let mut req_id = 0u64;
-            let remote_root = remote.trim_end_matches('/');
-            let remote_root = if remote_root.is_empty() {
-                "."
-            } else {
-                remote_root
+            let remote_files = match remote_tree(&mut live.sess, &mut req_id, &remote) {
+                // A push may go to a folder that does not exist yet.
+                Err(TetherError::Invalid(e))
+                    if !matches!(direction, SyncDirection::Pull)
+                        && e.starts_with(tethercraft_net::rpc::LIST_REFUSED) =>
+                {
+                    let made = remote_path(&remote, "");
+                    let made = made.trim_end_matches('/');
+                    if !dry_run {
+                        tethercraft_net::rpc::file_simple(
+                            &mut live.sess,
+                            next_req(&mut req_id),
+                            tethercraft_proto::MessageKind::FileMkdir,
+                            made,
+                        )?;
+                    }
+                    Vec::new()
+                }
+                other => other?,
             };
-            let remote_files = remote_tree(&mut live.sess, &mut req_id, remote_root)?;
             let plan = tethercraft_host::sync::plan(
                 &scanned,
                 &remote_files,
@@ -1842,23 +1881,43 @@ fn run() -> Result<(), TetherError> {
                 let path = root.join(&f.rel);
                 let data = std::fs::read(&path)
                     .map_err(|e| TetherError::Invalid(format!("local read: {e}")))?;
-                let remote_path = format!("{remote_root}/{p}", p = f.rel.trim_start_matches('/'));
+                let to = remote_path(&remote, &f.rel);
                 let req = next_req(&mut req_id);
-                tethercraft_net::rpc::file_put(&mut live.sess, req, &remote_path, &data)?;
+                tethercraft_net::rpc::file_put(&mut live.sess, req, &to, &data)?;
                 pushed += 1;
             }
             let mut pulled = 0usize;
             for f in &plan.to_pull {
                 let req = next_req(&mut req_id);
-                let data = tethercraft_net::rpc::file_get(&mut live.sess, req, &f.rel)?;
-                let path = root.join(&f.rel);
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| TetherError::Invalid(format!("local dir: {e}")))?;
-                }
-                std::fs::write(&path, &data)
-                    .map_err(|e| TetherError::Invalid(format!("local write: {e}")))?;
+                let from = remote_path(&remote, &f.rel);
+                let data = tethercraft_net::rpc::file_get(&mut live.sess, req, &from)?;
+                write_below(root, &f.rel, &data)?;
                 pulled += 1;
+            }
+            if matches!(conflict, SyncConflict::KeepBoth) {
+                // Neither side is overwritten: the other version is stored under
+                // its own name, there for a push, here otherwise.
+                for c in &plan.conflicts {
+                    let push = matches!(direction, SyncDirection::Push);
+                    let side = if push { &scanned } else { &remote_files };
+                    let Some(f) = side.iter().find(|f| f.rel == c.rel) else {
+                        continue;
+                    };
+                    let copy = tethercraft_host::sync::conflict_name(&f.rel, &f.hash);
+                    let req = next_req(&mut req_id);
+                    if push {
+                        let data = std::fs::read(root.join(&f.rel))
+                            .map_err(|e| TetherError::Invalid(format!("local read: {e}")))?;
+                        let to = remote_path(&remote, &copy);
+                        tethercraft_net::rpc::file_put(&mut live.sess, req, &to, &data)?;
+                        pushed += 1;
+                    } else {
+                        let from = remote_path(&remote, &f.rel);
+                        let data = tethercraft_net::rpc::file_get(&mut live.sess, req, &from)?;
+                        write_below(root, &copy, &data)?;
+                        pulled += 1;
+                    }
+                }
             }
             let mut deleted = 0usize;
             for rel in plan.delete_local.iter().chain(plan.delete_remote.iter()) {
@@ -1874,7 +1933,7 @@ fn run() -> Result<(), TetherError> {
                         &mut live.sess,
                         next_req(&mut req_id),
                         tethercraft_proto::MessageKind::FileRm,
-                        rel,
+                        &remote_path(&remote, rel),
                     )?;
                     deleted += 1;
                 }
@@ -1949,20 +2008,11 @@ fn run() -> Result<(), TetherError> {
                     let data = tethercraft_net::rpc::file_get(
                         &mut live.sess,
                         next_req(&mut req_id),
-                        &f.rel,
+                        &remote_path(&remote_dir, &f.rel),
                     )?;
-                    let rel = f
-                        .rel
-                        .trim_start_matches(&remote_dir.trim_end_matches('/').to_string()[..]);
-                    let rel = rel.trim_start_matches('/');
-                    let dest = std::path::Path::new(&local_dir).join(name).join(rel);
-                    if let Some(parent) = dest.parent() {
-                        std::fs::create_dir_all(parent)
-                            .map_err(|e| TetherError::Invalid(format!("local dir: {e}")))?;
-                    }
+                    let dest = std::path::Path::new(&local_dir).join(name);
+                    write_below(&dest, &f.rel, &data)?;
                     bytes += data.len() as u64;
-                    std::fs::write(&dest, &data)
-                        .map_err(|e| TetherError::Invalid(format!("local write: {e}")))?;
                     files += 1;
                 }
                 live.finish()?;
@@ -2920,9 +2970,30 @@ mod tests {
 
     #[test]
     fn sync_preflight_gates_deletes() {
-        assert!(sync_preflight(false, false).is_ok());
-        assert!(sync_preflight(true, true).is_ok());
-        assert!(sync_preflight(true, false).is_err());
+        assert!(sync_preflight(false, false, SyncDirection::Both).is_ok());
+        assert!(sync_preflight(true, true, SyncDirection::Push).is_ok());
+        assert!(sync_preflight(true, false, SyncDirection::Push).is_err());
+        assert!(sync_preflight(true, true, SyncDirection::Both).is_err());
+    }
+
+    #[test]
+    fn remote_names_stay_below_their_folder() {
+        assert_eq!(remote_path(".", "a/b"), "a/b");
+        assert_eq!(remote_path("/", "b"), "b");
+        assert_eq!(remote_path("docs/", "a/b"), "docs/a/b");
+        let root = std::env::temp_dir().join(format!("tether-below-{}", std::process::id()));
+        assert!(write_below(&root, "sub/ok.txt", b"x").is_ok());
+        assert!(root.join("sub").join("ok.txt").is_file());
+        for bad in [
+            "../out.txt",
+            "a\\..\\..\\out.txt",
+            "/out.txt",
+            "C:/out.txt",
+            "C:out.txt",
+        ] {
+            assert!(write_below(&root, bad, b"x").is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

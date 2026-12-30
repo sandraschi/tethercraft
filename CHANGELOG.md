@@ -14,6 +14,12 @@
 - fix(app): Promote on the Board keeps the 24 hour wait, as `book promote` does. It took effect at once.
 - fix(host): sending files to the other PC works. The host ignored the blocks, so every upload, folder sync and
   broadcast to it ended with an error after 30 seconds.
+- fix(sync): `sync` compares the right files. With a remote folder other than `.` it took every file for missing
+  on the other side, so `--direction pull --delete --confirm` could delete the whole local folder. It also makes a
+  missing remote folder, and `--conflict keep-both` stores the second version as `NAME.conflict-HASH` instead of
+  copying over one. `--delete` now needs `--direction push` or `pull`.
+- fix(security): file names sent by the other PC cannot lead out of the folder a download, `sync` or
+  `collect-files` writes to.
 - fix(net): a damaged identity file is reported instead of being replaced silently.
 - feat(app): a program icon, in the window, the taskbar, the Start menu and Explorer.
 - feat(app): a welcome screen with three ways to begin and three checks of what is ready. It comes after the

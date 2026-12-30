@@ -78,6 +78,13 @@ impl ReqId {
     }
 }
 
+fn plain_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Start of the error when the host answered but could not list the folder.
+pub const LIST_REFUSED: &str = "host cannot list";
+
 pub fn file_list(
     sess: &mut SessionStream,
     req_id: u64,
@@ -90,10 +97,24 @@ pub fn file_list(
         offset: 0,
     };
     let env = rpc(sess, MessageKind::FileList, &json_bytes(&req)?)?;
+    if env.kind == MessageKind::FileDone {
+        let ack: FileDoneAck = parse_json(&env.payload)?;
+        return Err(TetherError::Invalid(format!(
+            "{LIST_REFUSED} {path}: {}",
+            ack.error
+        )));
+    }
     expect_kind(&env, MessageKind::FileListResp, "file list")?;
     let resp: FileListResp = parse_json(&env.payload)?;
     if resp.req_id != req_id {
         return Err(TetherError::Invalid("mismatched request id".to_string()));
+    }
+    // The names come from the other PC and end up in local paths.
+    if let Some(e) = resp.entries.iter().find(|e| !plain_name(&e.name)) {
+        return Err(TetherError::Invalid(format!(
+            "host sent a file name that is not a plain name: {:?}",
+            e.name
+        )));
     }
     Ok(resp.entries)
 }
@@ -606,6 +627,16 @@ pub fn monitor_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_names_are_taken_from_a_host() {
+        for ok in ["a.txt", ".env", "a..b", "with space"] {
+            assert!(plain_name(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", "..\\x", "a/b", "C:x", "a\0"] {
+            assert!(!plain_name(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn req_ids_never_zero() {
