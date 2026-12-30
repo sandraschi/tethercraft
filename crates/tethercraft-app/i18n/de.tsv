@@ -76,7 +76,7 @@
 	Project Files & Docs...	Projektdateien & Doku...
 	Promote	Hochstufen
 	Quit	Beenden
-	Re-add the peer with --addr host:port.	Gegenstelle mit --addr host:port neu hinzufügen.
+	Select it and press Edit to enter its address.	Auswählen und mit Bearbeiten die Adresse eintragen.
 	Ready to connect	Verbindungsbereit
 	REC off	AUFN. aus
 	REC on	AUFN. an
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	Bitte zuerst lesen. Schaltflächen werden in {secs} s aktiv.
 	Yes / not sure	Ja / nicht sicher
 	No	Nein
+	Welcome Screen...	Startbildschirm...
+	See and help your own PCs and those of people you trust, directly and encrypted.	Eigene PCs und die vertrauter Menschen sehen und bedienen, direkt und verschlüsselt.
+	Find PCs on this network	PCs in diesem Netzwerk finden
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	Sucht PCs, die gerade mit TetherCraft freigegeben sind, und nimmt sie auf Wunsch auf.
+	Search the network	Netzwerk durchsuchen
+	Add a PC by address	PC über Adresse hinzufügen
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	Für einen PC außerhalb dieses Netzwerks, zum Beispiel über Tailscale. Sie brauchen seine Adresse und das dort gewählte Passwort.
+	Add a PC	PC hinzufügen
+	Share this PC	Diesen PC freigeben
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	Die Freigabe startet mit einem Befehl im Terminal, und Sie bestätigen jeden Besucher per Klick. Die Anleitung zeigt, wie es geht.
+	Open the guide	Anleitung öffnen
+	Sharing this PC: allowed	Freigabe dieses PCs: erlaubt
+	Sharing this PC: answer the safety question	Freigabe dieses PCs: Sicherheitsfrage beantworten
+	Sharing this PC: closed for 24 hours	Freigabe dieses PCs: 24 Stunden gesperrt
+	Address book: empty	Adressbuch: leer
+	Tailscale: installed	Tailscale: installiert
+	Tailscale: not found (optional)	Tailscale: nicht gefunden (optional)
+	Show this welcome screen on startup	Diesen Startbildschirm beim Start zeigen
+	Go to the Board	Zur Übersicht
+	No PCs here yet.	Noch keine PCs vorhanden.
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	In diesem Netzwerk ist gerade kein PC mit TetherCraft freigegeben. Starten Sie die Freigabe am anderen PC oder fügen Sie ihn über seine Adresse hinzu.
+@plural	Address book: {n} PC|Address book: {n} PCs	Adressbuch: {n} PC|Adressbuch: {n} PCs

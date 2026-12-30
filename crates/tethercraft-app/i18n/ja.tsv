@@ -76,7 +76,7 @@
 	Project Files & Docs...	プロジェクトファイルとドキュメント...
 	Promote	昇格
 	Quit	終了
-	Re-add the peer with --addr host:port.	--addr host:port を付けてピアを追加し直してください。
+	Select it and press Edit to enter its address.	選択して「編集」を押し、アドレスを入力してください。
 	Ready to connect	接続可能
 	REC off	録画オフ
 	REC on	録画オン
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	まずお読みください。ボタンは {secs} 秒後に有効になります。
 	Yes / not sure	はい / わからない
 	No	いいえ
+	Welcome Screen...	ようこそ画面...
+	See and help your own PCs and those of people you trust, directly and encrypted.	自分のPCや信頼できる人のPCを、直接、暗号化して表示・操作できます。
+	Find PCs on this network	このネットワークのPCを探す
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	現在TetherCraftで共有中のPCを探し、追加できます。
+	Search the network	ネットワークを検索
+	Add a PC by address	アドレスでPCを追加
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	Tailscale経由など、このネットワークにないPC用です。そのPCのアドレスと、そこで決めたパスワードが必要です。
+	Add a PC	PCを追加
+	Share this PC	このPCを共有
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	共有は端末のコマンド1つで始まり、接続してくる人は毎回クリックで許可します。手順はガイドにあります。
+	Open the guide	ガイドを開く
+	Sharing this PC: allowed	このPCの共有: 許可
+	Sharing this PC: answer the safety question	このPCの共有: 安全確認の質問に回答してください
+	Sharing this PC: closed for 24 hours	このPCの共有: 24時間停止中
+	Address book: empty	アドレス帳: 空
+	Tailscale: installed	Tailscale: インストール済み
+	Tailscale: not found (optional)	Tailscale: 見つかりません（任意）
+	Show this welcome screen on startup	起動時にこの画面を表示
+	Go to the Board	ボードへ
+	No PCs here yet.	まだPCがありません。
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	現在、このネットワークでTetherCraftを使って共有中のPCはありません。相手のPCで共有を開始するか、アドレスで追加してください。
+@plural	Address book: {n} PC|Address book: {n} PCs	アドレス帳: PC {n}台

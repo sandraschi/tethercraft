@@ -76,7 +76,7 @@
 	Project Files & Docs...	‏‮Project Files & Docs...‬‏
 	Promote	‏‮Promote‬‏
 	Quit	‏‮Quit‬‏
-	Re-add the peer with --addr host:port.	‏‮Re-add the peer with --addr host:port.‬‏
+	Select it and press Edit to enter its address.	‏‮Select it and press Edit to enter its address.‬‏
 	Ready to connect	‏‮Ready to connect‬‏
 	REC off	‏‮REC off‬‏
 	REC on	‏‮REC on‬‏
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	‏‮Read this first. Buttons activate in {secs} s.‬‏
 	Yes / not sure	‏‮Yes / not sure‬‏
 	No	‏‮No‬‏
+	Welcome Screen...	‏‮Welcome Screen...‬‏
+	See and help your own PCs and those of people you trust, directly and encrypted.	‏‮See and help your own PCs and those of people you trust, directly and encrypted.‬‏
+	Find PCs on this network	‏‮Find PCs on this network‬‏
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	‏‮Looks for PCs that are sharing with TetherCraft right now and lets you add them.‬‏
+	Search the network	‏‮Search the network‬‏
+	Add a PC by address	‏‮Add a PC by address‬‏
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	‏‮For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.‬‏
+	Add a PC	‏‮Add a PC‬‏
+	Share this PC	‏‮Share this PC‬‏
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	‏‮Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.‬‏
+	Open the guide	‏‮Open the guide‬‏
+	Sharing this PC: allowed	‏‮Sharing this PC: allowed‬‏
+	Sharing this PC: answer the safety question	‏‮Sharing this PC: answer the safety question‬‏
+	Sharing this PC: closed for 24 hours	‏‮Sharing this PC: closed for 24 hours‬‏
+	Address book: empty	‏‮Address book: empty‬‏
+	Tailscale: installed	‏‮Tailscale: installed‬‏
+	Tailscale: not found (optional)	‏‮Tailscale: not found (optional)‬‏
+	Show this welcome screen on startup	‏‮Show this welcome screen on startup‬‏
+	Go to the Board	‏‮Go to the Board‬‏
+	No PCs here yet.	‏‮No PCs here yet.‬‏
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	‏‮No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.‬‏
+@plural	Address book: {n} PC|Address book: {n} PCs	‏‮Address book: {n} PCs‬‏|‏‮Address book: {n} PC‬‏|‏‮Address book: {n} PCs‬‏|‏‮Address book: {n} PCs‬‏|‏‮Address book: {n} PCs‬‏|‏‮Address book: {n} PCs‬‏

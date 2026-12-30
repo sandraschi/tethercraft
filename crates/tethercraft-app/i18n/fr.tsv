@@ -76,7 +76,7 @@
 	Project Files & Docs...	Fichiers et documentation du projet...
 	Promote	Promouvoir
 	Quit	Quitter
-	Re-add the peer with --addr host:port.	Ajoutez à nouveau le pair avec --addr host:port.
+	Select it and press Edit to enter its address.	Sélectionnez-le et cliquez sur Modifier pour saisir son adresse.
 	Ready to connect	Prêt à se connecter
 	REC off	ENR. désactivé
 	REC on	ENR. activé
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	Lisez ceci d'abord. Les boutons s'activent dans {secs} s.
 	Yes / not sure	Oui / pas sûr
 	No	Non
+	Welcome Screen...	Écran d'accueil...
+	See and help your own PCs and those of people you trust, directly and encrypted.	Voyez et dépannez vos PC et ceux de vos proches, en direct et de façon chiffrée.
+	Find PCs on this network	Trouver des PC sur ce réseau
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	Cherche les PC partagés en ce moment avec TetherCraft et permet de les ajouter.
+	Search the network	Explorer le réseau
+	Add a PC by address	Ajouter un PC par son adresse
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	Pour un PC hors de ce réseau, par exemple via Tailscale. Il faut son adresse et le mot de passe choisi sur ce PC.
+	Add a PC	Ajouter un PC
+	Share this PC	Partager ce PC
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	Le partage démarre par une commande dans un terminal, et vous acceptez chaque visiteur d'un clic. Le guide explique comment.
+	Open the guide	Ouvrir le guide
+	Sharing this PC: allowed	Partage de ce PC : autorisé
+	Sharing this PC: answer the safety question	Partage de ce PC : répondez à la question de sécurité
+	Sharing this PC: closed for 24 hours	Partage de ce PC : bloqué pendant 24 heures
+	Address book: empty	Carnet d'adresses : vide
+	Tailscale: installed	Tailscale : installé
+	Tailscale: not found (optional)	Tailscale : introuvable (facultatif)
+	Show this welcome screen on startup	Afficher cet écran d'accueil au démarrage
+	Go to the Board	Aller au tableau
+	No PCs here yet.	Aucun PC pour l'instant.
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	Aucun PC de ce réseau n'est partagé avec TetherCraft en ce moment. Lancez le partage sur l'autre PC ou ajoutez-le par son adresse.
+@plural	Address book: {n} PC|Address book: {n} PCs	Carnet d'adresses : {n} PC|Carnet d'adresses : {n} PC

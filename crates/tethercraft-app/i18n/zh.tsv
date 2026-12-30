@@ -76,7 +76,7 @@
 	Project Files & Docs...	项目文件与文档...
 	Promote	升级
 	Quit	退出
-	Re-add the peer with --addr host:port.	请用 --addr host:port 重新添加对等端。
+	Select it and press Edit to enter its address.	选中后点击“编辑”输入其地址。
 	Ready to connect	可连接
 	REC off	录制关闭
 	REC on	录制开启
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	请先阅读。按钮将在 {secs} 秒后启用。
 	Yes / not sure	是 / 不确定
 	No	否
+	Welcome Screen...	欢迎界面...
+	See and help your own PCs and those of people you trust, directly and encrypted.	直接、加密地查看并协助您自己和您信任的人的电脑。
+	Find PCs on this network	查找此网络中的电脑
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	查找当前正在用 TetherCraft 共享的电脑，并可将其添加。
+	Search the network	搜索网络
+	Add a PC by address	按地址添加电脑
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	用于不在此网络中的电脑，例如通过 Tailscale 连接。需要该电脑的地址以及在其上设置的密码。
+	Add a PC	添加电脑
+	Share this PC	共享此电脑
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	在终端中输入一条命令即可开始共享，每位访问者都需要您点击接受。指南中有具体步骤。
+	Open the guide	打开指南
+	Sharing this PC: allowed	共享此电脑：允许
+	Sharing this PC: answer the safety question	共享此电脑：请回答安全问题
+	Sharing this PC: closed for 24 hours	共享此电脑：关闭 24 小时
+	Address book: empty	地址簿：空
+	Tailscale: installed	Tailscale：已安装
+	Tailscale: not found (optional)	Tailscale：未找到（可选）
+	Show this welcome screen on startup	启动时显示此欢迎界面
+	Go to the Board	前往面板
+	No PCs here yet.	这里还没有电脑。
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	此网络中目前没有电脑在用 TetherCraft 共享。请在另一台电脑上开始共享，或按地址添加。
+@plural	Address book: {n} PC|Address book: {n} PCs	地址簿：{n} 台电脑

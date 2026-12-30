@@ -76,7 +76,7 @@
 	Project Files & Docs...	프로젝트 파일 및 문서...
 	Promote	승격
 	Quit	종료
-	Re-add the peer with --addr host:port.	--addr host:port로 피어를 다시 추가하세요.
+	Select it and press Edit to enter its address.	선택한 뒤 편집을 눌러 주소를 입력하세요.
 	Ready to connect	연결 준비됨
 	REC off	녹화 꺼짐
 	REC on	녹화 켜짐
@@ -145,3 +145,25 @@
 	Read this first. Buttons activate in {secs} s.	먼저 읽어 주세요. 버튼은 {secs}초 후에 활성화됩니다.
 	Yes / not sure	예 / 잘 모르겠음
 	No	아니요
+	Welcome Screen...	시작 화면...
+	See and help your own PCs and those of people you trust, directly and encrypted.	내 PC와 믿을 수 있는 사람의 PC를 직접, 암호화된 연결로 보고 도와줍니다.
+	Find PCs on this network	이 네트워크에서 PC 찾기
+	Looks for PCs that are sharing with TetherCraft right now and lets you add them.	지금 TetherCraft로 공유 중인 PC를 찾아 추가할 수 있습니다.
+	Search the network	네트워크 검색
+	Add a PC by address	주소로 PC 추가
+	For a PC that is not on this network, for example over Tailscale. You need its address and the password chosen there.	Tailscale 등 이 네트워크 밖에 있는 PC용입니다. 그 PC의 주소와 거기서 정한 비밀번호가 필요합니다.
+	Add a PC	PC 추가
+	Share this PC	이 PC 공유
+	Sharing starts with one command in a terminal, and you accept every visitor by a click. The guide shows how.	공유는 터미널 명령 하나로 시작하며, 접속하는 사람마다 클릭으로 수락합니다. 방법은 안내서에 있습니다.
+	Open the guide	안내서 열기
+	Sharing this PC: allowed	이 PC 공유: 허용됨
+	Sharing this PC: answer the safety question	이 PC 공유: 안전 질문에 답해 주세요
+	Sharing this PC: closed for 24 hours	이 PC 공유: 24시간 동안 차단됨
+	Address book: empty	주소록: 비어 있음
+	Tailscale: installed	Tailscale: 설치됨
+	Tailscale: not found (optional)	Tailscale: 찾을 수 없음(선택 사항)
+	Show this welcome screen on startup	시작할 때 이 화면 표시
+	Go to the Board	보드로 이동
+	No PCs here yet.	아직 PC가 없습니다.
+	No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address.	지금 이 네트워크에서 TetherCraft로 공유 중인 PC가 없습니다. 다른 PC에서 공유를 시작하거나 주소로 추가하세요.
+@plural	Address book: {n} PC|Address book: {n} PCs	주소록: PC {n}대
