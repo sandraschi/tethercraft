@@ -14,6 +14,8 @@
     McpPackage  = 'tethercraft-mcp'
     McpBin      = 'tethercraft-mcp'
     McpSmoke    = @()
+    # The app starts tethercraft-mcp from its own folder: installer and zip must bring it.
+    ExtraBins   = @('tethercraft-mcp:tethercraft-mcp')
     # tethercraft-mcp takes no arguments; this runs the release initialize smoke anyway.
     McpInitSmoke = $true
     Installer   = $true

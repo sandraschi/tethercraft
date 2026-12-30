@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(release): the programs start on a Windows without the Visual C++ runtime. Up to 0.19.0 they need
+  `VCRUNTIME140.dll` and do not start on a fresh Windows.
+- fix(app): no black console window beside the app, and none flash up when it runs a helper program. In a
+  terminal the command line prints as before. Before Windows 11 24H2 a console may show for a moment at the start.
+- fix(installer): brings `tethercraft-mcp.exe`, which the Tools page and `tethercraft-mcp setup` need, and
+  asks to close a running TetherCraft first.
 - fix(mcp): `tethercraft-mcp setup` hands the folder lock (`--allow-path`, `--require-allow-path`)
   and the other server options on to the client. Before, it registered the client without them, so
   the server ran unlocked. To correct an entry, run `setup --client NAME` again with your lock and

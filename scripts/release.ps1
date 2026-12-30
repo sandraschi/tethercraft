@@ -20,6 +20,7 @@
 .PARAMETER Publish       Tag, push the tag, create the GitHub release (notes: CHANGELOG_LATEST.md),
                          upload the artifacts. Needs gh, a clean trunk, everything pushed.
 #>
+[CmdletBinding()]
 param(
     [switch]$SkipGates,
     [switch]$SkipMcpb,
@@ -104,7 +105,15 @@ $targetDir = Get-CraftTargetDir $RepoRoot
 $binDir = Join-Path $targetDir 'release'
 $exes = @()
 $builtBins = @()
-foreach ($pair in @(@($cfg.AppPackage, $cfg.AppBin), @($cfg.CliPackage, $cfg.CliBin), @($cfg.McpPackage, $cfg.McpBin))) {
+# ExtraBins = @('package:bin', ...): helper executables the app starts from its own folder.
+# They ship as plain assets and inside the installer and the launcher zip.
+$extraBins = @(@($cfg.ExtraBins) | Where-Object { $_ } | ForEach-Object { ($_ -split ':', 2)[1] })
+$pairs = @(@($cfg.AppPackage, $cfg.AppBin), @($cfg.CliPackage, $cfg.CliBin), @($cfg.McpPackage, $cfg.McpBin))
+foreach ($x in @($cfg.ExtraBins) | Where-Object { $_ }) {
+    if ($x -notmatch '^[\w-]+:[\w-]+$') { Fail "ExtraBins entry '$x' is not 'package:bin'" }
+    $pairs += , @($x -split ':', 2)
+}
+foreach ($pair in $pairs) {
     if (-not $pair[1] -or ($builtBins -contains $pair[1])) { continue }
     $builtBins += $pair[1]
     $busy = Get-Process -Name $pair[1] -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $binDir "$($pair[1]).exe") }
@@ -129,6 +138,8 @@ if ($cfg.CliBin -and @($cfg.CliSmoke).Count -gt 0) {
 if ($cfg.McpBin -and ($cfg.Mcpb -or $cfg.McpInitSmoke -or @($cfg.McpSmoke).Count -gt 0)) {
     $mcpSmokeArgs = if (@($cfg.McpSmoke).Count -gt 0) { $cfg.McpSmoke } else { $cfg.McpArgs }
     $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-smoke","version":"0"}}}'
+    # Windows PowerShell 5.1 prefixes piped stdin with a UTF-8 BOM, which JSON-RPC rejects.
+    $global:OutputEncoding = [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
     $resp = $init | & (Join-Path $binDir "$($cfg.McpBin).exe") @(Expand-CraftArgs $mcpSmokeArgs $smokeDb) 2>$null | Select-Object -First 1
     # A real answer names the protocol it agreed to; "result" alone also matched replies
     # that were not MCP at all.
@@ -156,7 +167,14 @@ if ($wantInstaller) {
         "/DAPP_EXE=$($cfg.AppBin).exe", "/DBIN_DIR=$binDir", "/DSRC_DIR=$RepoRoot",
         "/DOUT_FILE=$setup", "/DWEB_SITE=$($cfg.Repository)")
     if ($cfg.CliBin) { $defs += "/DCLI_EXE=$($cfg.CliBin).exe" }
+    $extraNsh = Join-Path $Dist 'extra-bins.nsh'
+    if ($extraBins.Count -gt 0) {
+        $nsh = @('!macro EXTRA_INSTALL') + @($extraBins | ForEach-Object { '  File "${BIN_DIR}\' + $_ + '.exe"' }) + @('!macroend', '!macro EXTRA_UNINSTALL') + @($extraBins | ForEach-Object { '  Delete "$INSTDIR\' + $_ + '.exe"' }) + '!macroend'
+        [IO.File]::WriteAllText($extraNsh, (($nsh -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+        $defs += "/DEXTRA_NSH=$extraNsh"
+    }
     & $makensis /V2 @defs (Join-Path $RepoRoot 'installer\craft-installer.nsi'); Need $LASTEXITCODE 'makensis'
+    Remove-Item $extraNsh -Force -ErrorAction SilentlyContinue
     if (-not (Test-Path $setup)) { Fail "makensis reported success but $setup is missing" }
     Write-Ok "installer: $(Split-Path -Leaf $setup), $([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB"
     $assets += $setup
@@ -175,6 +193,7 @@ if ($cfg.LauncherZip) {
         $cliName = if ($cfg.CliBin -eq $Name) { "$Name-cli.exe" } else { "$($cfg.CliBin).exe" }
         Copy-Item (Join-Path $binDir "$($cfg.CliBin).exe") (Join-Path $zdir $cliName) -ErrorAction Stop
     }
+    foreach ($x in $extraBins) { Copy-Item (Join-Path $binDir "$x.exe") $zdir -ErrorAction Stop }
     foreach ($doc in 'README.md', 'LICENSE', 'LICENSE-MIT', 'LICENSE-APACHE') {
         $src = Join-Path $RepoRoot $doc
         if (Test-Path $src) { Copy-Item $src $zdir -ErrorAction Stop }
