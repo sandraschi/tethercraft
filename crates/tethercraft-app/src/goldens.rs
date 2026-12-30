@@ -536,3 +536,36 @@ fn every_page_survives_every_language() {
         }
     }
 }
+
+fn welcome_shot(name: &str, skin: &str, locale: &str, w: f32, h: f32) {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(w, h))
+        .build_eframe(|_cc| ControllerUi::new(Vec::new(), false, false, None));
+    {
+        let app = harness.state_mut();
+        app.settings.skin = skin.to_string();
+        app.settings.locale = locale.to_string();
+        app.welcome_open = true;
+    }
+    harness.run_steps(8);
+    harness.snapshot(name);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn welcome_dark_light_german_narrow() {
+    welcome_shot("welcome", "Tether Dark", "en", 1100.0, 720.0);
+    welcome_shot("welcome_light", "Daylight Booth", "en", 1100.0, 720.0);
+    welcome_shot("welcome_de", "Tether Dark", "de", 1100.0, 720.0);
+    welcome_shot("welcome_narrow_640", "Tether Dark", "en", 640.0, 480.0);
+}
+
+#[test]
+#[ignore = "needs GPU: wgpu renderer for golden screenshots"]
+fn board_empty() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1100.0, 720.0))
+        .build_eframe(|_cc| ControllerUi::new(Vec::new(), false, false, None));
+    harness.run_steps(8);
+    harness.snapshot("board_empty");
+}

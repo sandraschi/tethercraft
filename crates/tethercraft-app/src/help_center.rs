@@ -156,6 +156,8 @@ pub enum HelpItem {
     Tab(HelpTab),
     Licenses,
     About,
+    /// Reopen the welcome screen.
+    Welcome,
 }
 
 /// The Help menu, top to bottom.
@@ -163,6 +165,7 @@ pub fn help_menu() -> Vec<HelpItem> {
     vec![
         HelpItem::CommandPalette,
         HelpItem::KeyboardShortcuts,
+        HelpItem::Welcome,
         HelpItem::Separator,
         HelpItem::Tab(HelpTab::GetStarted),
         HelpItem::Tab(HelpTab::Usage),
@@ -194,6 +197,7 @@ pub fn help_item_label(item: HelpItem) -> &'static str {
         HelpItem::Tab(HelpTab::OtherCrafts) => "Other Crafts...",
         HelpItem::Licenses => "Licenses & Notices...",
         HelpItem::About => "About TetherCraft",
+        HelpItem::Welcome => "Welcome Screen...",
     }
 }
 
@@ -606,6 +610,7 @@ mod tests {
                 == vec![
                     "Command Palette...",
                     "Keyboard Shortcuts...",
+                    "Welcome Screen...",
                     "",
                     "Getting Started...",
                     "Usage (GUI, CLI & MCP)...",

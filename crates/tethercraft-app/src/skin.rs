@@ -227,6 +227,8 @@ pub struct UiSettings {
     pub nav_sidebar: bool,
     /// Interface language: "auto" (follow the system) or a code like "de".
     pub locale: String,
+    /// Open the welcome screen on start.
+    pub show_welcome: bool,
 }
 
 impl Default for UiSettings {
@@ -244,6 +246,7 @@ impl Default for UiSettings {
             llm_instructions: "Summarize in 3 short bullets: what the user did, anything denied or failed, anything security-relevant.".to_string(),
             nav_sidebar: false,
             locale: "auto".to_string(),
+            show_welcome: true,
         }
     }
 }
@@ -314,6 +317,7 @@ impl UiSettings {
                 "llm_instructions" => out.llm_instructions = v.trim().to_string(),
                 "nav" => out.nav_sidebar = v.trim() == "sidebar",
                 "locale" => out.locale = v.trim().to_string(),
+                "welcome" => out.show_welcome = v.trim() != "0",
                 _ => {}
             }
         }
@@ -331,7 +335,7 @@ impl UiSettings {
             }
         }
         let text = format!(
-            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\nnav={}\nlocale={}\n",
+            "skin={}\nbackdrop={}\nbackdrop_intensity={:.2}\ncard_opacity={:.2}\ncard_style={}\nui_scale={:.2}\nhud_auto_hide={}\nllm_endpoint={}\nllm_model={}\nllm_instructions={}\nnav={}\nlocale={}\nwelcome={}\n",
             settings.skin,
             settings.backdrop,
             settings.backdrop_intensity,
@@ -343,7 +347,8 @@ impl UiSettings {
             settings.llm_model.trim(),
             settings.llm_instructions.trim(),
             if settings.nav_sidebar { "sidebar" } else { "top" },
-            settings.locale.trim()
+            settings.locale.trim(),
+            u8::from(settings.show_welcome)
         );
         std::fs::write(path, text).is_ok()
     }
@@ -643,6 +648,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("ui.json");
         let s = UiSettings {
+            show_welcome: false,
             skin: "Club Dark".to_string(),
             backdrop: "Starfield".to_string(),
             backdrop_intensity: 1.5,
@@ -651,6 +657,7 @@ mod tests {
         assert!(UiSettings::save_to(&path, &s));
         let back = UiSettings::load_from(&path);
         assert!(back.skin == "Club Dark");
+        assert!(!back.show_welcome);
         assert!(back.backdrop() == Backdrop::Starfield);
         assert!((back.backdrop_intensity - 1.5).abs() < 0.01);
         let _ = std::fs::remove_dir_all(&dir);

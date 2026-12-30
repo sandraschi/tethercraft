@@ -54,6 +54,7 @@ mod siren;
 mod skin;
 mod tailnet;
 mod ui;
+mod welcome;
 
 #[derive(Parser)]
 #[command(name = "tethercraft", version)]
@@ -225,7 +226,11 @@ enum Cmd {
     /// Platform and build information.
     Platform,
     /// Open the controller window.
-    Gui,
+    Gui {
+        /// Show the welcome screen even when it is turned off.
+        #[arg(long)]
+        welcome: bool,
+    },
     /// Run the self-hosted rendezvous and relay server.
     Server {
         #[arg(long, default_value_t = 21126)]
@@ -571,15 +576,25 @@ pub(crate) fn cli_tool_rows() -> Vec<pages::ToolRow> {
     pages::cli_rows(&<Cli as clap::CommandFactory>::command())
 }
 
+/// The window icon; the same picture as the program file.
+pub(crate) fn app_icon() -> eframe::egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png"))
+        .unwrap_or_default()
+}
+
 /// Open the controller GUI window. Returns after the window closes.
 fn run_gui(
     peers: Vec<ui::PeerCard>,
     live: Option<ui::LiveSource>,
     tofu: Option<ui::TofuNotice>,
+    welcome: bool,
 ) -> Result<(), TetherError> {
     let (outgoing, needs_answer, marker) = read_onboarding();
     let mut app = ui::ControllerUi::new(peers, outgoing, needs_answer, marker);
     app.pinned_keys = pinned_keys_map();
+    if live.is_none() && (welcome || app.settings.show_welcome) {
+        app.open_welcome();
+    }
     app.on_tofu = Some(Box::new(|peer, key| {
         let _ = tofu_record(peer, key);
     }));
@@ -612,7 +627,12 @@ fn run_gui(
     i18n::init();
     eframe::run_native(
         "TetherCraft",
-        eframe::NativeOptions::default(),
+        eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_inner_size([1100.0, 720.0])
+                .with_icon(app_icon()),
+            ..Default::default()
+        },
         Box::new(|_cc| Ok(Box::new(app) as Box<dyn eframe::App>)),
     )
     .map_err(|e| TetherError::Invalid(format!("gui failed: {e}")))?;
@@ -1074,7 +1094,7 @@ fn run() -> Result<(), TetherError> {
     let cli = Cli::parse();
     // Bare run opens the controller window: that is what double-click,
     // start.bat, and desktop shortcuts execute.
-    match cli.cmd.unwrap_or(Cmd::Gui) {
+    match cli.cmd.unwrap_or(Cmd::Gui { welcome: false }) {
         Cmd::Status => {
             print_out(
                 cli.json,
@@ -1321,7 +1341,7 @@ fn run() -> Result<(), TetherError> {
                     } else {
                         None
                     };
-                    run_gui(peer_list(), Some(live), tofu)
+                    run_gui(peer_list(), Some(live), tofu, false)
                 }
             }
         }
@@ -2230,9 +2250,9 @@ fn run() -> Result<(), TetherError> {
             );
             Ok(())
         }
-        Cmd::Gui => {
+        Cmd::Gui { welcome } => {
             tethercraft_host::console::detach_own_console();
-            run_gui(peer_list(), None, None)
+            run_gui(peer_list(), None, None, welcome)
         }
         Cmd::Server { port, ws_port } => {
             let listener = std::net::TcpListener::bind(format!("0.0.0.0:{port}"))
@@ -2894,7 +2914,10 @@ mod tests {
         let cli = Cli::try_parse_from(["tethercraft"]).unwrap_or_else(|_| std::process::exit(1));
         assert!(cli.cmd.is_none());
         // The default the launcher relies on: no subcommand opens the window.
-        assert!(matches!(cli.cmd.unwrap_or(Cmd::Gui), Cmd::Gui));
+        assert!(matches!(
+            cli.cmd.unwrap_or(Cmd::Gui { welcome: false }),
+            Cmd::Gui { .. }
+        ));
         let status = Cli::try_parse_from(["tethercraft", "status"])
             .unwrap_or_else(|_| std::process::exit(1));
         assert!(matches!(status.cmd, Some(Cmd::Status)));

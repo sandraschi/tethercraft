@@ -252,6 +252,9 @@ pub struct ControllerUi {
     pub show_shortcuts: bool,
     pub show_licenses: bool,
     pub show_about: bool,
+    /// Welcome screen over the app; never before the safety question.
+    pub welcome_open: bool,
+    tailscale_installed: bool,
     pub shot_no: u64,
     pub chat_log: Vec<String>,
     pub chat_input: String,
@@ -287,6 +290,8 @@ pub struct ControllerUi {
     pub parked_sessions: Vec<ParkedSession>,
     pub lan_peers: Vec<tethercraft_net::lan::LanPeer>,
     lan_scan_rx: Option<mpsc::Receiver<Vec<tethercraft_net::lan::LanPeer>>>,
+    /// The last network search found nothing.
+    lan_scan_empty: bool,
     pub wol_mac: String,
     /// Dashboard thumbnail timestamp for the foreground session.
     dash_active_tex_at: Option<Instant>,
@@ -1388,6 +1393,8 @@ impl ControllerUi {
             show_shortcuts: false,
             show_licenses: false,
             show_about: false,
+            welcome_open: false,
+            tailscale_installed: false,
             shot_no: 0,
             chat_log: Vec::new(),
             chat_input: String::new(),
@@ -1422,6 +1429,7 @@ impl ControllerUi {
             parked_sessions: Vec::new(),
             lan_peers: Vec::new(),
             lan_scan_rx: None,
+            lan_scan_empty: false,
             wol_mac: String::new(),
             dash_active_tex_at: None,
             health: Vec::new(),
@@ -3166,6 +3174,68 @@ impl ControllerUi {
         }
     }
 
+    /// Show the welcome screen; it closes the Help Center, which would lie on top.
+    pub fn open_welcome(&mut self) {
+        self.tailscale_installed = crate::welcome::tailscale_installed();
+        self.help_center.open = false;
+        self.welcome_open = true;
+    }
+
+    fn render_welcome(&mut self, ctx: &egui::Context) {
+        use crate::welcome::WelcomeAction;
+        if !self.welcome_open || self.onboarding_open {
+            return;
+        }
+        let ready = crate::welcome::Readiness {
+            hosting: self.dashboard_kpis().hosting,
+            peers: self.board.cards.len(),
+            tailscale: self.tailscale_installed,
+        };
+        let mut show = self.settings.show_welcome;
+        let action =
+            crate::welcome::draw(ctx, &self.settings.skin(), self.loc(), &ready, &mut show);
+        if show != self.settings.show_welcome {
+            self.settings.show_welcome = show;
+            if !cfg!(test) && !self.settings.save() {
+                self.push_audit("settings could not be saved");
+            }
+        }
+        let Some(action) = action else { return };
+        self.welcome_open = false;
+        match action {
+            WelcomeAction::FindPcs => {
+                self.show_section(AppSection::Board);
+                self.start_lan_scan(ctx);
+            }
+            WelcomeAction::AddPc => {
+                self.show_section(AppSection::Board);
+                self.open_add_peer_modal();
+            }
+            WelcomeAction::ShareGuide | WelcomeAction::Help => self
+                .help_center
+                .open_tab(crate::help_center::HelpTab::GetStarted),
+            WelcomeAction::Close => {}
+        }
+    }
+
+    /// Ask the local network for hosts (UDP 21121) in the background.
+    fn start_lan_scan(&mut self, ctx: &egui::Context) {
+        if self.lan_scan_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.lan_scan_rx = Some(rx);
+        self.lan_scan_empty = false;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let peers =
+                tethercraft_net::lan::discover_lan(Duration::from_millis(1200)).unwrap_or_default();
+            let _ = tx.send(peers);
+            // Without this the answer waits for the next mouse movement.
+            ctx.request_repaint();
+        });
+    }
+
     /// Carry out one Help menu entry.
     pub fn run_help_item(&mut self, item: crate::help_center::HelpItem) {
         use crate::help_center::HelpItem;
@@ -3179,6 +3249,7 @@ impl ControllerUi {
             HelpItem::Tab(tab) => self.help_center.open_tab(tab),
             HelpItem::Licenses => self.show_licenses = true,
             HelpItem::About => self.show_about = true,
+            HelpItem::Welcome => self.open_welcome(),
         }
     }
 
@@ -3947,6 +4018,7 @@ impl ControllerUi {
         // LAN discovery (UDP port 21121) result, when a scan finishes.
         if let Some(rx) = &self.lan_scan_rx {
             if let Ok(found) = rx.try_recv() {
+                self.lan_scan_empty = found.is_empty();
                 self.lan_peers = found;
                 self.lan_scan_rx = None;
             }
@@ -4028,14 +4100,7 @@ impl ControllerUi {
                 ))
                 .clicked()
             {
-                let (tx, rx) = mpsc::channel();
-                self.lan_scan_rx = Some(rx);
-                std::thread::spawn(move || {
-                    let peers = tethercraft_net::lan::discover_lan(Duration::from_millis(1200))
-                        .unwrap_or_default();
-                    let _ = tx.send(peers);
-                });
-                ctx.request_repaint();
+                self.start_lan_scan(ctx);
             }
             if !self.lan_peers.is_empty() {
                 ui.label(tln!(loc, "{n} found", "{n} found", self.lan_peers.len()));
@@ -4058,6 +4123,12 @@ impl ControllerUi {
                 }
             }
         });
+        if self.lan_scan_empty {
+            ui.label(tl!(
+                loc,
+                "No PC on this network is sharing with TetherCraft right now. Start sharing on the other PC, or add it by address."
+            ));
+        }
         let mut add_lan: Option<tethercraft_net::lan::LanPeer> = None;
         if !self.lan_peers.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -5308,8 +5379,18 @@ impl eframe::App for ControllerUi {
                         ui.ctx().copy_text(id);
                     }
                     if empty_book {
-                        ui.label("Address book is empty. Add a peer first:");
-                        ui.monospace("tethercraft book add <peer> <host-key-hex> --addr host:port");
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(tl!(self.loc(), "No PCs here yet.")).size(16.0),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tl!(self.loc(), "Search the network")).clicked() {
+                                self.start_lan_scan(ctx);
+                            }
+                            if ui.button(tl!(self.loc(), "Add a PC")).clicked() {
+                                self.open_add_peer_modal();
+                            }
+                        });
                     }
                 }
             }
@@ -5322,6 +5403,7 @@ impl eframe::App for ControllerUi {
                 self.request_connect(&id);
             }
         }
+        self.render_welcome(ctx);
         self.render_help_dialogs(ctx);
         self.render_dial_modal(ctx);
         self.render_peer_modal(ctx);

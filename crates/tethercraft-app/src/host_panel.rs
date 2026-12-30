@@ -483,6 +483,7 @@ pub fn run(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("TetherCraft host")
+            .with_icon(crate::app_icon())
             .with_inner_size([460.0, 380.0])
             .with_always_on_top(),
         ..Default::default()

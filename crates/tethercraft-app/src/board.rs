@@ -31,7 +31,7 @@ impl BoardCol {
         match self {
             BoardCol::Ready => "Address plus pinned key: double-click to start.",
             BoardCol::FirstContact => "Compare the host words out of band on first connect.",
-            BoardCol::NeedsAddress => "Re-add the peer with --addr host:port.",
+            BoardCol::NeedsAddress => "Select it and press Edit to enter its address.",
         }
     }
 }

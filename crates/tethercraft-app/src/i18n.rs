@@ -113,7 +113,8 @@ pub static OFFERED: &[Lang] = &Lang::ALL;
 
 static ENGINE: LazyLock<craft_i18n::I18n> = LazyLock::new(|| {
     let offered: Vec<&str> = OFFERED.iter().map(|l| l.code()).collect();
-    let (i18n, problems) = craft_i18n::I18n::new(EMBEDDED, &offered);
+    // English is the key itself; the engine reports a catalog for it as a problem.
+    let (i18n, problems) = craft_i18n::I18n::new(&EMBEDDED[1..], &offered);
     for p in &problems {
         eprintln!("translation catalog: {p}");
     }
@@ -440,6 +441,7 @@ mod tests {
     fn every_looked_up_literal_has_a_row() {
         let sources = [
             include_str!("ui.rs"),
+            include_str!("welcome.rs"),
             include_str!("help_center.rs"),
             include_str!("board.rs"),
             include_str!("host_panel.rs"),
