@@ -6,7 +6,7 @@
 //! server binary itself, for the same reason).
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// One verb or tool on the Tools page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub fn query_mcp_tools() -> Result<Vec<ToolRow>, String> {
             dir.display()
         ));
     }
-    let mut child = Command::new(&server)
+    let mut child = tethercraft_host::console::quiet_command(&server)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

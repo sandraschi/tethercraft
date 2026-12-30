@@ -4,9 +4,11 @@
 //! never interpolated into a command string (zero injection risk, zero `unsafe`).
 
 #[cfg(windows)]
+use crate::console::quiet_command;
+#[cfg(windows)]
 use std::io::Write;
 #[cfg(windows)]
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tethercraft_core::TetherError;
 use tethercraft_proto::MAX_CLIPBOARD_BYTES;
 
@@ -17,7 +19,7 @@ pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 pub fn get_text() -> Result<String, TetherError> {
     #[cfg(windows)]
     {
-        let out = Command::new("powershell.exe")
+        let out = quiet_command("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -53,7 +55,7 @@ pub fn set_text(text: &str) -> Result<(), TetherError> {
     }
     #[cfg(windows)]
     {
-        let mut child = Command::new("powershell.exe")
+        let mut child = quiet_command("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -99,7 +101,7 @@ $ms = New-Object System.IO.MemoryStream
 $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
 [Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))
 "#;
-        let out = Command::new("powershell.exe")
+        let out = quiet_command("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
             .output()
             .map_err(|e| TetherError::Invalid(format!("clipboard image get: {e}")))?;
@@ -142,7 +144,7 @@ $ms = New-Object System.IO.MemoryStream(,$bytes)
 $img = [System.Drawing.Image]::FromStream($ms)
 [System.Windows.Forms.Clipboard]::SetImage($img)
 "#;
-        let mut child = Command::new("powershell.exe")
+        let mut child = quiet_command("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

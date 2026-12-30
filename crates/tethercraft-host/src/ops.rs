@@ -476,11 +476,11 @@ pub fn run_exec(command: &str) -> Result<(i32, String), TetherError> {
 
 #[cfg(windows)]
 fn run_exec_windows(command: &str) -> Result<(i32, String), TetherError> {
-    use std::process::Command;
+    use crate::console::quiet_command;
     if command.trim().is_empty() {
         return Err(TetherError::Invalid("empty command".to_string()));
     }
-    let mut child = Command::new("cmd")
+    let mut child = quiet_command("cmd")
         .args(["/C", command])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -555,9 +555,9 @@ pub fn power(action: PowerAction, delay_secs: u64) -> Result<(), TetherError> {
     }
     #[cfg(windows)]
     {
-        use std::process::Command;
+        use crate::console::quiet_command;
         let status = match action {
-            PowerAction::Restart => Command::new("shutdown")
+            PowerAction::Restart => quiet_command("shutdown")
                 .args([
                     "/r",
                     "/t",
@@ -566,7 +566,7 @@ pub fn power(action: PowerAction, delay_secs: u64) -> Result<(), TetherError> {
                     "TetherCraft remote restart",
                 ])
                 .status(),
-            PowerAction::Shutdown => Command::new("shutdown")
+            PowerAction::Shutdown => quiet_command("shutdown")
                 .args([
                     "/s",
                     "/t",
@@ -575,7 +575,7 @@ pub fn power(action: PowerAction, delay_secs: u64) -> Result<(), TetherError> {
                     "TetherCraft remote shutdown",
                 ])
                 .status(),
-            PowerAction::Lock => Command::new("rundll32.exe")
+            PowerAction::Lock => quiet_command("rundll32.exe")
                 .args(["user32.dll,LockWorkStation"])
                 .status(),
         };

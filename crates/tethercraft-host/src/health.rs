@@ -5,8 +5,8 @@
 //! remotely over an E2E session (`HealthReq` -> `HealthResp`). Pure safe Rust,
 //! no elevated privileges required.
 
+use crate::console::quiet_command;
 use std::net::{SocketAddr, TcpStream};
-use std::process::Command;
 use std::time::Duration;
 
 use tethercraft_proto::{AppHealth, DiskHealth, GpuHealth, HealthReport};
@@ -90,7 +90,7 @@ pub fn collect_health(req_id: u64, watch: &[String]) -> HealthReport {
 }
 
 fn probe_nvidia_gpu() -> Option<GpuHealth> {
-    let out = Command::new("nvidia-smi")
+    let out = quiet_command("nvidia-smi")
         .args([
             "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw",
             "--format=csv,noheader,nounits",
@@ -136,7 +136,7 @@ $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Obj
 })
 @{ cpu_pct = if ($null -ne $cpu) { [int][math]::Round($cpu) } else { $null }; ram_used_gb = $usedGb; ram_total_gb = $totalGb; disks = $disks } | ConvertTo-Json -Compress -Depth 4
 "#;
-        let out = Command::new("powershell.exe")
+        let out = quiet_command("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .output();
         if let Ok(o) = out {
@@ -247,7 +247,7 @@ fn tcp_port_open(addr: &str) -> bool {
 fn list_process_names() -> Vec<String> {
     #[cfg(windows)]
     {
-        let out = Command::new("tasklist")
+        let out = quiet_command("tasklist")
             .args(["/FO", "CSV", "/NH"])
             .output();
         match out {
@@ -257,7 +257,7 @@ fn list_process_names() -> Vec<String> {
     }
     #[cfg(not(windows))]
     {
-        let out = Command::new("ps").args(["-e", "-o", "comm="]).output();
+        let out = quiet_command("ps").args(["-e", "-o", "comm="]).output();
         match out {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
                 .lines()

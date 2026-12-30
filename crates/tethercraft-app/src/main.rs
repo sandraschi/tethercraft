@@ -1528,7 +1528,7 @@ fn run() -> Result<(), TetherError> {
             Ok(())
         }
         Cmd::Tailnet { port, timeout_ms } => {
-            let out = std::process::Command::new(tailscale_bin())
+            let out = tethercraft_host::console::quiet_command(tailscale_bin())
                 .args(["status", "--json"])
                 .output()
                 .map_err(|e| {
@@ -2230,7 +2230,10 @@ fn run() -> Result<(), TetherError> {
             );
             Ok(())
         }
-        Cmd::Gui => run_gui(peer_list(), None, None),
+        Cmd::Gui => {
+            tethercraft_host::console::detach_own_console();
+            run_gui(peer_list(), None, None)
+        }
         Cmd::Server { port, ws_port } => {
             let listener = std::net::TcpListener::bind(format!("0.0.0.0:{port}"))
                 .map_err(|e| TetherError::Invalid(format!("bind: {e}")))?;

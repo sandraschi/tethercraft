@@ -122,7 +122,7 @@ pub fn probe_peers(peers: &mut [TailPeer], port: u16, timeout: Duration) {
 /// Run `tailscale status --json`, parse, and probe. Blocking: call from a
 /// background thread in the GUI. Returns the CLI's stderr text on failure.
 pub fn scan(port: u16, timeout: Duration) -> Result<Vec<TailPeer>, TetherError> {
-    let out = std::process::Command::new(crate::tailscale_bin())
+    let out = tethercraft_host::console::quiet_command(crate::tailscale_bin())
         .args(["status", "--json"])
         .output()
         .map_err(|e| {
