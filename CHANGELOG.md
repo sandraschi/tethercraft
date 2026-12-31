@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- change(app): the "LCARS Bracket" card style is now called "Pill Bracket". It looks the same.
+- fix(net): when several TetherCraft programs start for the first time in the same moment, none of them reports the new
+  identity file as damaged any more.
+
 ## 0.20.0 - 2026-12-31
 
 **Update both PCs.** The login exchange changed: 0.20.0 and 0.19.0 or older cannot connect to each other.

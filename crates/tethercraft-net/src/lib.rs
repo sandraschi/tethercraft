@@ -236,8 +236,11 @@ fn login_key(peer: &str) -> String {
 /// but cannot be used is an error, never silently replaced: a new identity
 /// would make every PC that trusts this one see a stranger.
 pub fn load_or_create_identity(path: &Path) -> Result<(SigningKey, bool), TetherError> {
-    if let Some(key) = read_identity(path)? {
-        return Ok((key, false));
+    match read_identity(path) {
+        Ok(Some(key)) => return Ok((key, false)),
+        Ok(None) => {}
+        // Damaged, or another program is writing it at this moment.
+        Err(_) => return wait_for_identity(path),
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -258,22 +261,25 @@ pub fn load_or_create_identity(path: &Path) -> Result<(SigningKey, bool), Tether
                 .map_err(|e| TetherError::Invalid(format!("identity save: {e}")))?;
             Ok((signing, true))
         }
-        // Another TetherCraft program created it a moment ago: use that one,
-        // giving it time to finish writing.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let mut last = TetherError::Invalid("identity file vanished".to_string());
-            for _ in 0..20 {
-                match read_identity(path) {
-                    Ok(Some(key)) => return Ok((key, false)),
-                    Ok(None) => {}
-                    Err(e) => last = e,
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(last)
-        }
+        // Another TetherCraft program created it a moment ago: use that one.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => wait_for_identity(path),
         Err(e) => Err(TetherError::Invalid(format!("identity save: {e}"))),
     }
+}
+
+/// Read an identity file that exists, giving another program half a second to
+/// finish writing it.
+fn wait_for_identity(path: &Path) -> Result<(SigningKey, bool), TetherError> {
+    let mut last = TetherError::Invalid("identity file vanished".to_string());
+    for _ in 0..20 {
+        match read_identity(path) {
+            Ok(Some(key)) => return Ok((key, false)),
+            Ok(None) => {}
+            Err(e) => last = e,
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Err(last)
 }
 
 fn read_identity(path: &Path) -> Result<Option<SigningKey>, TetherError> {
