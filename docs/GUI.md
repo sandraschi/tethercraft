@@ -55,7 +55,7 @@ The toolbar above the cards holds the peer tools: filter, Connect,
 + Add, Edit, Remove, Promote, Demote, Scan LAN (UDP 21121 discovery, with
 one-click add for what it finds) and Wake-on-LAN by MAC address. Card
 decorations (Settings, Appearance, Card style): Clean Flat, Bold Drop
-Shadow, Neon Outer Glow, Baroque Double Frame, LCARS Bracket.
+Shadow, Neon Outer Glow, Baroque Double Frame, Pill Bracket.
 
 ## Dashboard
 
@@ -152,7 +152,7 @@ changelog). Pages are rendered markdown in a reading column with Copy;
   six procedural backdrops (Solid, Brushed Metal, Carbon Weave, Starfield,
   Sparkle Club, Gold Damask), backdrop intensity, card opacity, and card
   style (Clean Flat, Bold Drop Shadow, Neon Outer Glow, Baroque Double
-  Frame, LCARS Bracket) sliders and dropdowns.
+  Frame, Pill Bracket) sliders and dropdowns.
   Persisted to `ui.json` next to the store; Daylight Booth keeps full
   contrast for bright rooms. Status colours (connected, warning, error,
   pinned key) come from the skin, and tests hold every skin to WCAG

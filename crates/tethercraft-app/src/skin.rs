@@ -196,7 +196,7 @@ impl CardStyle {
             CardStyle::Shadow => "Bold Drop Shadow",
             CardStyle::Glow => "Neon Outer Glow",
             CardStyle::DoubleFrame => "Baroque Double Frame",
-            CardStyle::Bracket => "LCARS Bracket",
+            CardStyle::Bracket => "Pill Bracket",
         }
     }
 
