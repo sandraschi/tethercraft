@@ -231,3 +231,29 @@ fn an_entry_left_as_it_was_is_not_a_success() -> Outcome {
     assert_eq!(b.cursor_entry()?, Value::Null);
     Ok(())
 }
+
+#[test]
+fn client_files_stay_valid() -> Outcome {
+    let b = Bench::new("files")?;
+    // The same server written with quotes is not added a second time.
+    let codex = b.base.join("home/.codex/config.toml");
+    let raw = "# mine\n[mcp_servers.\"tethercraft\"]\ncommand = \"old\"\n";
+    std::fs::write(&codex, raw).map_err(|e| e.to_string())?;
+    let (done, text) = b.setup("codex", &["--allow-path", &b.at("ok"), "--force"])?;
+    assert!(done, "{text}");
+    let now = std::fs::read_to_string(&codex).map_err(|e| e.to_string())?;
+    assert_eq!(now.matches("[mcp_servers.").count(), 1, "{now}");
+    assert!(
+        now.contains("--allow-path") && now.contains("# mine"),
+        "{now}"
+    );
+
+    // Our name in a comment only: there is nothing to remove, and that is no failure.
+    let code = b.base.join("home/Code/User");
+    std::fs::create_dir_all(&code).map_err(|e| e.to_string())?;
+    std::fs::write(code.join("mcp.json"), "{\n  // no tethercraft here\n}\n")
+        .map_err(|e| e.to_string())?;
+    let (done, text) = b.setup("vscode", &["--remove"])?;
+    assert!(done, "{text}");
+    Ok(())
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- fix(mcp): `tethercraft-mcp setup` could break a Codex `config.toml` in which the server was written with quotes or
+  in an inline table. On Linux and macOS a private client file stays private and keeps its owner, and a linked one
+  stays a link.
+- test: the check of file names from the other PC no longer expects Windows drive letters on Linux and macOS.
+
 ## 0.20.0 - 2026-12-31
 
 **Update both PCs.** The login exchange changed: 0.20.0 and 0.19.0 or older cannot connect to each other.

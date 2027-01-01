@@ -2984,14 +2984,16 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tether-below-{}", std::process::id()));
         assert!(write_below(&root, "sub/ok.txt", b"x").is_ok());
         assert!(root.join("sub").join("ok.txt").is_file());
-        for bad in [
-            "../out.txt",
-            "a\\..\\..\\out.txt",
-            "/out.txt",
-            "C:/out.txt",
-            "C:out.txt",
-        ] {
+        for bad in ["../out.txt", "a\\..\\..\\out.txt", "/out.txt"] {
             assert!(write_below(&root, bad, b"x").is_err(), "{bad}");
+        }
+        // Another place on Windows, an ordinary name elsewhere.
+        for drive in ["C:/out.txt", "C:out.txt"] {
+            assert_eq!(
+                write_below(&root, drive, b"x").is_ok(),
+                !cfg!(windows) && root.join(drive).is_file(),
+                "{drive}"
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }
