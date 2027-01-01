@@ -25,7 +25,9 @@ use craft_biz::confine::Confinement;
 use craft_biz::mcp::{
     annotate_tool, CompletionRef, ParamCheck, Server, ServerOptions, ToolEffect, ToolHost, ToolMode,
 };
-use craft_biz::mcp_setup::{run_setup, ClientKind, ServerEntry, SetupAction, SetupOptions};
+use craft_biz::mcp_setup::{
+    left_unchanged, run_setup, ClientKind, ServerEntry, SetupAction, SetupOptions,
+};
 use craft_mcp_connect::http::{resolve_token, spawn_http, HttpConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -500,17 +502,11 @@ pub fn run_mcp_setup(
                     out.config_path.display(),
                     out.detail
                 );
-                let skipped = matches!(
+                if matches!(
                     out.action,
                     SetupAction::SkippedCustom | SetupAction::SkippedUnparseable
-                );
-                // A file with comments is skipped unread; without our name in it there is
-                // nothing to remove.
-                let nothing_there = remove
-                    && std::fs::read_to_string(&out.config_path)
-                        .is_ok_and(|text| !text.contains("tethercraft"));
-                if skipped && !nothing_there {
-                    left.push(out.client);
+                ) {
+                    left.push(out.client.to_string());
                 }
             }
             Err(e) => {
@@ -522,11 +518,7 @@ pub fn run_mcp_setup(
     if errors > 0 {
         Err(format!("{errors} client setup operation(s) failed"))
     } else if !left.is_empty() {
-        Err(format!(
-            "not changed: {} (reasons above). Where --force is offered, it drops the comments in \
-             that file and your own additions to the entry; use --client to limit it to one client.",
-            left.join(", ")
-        ))
+        Err(left_unchanged(&left))
     } else {
         Ok(())
     }

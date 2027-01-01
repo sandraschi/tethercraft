@@ -947,13 +947,14 @@ dependencies = [
 
 [[package]]
 name = "craft-biz"
-version = "0.3.11"
-source = "git+https://github.com/sandraschi/craft-biz?rev=c26ddd828c47848bd7d4d2f085feff780677a27b#c26ddd828c47848bd7d4d2f085feff780677a27b"
+version = "0.3.13"
+source = "git+https://github.com/sandraschi/craft-biz?rev=1a6566ba290760479e1d32eea41f6ceb5ad36e40#1a6566ba290760479e1d32eea41f6ceb5ad36e40"
 dependencies = [
  "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml_edit",
  "uuid",
 ]
 
@@ -982,8 +983,8 @@ dependencies = [
 
 [[package]]
 name = "craft-mcp-connect"
-version = "0.3.11"
-source = "git+https://github.com/sandraschi/craft-biz?rev=c26ddd828c47848bd7d4d2f085feff780677a27b#c26ddd828c47848bd7d4d2f085feff780677a27b"
+version = "0.3.13"
+source = "git+https://github.com/sandraschi/craft-biz?rev=1a6566ba290760479e1d32eea41f6ceb5ad36e40#1a6566ba290760479e1d32eea41f6ceb5ad36e40"
 dependencies = [
  "craft-biz",
  "getrandom 0.4.3",
@@ -4422,6 +4423,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -4433,6 +4435,12 @@ checksum = "e6769c452d71ba30696c6b37770c439a9cc9110f47f7d5cdbeda79840ef5ea31"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tracing"

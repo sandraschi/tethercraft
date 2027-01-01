@@ -5,6 +5,10 @@
 - change(app): the "LCARS Bracket" card style is now called "Pill Bracket". It looks the same.
 - fix(net): when several TetherCraft programs start for the first time in the same moment, none of them reports the new
   identity file as damaged any more.
+- fix(mcp): `tethercraft-mcp setup` could break a Codex `config.toml` in which the server was written with quotes or
+  in an inline table. On Linux and macOS a private client file stays private and keeps its owner, and a linked one
+  stays a link.
+- test: the check of file names from the other PC no longer expects Windows drive letters on Linux and macOS.
 
 ## 0.20.0 - 2026-12-31
 

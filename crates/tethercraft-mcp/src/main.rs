@@ -1033,11 +1033,7 @@ fn client_args(cli: &Cli) -> Result<Vec<String>, String> {
     }
     // Checked here, so a wrong folder is noticed now and not when the client starts.
     let lock = mcp_host::confinement(&cli.allow_paths, cli.require_allow_path)?;
-    let roots = lock.0.unwrap_or_default();
-    // The client passes the folders as written out here. A mapped network drive becomes a
-    // network path, which the server would refuse at its start.
-    mcp_host::confinement(&roots, cli.require_allow_path)?;
-    for root in roots {
+    for root in lock.0.unwrap_or_default() {
         args.push("--allow-path".to_string());
         args.push(root.display().to_string());
     }
