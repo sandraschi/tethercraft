@@ -27,7 +27,7 @@ No account, no company server in between, and rules that make it a bad tool for 
 
 ## Status
 
-Version 0.20.0, early software. The table says what was really tried, last on 2026-12-31 with several TetherCraft
+Version 0.20.1, early software. The table says what was really tried, last on 2026-12-31 with several TetherCraft
 programs on one fresh Windows 11. A test between two separate PCs is still to come.
 
 | Feature | State |
@@ -121,7 +121,7 @@ with a comparison with other programs; the seven safety rules are in the
 | For | Read |
 |---|---|
 | Using it | [HELP.md](HELP.md), [window guide](docs/GUI.md), [all commands](docs/TOOLS.md), [settings](docs/CONFIGURATION.md), [troubleshooting](docs/TROUBLESHOOTING.md) |
-| Reading offline | Owner's manual 0.20.0 as [EPUB](https://github.com/sandraschi/tethercraft/releases/download/v0.20.0/tethercraft-manual-v0.20.0.epub) or [PDF](https://github.com/sandraschi/tethercraft/releases/download/v0.20.0/tethercraft-manual-v0.20.0.pdf) |
+| Reading offline | Owner's manual 0.20.1 as [EPUB](https://github.com/sandraschi/tethercraft/releases/download/v0.20.1/tethercraft-manual-v0.20.1.epub) or [PDF](https://github.com/sandraschi/tethercraft/releases/download/v0.20.1/tethercraft-manual-v0.20.1.pdf) |
 | Deciding | [use cases](docs/USE_CASES.md), [threat model](docs/THREAT_MODEL.md), [security](SECURITY.md), [comparison](docs/COMPETITIVE_ANALYSIS.md) |
 | Developing | [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md), [game streaming plan](docs/GAME_STREAMING.md), [all documents](docs/README.md) |
 

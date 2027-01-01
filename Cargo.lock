@@ -4073,7 +4073,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-app"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "clap",
@@ -4103,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-capture"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "serde",
  "tethercraft-core",
@@ -4114,7 +4114,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-codec"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "egui",
  "openh264",
@@ -4127,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-core"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "getrandom 0.2.17",
@@ -4140,7 +4140,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-ffi"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "tethercraft-core",
  "tethercraft-input",
@@ -4150,7 +4150,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-host"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-input"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "serde",
  "tethercraft-core",
@@ -4181,7 +4181,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-mcp"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "clap",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-net"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "argon2",
  "bytes",
@@ -4226,7 +4226,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-probe"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "serde_json",
  "tethercraft-core",
@@ -4237,7 +4237,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-proto"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "postcard",
  "serde",
@@ -4248,7 +4248,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-server"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "ed25519-dalek",
  "serde",
@@ -4263,7 +4263,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-store"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -4275,7 +4275,7 @@ dependencies = [
 
 [[package]]
 name = "tethercraft-web"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

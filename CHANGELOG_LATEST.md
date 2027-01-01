@@ -1,4 +1,15 @@
-# TetherCraft v0.20.0
+# TetherCraft v0.20.1
+
+A small update. 0.20.0 and 0.20.1 work with each other; 0.19.0 and older cannot connect.
+
+- Fixed: `tethercraft-mcp setup` could break the `config.toml` of Codex when TetherCraft was already entered there
+  with quotes or in an inline table. On Linux and macOS a private settings file of an AI client stays private and
+  keeps its owner, and a linked one stays a link.
+- Fixed: when several TetherCraft programs start for the first time in the same moment, none of them reports the new
+  identity file as damaged any more.
+- The "LCARS Bracket" card style is now called "Pill Bracket". It looks the same.
+
+## New in v0.20.0
 
 **Update both PCs.** The login exchange changed: 0.20.0 and 0.19.0 or older cannot connect to each other.
 
@@ -42,7 +53,7 @@
 
 ## Install
 
-Download the per-user `tethercraft-0.20.0-setup.exe` (no admin rights, adds a Start menu entry and an
+Download the per-user `tethercraft-0.20.1-setup.exe` (no admin rights, adds a Start menu entry and an
 uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The owner's manual is attached
 as PDF (print, A5) and EPUB (phone, tablet, e-reader). The programs are not signed: Windows may ask, choose
 "More info", then "Run anyway". Early software, not yet tested between two separate PCs.

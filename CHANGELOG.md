@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.1 - 2027-01-01
 
 - change(app): the "LCARS Bracket" card style is now called "Pill Bracket". It looks the same.
 - fix(net): when several TetherCraft programs start for the first time in the same moment, none of them reports the new
@@ -285,7 +285,7 @@ Changes since v0.15.0 (commit subjects, newest first):
 - Relay default port 21116 -> 21126 (RustDesk hbbs/hbbr collision)
 - Docs: TOOLS *-real wake/discover/totp rows, host allow-ip and TOTP flags
 
-## Unreleased
+## 0.20.1 - 2027-01-01
 
 - **Relay default port moved 21116 -> 21126**: the old default collides
   with self-hosted RustDesk `hbbs`/`hbbr` (TCP 21116/21117 on the same
