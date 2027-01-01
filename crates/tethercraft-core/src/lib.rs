@@ -3,8 +3,10 @@
 //! Native protocol only. No RustDesk code is referenced anywhere.
 
 pub mod agent;
+pub mod consent;
 pub mod deploy;
 pub mod mobile;
+pub mod receipt;
 pub mod relay_line;
 pub mod risk;
 pub mod trust;

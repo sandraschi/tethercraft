@@ -4129,6 +4129,7 @@ name = "tethercraft-core"
 version = "0.20.0"
 dependencies = [
  "chrono",
+ "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
  "serde",
